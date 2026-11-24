@@ -20,6 +20,7 @@ export type Part<T> = () => Promise<{ default: T }>;
 
 export interface ArticlePassages {
   body:RefObject<HTMLDivElement|null>;
+  actionHost:HTMLDivElement|null;
   bodyKey:string;
   title:string;
   credit:string;

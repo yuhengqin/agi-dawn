@@ -10,6 +10,7 @@ export default function OwnerTools({articleId,libraryReturnSearch="",passages}:{
   const [saved,setSaved]=useState<{state:ReaderState;note:ReaderNote}|null>(null),[draft,setDraft]=useState(""),[message,setMessage]=useState(""),[error,setError]=useState("");
   const [checking,setChecking]=useState(true),[busy,setBusy]=useState(false),[serverNote,setServerNote]=useState<string|null>(null);
   const [passageDirty,setPassageDirty]=useState(false);
+  const articleNote=useRef<HTMLTextAreaElement>(null);
   const base="/api/admin/reader/articles/"+articleId;
   const downloadUrl=useRef<string|null>(null),generation=useRef(0);
   const savedRef=useRef(saved);savedRef.current=saved;
@@ -43,7 +44,8 @@ export default function OwnerTools({articleId,libraryReturnSearch="",passages}:{
     finally{setBusy(false);}
   };
   const selectionTools=passages&&<Suspense fallback={null}><PassageTools key={passages.bodyKey+Boolean(saved)} {...passages}
-    base={base+'/annotations'} owner={!!saved} checking={checking} onDirtyChange={setPassageDirty}/></Suspense>;
+    base={base+'/annotations'} owner={!!saved} checking={checking} onDirtyChange={setPassageDirty}
+    onArticleNote={()=>requestAnimationFrame(()=>articleNote.current?.focus())}/></Suspense>;
   if(!saved||checking)return <>{selectionTools}</>;
   const state=saved.state;
   const articleHref=withLibrarySearch("/admin/reader/articles/"+articleId,libraryReturnSearch);
@@ -54,11 +56,11 @@ export default function OwnerTools({articleId,libraryReturnSearch="",passages}:{
       <label>阅读状态 <select aria-label="阅读状态" className={button} disabled={busy} value={state.status} onChange={event=>{const status=event.target.value;void command(async()=>{const next=await ownerRequest<ReaderState>(base+"/state","PATCH",{expectedVersion:state.version,status});setSaved({...saved,state:next});});}}>
         <option value="to-read">待读</option><option value="reading">在读</option><option value="read">已读</option></select></label>
     </div>
-    <label className="block text-sm">私人笔记<textarea className="mt-2 block min-h-36 w-full rounded-control border border-line bg-surface p-3 text-base" maxLength={20000} value={draft} onChange={event=>setDraft(event.target.value)}/></label>
+    <label className="block text-sm">整篇笔记<textarea ref={articleNote} className="mt-2 block min-h-36 w-full rounded-control border border-line bg-surface p-3 text-base" maxLength={20000} value={draft} onChange={event=>setDraft(event.target.value)}/></label>
     {dirty&&<p className="mt-2 text-sm text-ink-3">笔记尚未保存</p>}
     <div className="mt-3 flex flex-wrap gap-3"><button className={button} disabled={busy} onClick={()=>command(async()=>{const note=await ownerRequest<ReaderNote>(base+"/note","PUT",{expectedVersion:saved.note.version,text:draft});setSaved({...saved,note});setServerNote(null);setMessage("笔记已保存");})}>保存笔记</button>
       <button className={button} disabled={busy} onClick={()=>command(async()=>{const fresh=await ownerRequest<{state:ReaderState;note:ReaderNote}>(base);setSaved(fresh);setServerNote(fresh.note.text);setMessage("已载入服务端版本，当前草稿保持不变。");})}>载入服务端版本</button>
-      <button className={button} disabled={busy} onClick={()=>command(async()=>{const started=generation.current,blob=await ownerDownload(base+'/note.md');if(started!==generation.current)return;if(downloadUrl.current)URL.revokeObjectURL(downloadUrl.current);downloadUrl.current=URL.createObjectURL(blob);const link=document.createElement('a');link.href=downloadUrl.current;link.download='reading-note-'+articleId.replace(/[^\w-]/g,'_')+'.md';link.click();setMessage('已导出服务端保存的笔记');})}>导出笔记 Markdown</button></div>
+      <button className={button} disabled={busy} onClick={()=>command(async()=>{const started=generation.current,blob=await ownerDownload(base+'/note.md');if(started!==generation.current)return;if(downloadUrl.current)URL.revokeObjectURL(downloadUrl.current);downloadUrl.current=URL.createObjectURL(blob);const link=document.createElement('a');link.href=downloadUrl.current;link.download='reading-note-'+articleId.replace(/[^\w-]/g,'_')+'.md';link.click();setMessage('已导出服务端保存的笔记');})}>导出整篇笔记 Markdown</button></div>
     {dirty&&<p className="mt-2 text-sm text-ink-3">仅导出已保存笔记，当前草稿不会写入文件。</p>}
     {error&&<p role="alert" className="mt-3 text-sm text-hot">{error}</p>}{message&&<p role="status" className="mt-3 text-sm text-ink-3">{message}</p>}
     {serverNote!==null&&<div className="mt-4"><h3 className="text-sm font-medium">服务端笔记</h3><p className="my-2 whitespace-pre-wrap text-sm text-ink-3">{serverNote||"（空）"}</p><button className={button} onClick={()=>setDraft(serverNote)}>采用服务端笔记</button></div>}

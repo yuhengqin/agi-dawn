@@ -5,8 +5,8 @@ import {searchWords} from "@agidawn/contracts/search";
 import {IconCheck,IconChevronDown,IconFilter} from "../../../apps/web/app/components/icons.tsx";
 import {Menu} from "../../../apps/web/app/components/ui/Menu.tsx";
 import {adminGet} from "../../../apps/web/app/lib/admin.server.ts";
-import {readerViewQueryKeys,type ReaderLibrary} from "../contracts.ts";
-import {librarySearch} from "../library-navigation.ts";
+import {noteFilterLabels,type ReaderLibrary} from "../contracts.ts";
+import {librarySearch,noteReviewHref} from "../library-navigation.ts";
 import LibraryOrganizer from "../components/LibraryOrganizer.tsx";
 import SavedViews,{describeLibraryQuery} from "../components/SavedViews.tsx";
 import LibraryDates from "../components/LibraryDates.tsx";
@@ -43,10 +43,10 @@ const keywordForm="library-keyword-search";
 const extraFilters=[
   {name:"starred",label:"收藏",width:"w-24",options:[["true","已收藏"],["false","未收藏"]]},
   {name:"status",label:"阅读状态",width:"w-28",options:[["to-read","待读"],["reading","在读"],["read","已读"]]},
-  {name:"hasNote",label:"笔记",width:"w-24",options:[["true","有笔记"],["false","无笔记"]]},
+  {name:"hasNote",label:"笔记",width:"w-32",options:Object.entries(noteFilterLabels)},
 ];
 // The main controls and gaps use 44.25rem. Allow some extra room at each step.
-const extraFilterWidths=[52,60,67];
+const extraFilterWidths=[52,60,69];
 const sortOptions=[
   {value:"collected",label:"收录时间（从新到旧）",shortLabel:"最新收录"},
   {value:"note-updated",label:"笔记最近更新",shortLabel:"笔记更新"},
@@ -167,7 +167,7 @@ function LibrarySearch({page}:{page:Awaited<ReturnType<typeof loader>>}) {
       {secondary.slice(0,visibleExtras)}
     </div>
     <div className="mt-2 flex flex-wrap items-center justify-between gap-x-5 gap-y-2">
-      <p id="library-search-help" className="text-sm text-ink-3">按 Enter 搜索标题、摘要、已保存正文和私人笔记，最多 6 个词，均需命中。</p>
+      <p id="library-search-help" className="text-sm text-ink-3">按 Enter 搜索标题、摘要、已保存正文、划线摘录和笔记，最多 6 个词，均需命中。</p>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <Link to="/admin/reader" className={action}>清除筛选</Link>
         <LibraryDates key={draftRevision} query={page.query} onApply={apply}/>
@@ -183,19 +183,15 @@ function LibrarySearch({page}:{page:Awaited<ReturnType<typeof loader>>}) {
 
 export default function LibraryPage() {
   const page=useLoaderData<typeof loader>(),busy=useNavigation().state!=="idle";
-  const reviewQuery=new URLSearchParams();
-  for (const key of readerViewQueryKeys) if (page.query[key]) reviewQuery.set(key,page.query[key]!);
-  reviewQuery.set("hasNote","true");
-  reviewQuery.set("sort","note-updated");
   const firstPageQuery=new URLSearchParams(page.query);
   firstPageQuery.delete("cursor");
   const firstPageHref="/admin/reader"+(firstPageQuery.size?"?"+firstPageQuery:"");
   const hasCursor=!!page.query.cursor;
   return <section className="mx-auto max-w-7xl px-5 py-7">
     <div className="flex flex-wrap items-center justify-between gap-x-5">
-      <h1 className="text-2xl font-semibold">{page.query.hasNote==="true"&&page.query.sort==="note-updated"?"私人笔记回顾":"私人书库"}</h1>
+      <h1 className="text-2xl font-semibold">{["recorded","true"].includes(page.query.hasNote??"")&&page.query.sort==="note-updated"?"私人笔记回顾":"私人书库"}</h1>
       <div className="flex flex-wrap gap-x-5">
-        <Link to={"/admin/reader?"+reviewQuery} className={action}>笔记回顾</Link>
+        <Link to={noteReviewHref(page.query)} className={action}>笔记回顾</Link>
         <Link to="/admin/reader/taxonomy#topics" className={action}>管理主题</Link>
       </div>
     </div>

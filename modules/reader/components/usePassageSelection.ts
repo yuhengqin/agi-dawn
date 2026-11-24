@@ -21,7 +21,7 @@ export function usePassageSelection(body:RefObject<HTMLDivElement|null>,bodyKey:
   const paint=useEffectEvent(()=>{
     painted.current=marks.filter(mark=>mark.bodyKey===bodyKey).map(mark=>({mark,ranges:passageRanges(readIndex(),mark.start,mark.end,mark.quote)}));
     const anchors=painted.current.flatMap(({mark,ranges})=>{
-      if(!mark.note)return [];
+      if(!mark.note.trim())return [];
       const end=ranges.at(-1)?.endContainer.parentElement;
       const host=end?.closest('.code-block')?.querySelector('.code-block-actions')??end?.closest('p,li,dd,dt,td,th,figcaption,blockquote,h1,h2,h3,h4,h5,h6');
       return host?[{id:mark.id,host}]:[];
@@ -31,16 +31,27 @@ export function usePassageSelection(body:RefObject<HTMLDivElement|null>,bodyKey:
       paintRanges('passage-'+color,painted.current.filter(entry=>entry.mark.color===color).flatMap(entry=>entry.ranges));
     }
   });
+  const reveal=(range:Range)=>{
+    revealRangeHorizontally(range,body.current);
+    window.scrollBy({top:range.getBoundingClientRect().top-innerHeight/3,behavior:'instant'});
+  };
+  const locateMark=(mark:PassageAnnotation)=>{
+    const ranges=painted.current.find(entry=>entry.mark.id===mark.id)?.ranges;
+    const first=ranges?.[0];
+    if(!first)return false;
+    requestAnimationFrame(()=>{
+      if(!first.startContainer.isConnected)return;
+      body.current?.focus({preventScroll:true});reveal(first);
+      setPick({mark,passage:mark,ranges,pinned:true});
+    });
+    return true;
+  };
   const shared=useEffectEvent((scroll:boolean)=>{
     const match=/^#passage-([0-9a-f]{64})-(\d{1,10})-(\d{1,10})$/.exec(location.hash);
     const ranges=match&&match[1]===bodyKey?passageRanges(readIndex(),Number(match[2]),Number(match[3])):[];
     paintRanges('passage-shared',ranges);
     setLinkMessage(match&&!ranges.length?'正文已更新或选段已折叠，暂时无法定位这段摘录。':'');
-    if(scroll&&ranges[0]){
-      revealRangeHorizontally(ranges[0],body.current);
-      const top=ranges[0].getBoundingClientRect().top;
-      window.scrollBy({top:top-innerHeight/3,behavior:'instant'});
-    }
+    if(scroll&&ranges[0])reveal(ranges[0]);
   });
   const readSelection=useEffectEvent(()=>{
     if(locked||!body.current||toolbar.current?.contains(document.activeElement))return;
@@ -97,7 +108,7 @@ export function usePassageSelection(body:RefObject<HTMLDivElement|null>,bodyKey:
     if(body.current)paint();
     return ()=>{painted.current=[];for(const color of annotationColors)CSS.highlights?.delete('passage-'+color);};
   },[body,bodyKey,marks]);
-  return {pick,clear,toolbar,linkMessage,noteAnchors};
+  return {pick,clear,toolbar,linkMessage,noteAnchors,locateMark};
 }
 
 /** Follow the selected line while scrolling, including inside a wide code block. */

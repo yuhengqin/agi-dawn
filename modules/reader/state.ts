@@ -76,7 +76,7 @@ const calendarDate=z.string().refine(value=>value>="0001-01-01"&&isValidDate(val
 export const libraryFiltersSchema = z.object({sourceId:filterId.optional(),category:filterId.optional(),topic:filterId.optional(),
   q:z.string().max(200).refine(value=>!value.includes("\0")).trim().refine(value=>searchWords(value).length<=6,"最多输入6个关键词").optional(),
   starred: z.enum(["true","false"]).optional(), status: z.enum(["to-read","reading","read"]).optional(),
-  hasNote:z.enum(["true","false"]).optional(),sort:z.enum(["collected","note-updated"]).optional(),
+  hasNote:z.enum(["true","false","recorded"]).optional(),sort:z.enum(["collected","note-updated"]).optional(),
   dateField:z.enum(["collected","note-updated"]).optional(),dateFrom:calendarDate.optional(),dateTo:calendarDate.optional() }).strict();
 const librarySchema=libraryFiltersSchema.extend({cursor:z.string().max(1000).optional(),limit:z.coerce.number().int().min(1).max(100).default(40)});
 
@@ -109,16 +109,29 @@ export async function readLibrary(input: unknown):Promise<ReaderLibrary> {
   }
   // Match ECMAScript trim, including full-width spaces and whitespace-only saved drafts.
   const whitespace="\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
-  const hasNote=sql`btrim(coalesce(n.text,''),${whitespace})<>''`,noteTime=sql`CASE WHEN ${hasNote} THEN n.updated_at END`;
+  const hasNote=sql`btrim(coalesce(n.text,''),${whitespace})<>''`,wholeNoteTime=sql`CASE WHEN ${hasNote} THEN n.updated_at END`;
+  const review=q.hasNote==="recorded";
+  const noteTime=review?sql`greatest(${wholeNoteTime},marks.updated_at)`:wholeNoteTime;
+  const noteFilter=review?sql`AND (${hasNote} OR marks.count>0)`:q.hasNote?sql`AND (${hasNote})=${q.hasNote==="true"}`:sql``;
   const dateTime=q.dateField==="note-updated"?noteTime:sql`a.discovered_at`;
-  const candidates=(db:Db,batchAfter:typeof after,limit:number)=>db<LibraryRow[]>`SELECT a.id,coalesce(p.title,a.title) AS title,s.name AS source,a.discovered_at,p.visibility,p.category,p.tags,coalesce(o.version,0) AS classification_version,r.starred,r.status,r.version,r.updated_at,n.text AS note,${noteTime} AS note_updated_at,
+  // Each successful save audits the mark ID and version in its transaction. Use the article/time index
+  // to find the most recent save of a surviving version, including marks created before note review.
+  const latestMarkSave=sql`SELECT log.created_at FROM audit_log log
+    WHERE log.subject='article:'||a.id AND log.action IN ('reader.annotation.create','reader.annotation.update')
+      AND EXISTS (SELECT 1 FROM reader_annotations saved WHERE saved.article_id=a.id
+        AND saved.id::text=log.after->>'id' AND saved.version::text=log.after->>'version')
+    ORDER BY log.created_at DESC LIMIT 1`;
+  const candidates=(db:Db,batchAfter:typeof after,limit:number)=>db<LibraryRow[]>`SELECT a.id,coalesce(p.title,a.title) AS title,s.name AS source,a.discovered_at,p.visibility,p.category,p.tags,coalesce(o.version,0) AS classification_version,r.starred,r.status,r.version,r.updated_at,n.text AS note,${wholeNoteTime} AS note_updated_at,
+    marks.count AS annotation_count,marks.updated_at AS annotation_updated_at,
     to_char(a.discovered_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at,to_char(${noteTime} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS note_at
     ${words.length?sql`,CASE WHEN p.article_id IS NOT NULL THEN p.summary WHEN jsonb_typeof(o.fields->'summary')='string' THEN nullif(trim(o.fields->>'summary'),'') ELSE a.excerpt END AS summary`:sql``}
     FROM articles a JOIN sources s ON s.id=a.source_id LEFT JOIN publications p ON p.article_id=a.id LEFT JOIN reader_state r ON r.article_id=a.id
     LEFT JOIN editorial_overrides o ON o.article_id=a.id LEFT JOIN reader_notes n ON n.article_id=a.id
+    LEFT JOIN LATERAL (SELECT count(*)::integer AS count,CASE WHEN count(*)>0 THEN (${latestMarkSave}) END AS updated_at
+      FROM reader_annotations m WHERE m.article_id=a.id) marks ON true
     WHERE (${q.starred ?? null}::text IS NULL OR coalesce(r.starred,false)=${q.starred === "true"})
       AND (${q.status ?? null}::text IS NULL OR coalesce(r.status,'to-read')=${q.status ?? null})
-      ${q.hasNote?sql`AND (${hasNote})=${q.hasNote==="true"}`:sql``}
+      ${noteFilter}
       ${q.dateFrom?sql`AND ${dateTime}>=${beijingMidnight(q.dateFrom)}`:sql``}
       ${q.dateTo?sql`AND ${dateTime}<(${beijingMidnight(q.dateTo)}::timestamptz+interval '24 hours')`:sql``}
       ${q.sourceId?sql`AND a.source_id=${q.sourceId}`:sql``}
@@ -143,6 +156,7 @@ export async function readLibrary(input: unknown):Promise<ReaderLibrary> {
   }):await candidates(sql,after,q.limit+1);
   const items = rows.slice(0,q.limit).map(r => ({ id:r.id,title:r.title,source:r.source,withdrawn:r.visibility==="withdrawn",category:r.category,
     topicSlugs:topics.filter(topic=>topic.tags.some(tag=>r.tags?.includes(tag))).map(topic=>topic.slug),classificationVersion:r.classification_version,
+    annotationCount:r.annotation_count,annotationUpdatedAt:r.annotation_updated_at?.toISOString()??null,
     state:{articleId:r.id,starred:r.starred??false,status:r.status??"to-read",version:r.version??0,updatedAt:r.updated_at?.toISOString()??null},note:r.note_updated_at?{snippet:truncate(collapseWhitespace(r.note??""),160),updatedAt:r.note_updated_at.toISOString()}:null,matches:matches.get(r.id)??[] }));
   const last = rows[q.limit-1];
   return {items,nextCursor:rows.length>q.limit&&last?encodeCursor("reader-library",{binding,...position(last)}):null,

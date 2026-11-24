@@ -1,6 +1,6 @@
 import {data,Link,useLoaderData,useLocation,useNavigate,useRouteLoaderData} from "react-router";
 import {useEffect,useRef,useState} from 'react';
-import {createHash} from 'node:crypto';
+import {passageBodyKey} from '@agidawn/contracts/passage-key';
 import type {Route} from "./+types/item";
 import type {loader as rootLoader} from "../root";
 import type {ReaderItemDetail} from "@agidawn/contracts/site";
@@ -25,7 +25,7 @@ export const handle={home:"featured"};
 export const shouldRevalidate=()=>true;
 export async function loader({request,params}:Route.LoaderArgs){
   const item=await loadOr404<ReaderItemDetail>(`/api/site/items/${params.id}`,{signal:request.signal});
-  const bodyKey=item.body?createHash('sha256').update('passage-v1\0'+item.body.language+'\0'+item.body.html).digest('hex'):null;
+  const bodyKey=passageBodyKey(item.body);
   return data({...item,bodyKey},{headers:{"Cache-Control":"no-store"}});
 }
 export function meta({loaderData}:Route.MetaArgs){return pageMeta({title:loaderData?.metadataTranslation?.title??loaderData?.title??"文章",path:`/items/${loaderData?.id??""}`,description:loaderData?.metadataTranslation?.summary??loaderData?.summary,type:"article",jsonLd:loaderData?{
@@ -37,6 +37,7 @@ const notices={pending:"全文暂未就绪。可以先阅读摘要，或访问�
 export default function Item(){const item=useLoaderData<typeof loader>();return <ItemReading key={item.id} item={item}/>;}
 function ItemReading({item}:{item:ReaderItemDetail&{bodyKey:string|null}}){const [focus,setFocus]=useState(false),[outlineCollapsed,setOutlineCollapsed]=useState(false);
   const [expanded,setExpanded]=useState<Record<string,boolean>>({});
+  const [actionHost,setActionHost]=useState<HTMLDivElement|null>(null);
   const location=useLocation(),navigate=useNavigate();
   const [clientReady,setClientReady]=useState(isHydrated);
   useEffect(()=>{if(!clientReady)setClientReady(true);},[clientReady]);
@@ -111,9 +112,9 @@ function ItemReading({item}:{item:ReaderItemDetail&{bodyKey:string|null}}){const
         {!!item.related?.length&&<div className="article-related mt-6"><h2 className="text-sm font-medium">继续阅读</h2><ul className="article-related-list mt-3 space-y-3">{item.related.map(related=><li key={related.id} className="article-related-item"><Link viewTransition to={'/items/'+related.id} state={listReturn?{returnToList:listReturn}:undefined} aria-label={related.metadataTranslation?.title??related.title} className="article-related-link"><span className="article-related-title text-accent">{related.metadataTranslation?.title??related.title}</span><span className="article-related-meta mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-3"><span>{related.source.name}</span><time dateTime={related.publishedAt??related.discoveredAt}>{readerDate(related.publishedAt??related.discoveredAt)}</time>{!!related.readingMinutes&&<span>约 {related.readingMinutes} 分钟</span>}</span></Link></li>)}</ul></div>}
       </footer>}
       {webModules().map(module=>module.articleTools?<module.articleTools key={module.name} articleId={item.id} passages={item.bodyKey?{
-        body:reading.body,bodyKey:item.bodyKey,title:metadata?.title??item.title,credit:[item.author,item.source.name].filter(Boolean).join(' · '),
+        body:reading.body,actionHost,bodyKey:item.bodyKey,title:metadata?.title??item.title,credit:[item.author,item.source.name].filter(Boolean).join(' · '),
       }:undefined}/>:null)}
     </article>
   </ArticleLayout>
-  <ArticleTools focus={focus} hasBody={!!html} onFocus={()=>{reading.preserve();transitionAppearance(()=>setFocus(value=>!value));}} onBackToTop={reading.stop}/>
+  <ArticleTools focus={focus} hasBody={!!html} actionHost={setActionHost} onFocus={()=>{reading.preserve();transitionAppearance(()=>setFocus(value=>!value));}} onBackToTop={reading.stop}/>
   </div></EngagementProvider>;}

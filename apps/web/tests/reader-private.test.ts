@@ -19,8 +19,12 @@ test('a selected passage can be annotated privately and shared with a reader at 
         if(!signedIn||!req.headers.cookie){res.statusCode=401;return {};}
         if(url.pathname==='/api/admin/me')return {name:'Owner',csrf:'fixture'};
         if(url.pathname===base)return {state:{starred:false,status:'to-read',version:0},note:{text:'',version:0}};
+        if(url.pathname==='/api/admin/reader/library')return {items:[{id,title:'选区验收',source:'Fixture',category:null,topicSlugs:[],
+          classificationVersion:0,state:{starred:false,status:'to-read',version:0},note:null,annotationCount:marks.size,annotationUpdatedAt:null,matches:[]}],
+          filters:{sources:[],categories:[],topics:[]},nextCursor:null};
+        if(url.pathname==='/api/admin/reader/views')return {items:[]};
         if(!url.pathname.startsWith(base+'/annotations'))return;
-        if(req.method==='GET')return {items:[...marks.values()]};
+        if(req.method==='GET')return {items:[...marks.values()],currentBodyKey:url.searchParams.get('location')?marks.get('one')?.bodyKey:undefined};
         assert.equal(req.headers['x-csrf-token'],'fixture');
         let body='';for await(const part of req)body+=part;
         const data=JSON.parse(body);
@@ -42,21 +46,34 @@ test('a selected passage can be annotated privately and shared with a reader at 
         const selection=getSelection()!;selection.removeAllRanges();selection.addRange(range);
       });
     };
-    await visit(page,url+'?q=重复');await expect(page.getByLabel('私人笔记')).toBeVisible();
+    await visit(page,url+'?q=重复');await expect(page.getByLabel('整篇笔记')).toBeVisible();
     await select();
     const menu=page.getByRole('group',{name:'选中文字操作'});
     await expect(menu).toBeVisible();
     await menu.getByRole('button',{name:'划线',exact:true}).click();
     await expect.poll(()=>marks.size).toBe(1);
+    await expect(page.getByRole('status').filter({hasText:'划线已保存'})).toBeInViewport();
     await paragraph.locator('strong').click();
+    await expect(menu.getByRole('button',{name:'删除划线',exact:true})).toBeVisible();
     await menu.getByRole('button',{name:'蓝色下划线',exact:true}).click();
     await expect.poll(()=>marks.get('one')?.color).toBe('blue');
     await paragraph.locator('strong').click();await menu.getByRole('button',{name:'笔记',exact:true}).click();
     const note=page.getByRole('dialog',{name:'选区笔记'});
     await note.getByLabel('笔记内容').fill('只有站主可见的想法');await note.getByRole('button',{name:'保存笔记'}).click();
     await expect.poll(()=>marks.get('one')?.note).toBe('只有站主可见的想法');
-    await page.reload();await expect(page.getByText('本文划线与笔记（1）',{exact:true})).toBeVisible();
-    await paragraph.locator('strong').click();await menu.getByRole('button',{name:'笔记',exact:true}).click();
+    await expect(page.getByRole('status').filter({hasText:'选区笔记已保存'})).toBeInViewport();
+    await page.reload();await page.evaluate(()=>scrollTo(0,0));
+    const shortcut=page.getByRole('button',{name:'本文划线与笔记（1）',exact:true});
+    await expect(shortcut).toBeInViewport();await shortcut.focus();await page.keyboard.press('Enter');
+    const list=page.getByRole('dialog',{name:'本文划线与笔记'});
+    await expect(list.getByText('只有站主可见的想法',{exact:true})).toBeVisible();
+    await list.getByRole('button',{name:'定位原文'}).click();
+    await expect(paragraph).toBeInViewport();await expect(list).toHaveCount(0);
+    await paragraph.locator('strong').click();await expect(menu.getByRole('button',{name:'删除划线及笔记',exact:true})).toBeVisible();
+    await menu.getByRole('button',{name:'笔记',exact:true}).click();
+    await note.getByRole('button',{name:'删除划线及笔记',exact:true}).click();
+    const confirm=page.getByRole('dialog',{name:'删除划线及笔记'});
+    await confirm.getByRole('button',{name:'取消'}).click();
     await expect(note.getByLabel('笔记内容')).toHaveValue('只有站主可见的想法');
     await note.getByLabel('笔记内容').fill('保留当前草稿');
     await expect.poll(()=>page.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true})))).toBe(true);
@@ -66,6 +83,12 @@ test('a selected passage can be annotated privately and shared with a reader at 
     await expect(note.getByLabel('笔记内容')).toHaveValue('保留当前草稿');
     await note.getByRole('button',{name:'保存笔记'}).click();await expect(note).toHaveCount(0);
     assert.equal(marks.get('one')?.color,'pink');
+    await shortcut.click();await list.getByRole('link',{name:'笔记回顾'}).click();
+    await expect(page.getByRole('heading',{name:'私人笔记回顾'})).toBeVisible();
+    await page.getByText('划线与选区笔记（1）',{exact:true}).click();
+    await expect(page.getByText('保留当前草稿',{exact:true})).toBeVisible();
+    await page.getByRole('link',{name:'定位原文'}).click();await expect(paragraph).toBeInViewport();
+    await expect.poll(()=>page.evaluate(()=>CSS.highlights.get('passage-shared')?.size??0)).toBeGreaterThan(0);
     await select();await menu.getByRole('button',{name:'分享',exact:true}).click();
     const share=page.getByRole('dialog',{name:'分享这段文字'});
     await expect(share.locator('blockquote')).toHaveText('是重复文字的后半');
@@ -80,7 +103,30 @@ test('a selected passage can be annotated privately and shared with a reader at 
     const guest=await browser.newPage({viewport:{width:1024,height:680}});
     await visit(guest,link);await expect.poll(()=>guest.evaluate(()=>scrollY)).toBeGreaterThan(200);
     assert(!(await guest.content()).includes('保留当前草稿'));
+    await expect(guest.getByRole('button',{name:/本文划线与笔记/})).toHaveCount(0);
     await select();await menu.getByRole('button',{name:'笔记',exact:true}).click();
+    await note.getByRole('button',{name:'清空笔记',exact:true}).click();
+    assert.equal(marks.get('one')?.note,'保留当前草稿');
+    await note.getByRole('button',{name:'清除笔记并保留划线'}).click();
+    await expect(page.getByRole('status').filter({hasText:'笔记已清除，划线已保留'})).toBeInViewport();
+    assert.equal(marks.size,1);assert.equal(marks.get('one')?.note,'');
+    await paragraph.locator('strong').click();await menu.getByRole('button',{name:'删除划线',exact:true}).click();
+    await page.getByRole('dialog',{name:'删除划线',exact:true}).getByRole('button',{name:'确认删除'}).click();
+    await expect(page.getByRole('status').filter({hasText:'划线已删除'})).toBeInViewport();assert.equal(marks.size,0);
+    await select();await menu.getByRole('button',{name:'笔记',exact:true}).click();
+    await note.getByLabel('笔记内容').fill('随划线一起删除');await note.getByRole('button',{name:'保存笔记'}).click();
+    await expect(note).toHaveCount(0);await paragraph.locator('strong').click();await menu.getByRole('button',{name:'笔记',exact:true}).click();
+    await note.getByLabel('笔记内容').fill('另一窗口删除时保留的草稿');
+    await note.getByRole('button',{name:'删除划线及笔记'}).click();marks.delete('one');
+    await confirm.getByRole('button',{name:'确认删除'}).click();await expect(confirm.getByRole('alert')).toBeVisible();
+    await confirm.getByRole('button',{name:'重新载入'}).click();
+    await expect(note.getByLabel('笔记内容')).toHaveValue('另一窗口删除时保留的草稿');
+    await expect(note.getByText('这段选文目前没有划线。')).toBeVisible();
+    await note.getByRole('button',{name:'保存笔记'}).click();
+    await expect(note).toHaveCount(0);await paragraph.locator('strong').click();
+    await menu.getByRole('button',{name:'删除划线及笔记',exact:true}).click();await confirm.getByRole('button',{name:'确认删除'}).click();
+    await expect(page.getByRole('status').filter({hasText:'划线及笔记已删除'})).toBeInViewport();assert.equal(marks.size,0);
+    await select();await menu.getByRole('button',{name:'笔记',exact:true}).click();await note.getByLabel('笔记内容').fill('保留当前草稿');
     signedIn=false;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
     await expect(note).toHaveCount(0);assert(!(await page.content()).includes('保留当前草稿'));
     html='<p>换版后的正文。</p>';await guest.reload();
@@ -103,9 +149,9 @@ test('initial owner loading merges focus rechecks and never replaces a newly edi
     }));
     const page=await browser.newPage();await visit(page,web.origin+'/items/initial-owner');await started;
     const checked=page.waitForResponse(response=>response.url().endsWith('/api/auth/session'));await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await(await checked).finished();await page.waitForTimeout(100);
-    releaseFirst();await page.getByLabel('私人笔记').fill('Keep this newly edited draft');
+    releaseFirst();await page.getByLabel('整篇笔记').fill('Keep this newly edited draft');
     const late=reads>1?page.waitForResponse(response=>response.url().endsWith('/articles/initial-owner')):null;releaseSecond();if(late)await(await late).finished();await page.waitForLoadState('networkidle');
-    await expect(page.getByLabel('私人笔记')).toHaveValue('Keep this newly edited draft');assert.equal(reads,1);
+    await expect(page.getByLabel('整篇笔记')).toHaveValue('Keep this newly edited draft');assert.equal(reads,1);
   }finally{releaseFirst();releaseSecond();await browser.close();await web?.stop();}
 });
 
@@ -122,10 +168,10 @@ test('late private saves cannot restore owner state after the quiet session prob
       if(url.pathname==='/api/admin/reader/articles/late-state')return {state,note};
       if(url.pathname==='/api/site/engagement')return {items:[]};
     }));
-    const context=await browser.newContext();await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);const page=await context.newPage();await visit(page,web.origin+'/items/late-state');await expect(page.getByLabel('私人笔记')).toHaveValue(note.text);
-    await page.getByRole('button',{name:'收藏文章',exact:true}).click();await started;expired=true;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(page.getByLabel('私人笔记')).toHaveCount(0);
+    const context=await browser.newContext();await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);const page=await context.newPage();await visit(page,web.origin+'/items/late-state');await expect(page.getByLabel('整篇笔记')).toHaveValue(note.text);
+    await page.getByRole('button',{name:'收藏文章',exact:true}).click();await started;expired=true;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(page.getByLabel('整篇笔记')).toHaveCount(0);
     const returned=page.waitForResponse(response=>response.url().endsWith('/late-state/state'));release();await(await returned).finished();await page.waitForLoadState('networkidle');
-    await expect(page.getByLabel('私人笔记')).toHaveCount(0);assert(!(await page.content()).includes(note.text));
+    await expect(page.getByLabel('整篇笔记')).toHaveCount(0);assert(!(await page.content()).includes(note.text));
   }finally{release();await browser.close();await web?.stop();}
 });
 
@@ -151,7 +197,7 @@ for(const engine of [chromium,webkit])test(`private reading navigation resumes s
         if(url.pathname==='/api/admin/reader/articles/resume-ui')return {article:{id:'resume-ui',title:snapshot.title,classificationVersion:0,category:null,topicSlugs:[]},note,state,currentSnapshot:snapshot};
       }
     }));
-    const context=await browser.newContext({viewport:{width:engine===webkit?390:1440,height:850},reducedMotion:'reduce'});await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);const first=await context.newPage();await visit(first,web.origin+'/admin/reader/articles/resume-ui');await expect(first.getByLabel('私人笔记')).toHaveValue('Keep saved note');await expect(first.getByRole('button',{name:/继续阅读/})).toBeVisible();
+    const context=await browser.newContext({viewport:{width:engine===webkit?390:1440,height:850},reducedMotion:'reduce'});await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);const first=await context.newPage();await visit(first,web.origin+'/admin/reader/articles/resume-ui');await expect(first.getByLabel('整篇笔记')).toHaveValue('Keep saved note');await expect(first.getByRole('button',{name:/继续阅读/})).toBeVisible();
     if(engine===webkit)await first.getByLabel('展开文章目录',{exact:true}).click();
     const nav=first.locator('nav[aria-label="'+(engine===webkit?'折叠文章目录':'文章目录')+'"]');await nav.getByRole('link',{name:outline[1]!.text,exact:true}).click();await expect(nav.getByRole('link',{name:outline[1]!.text,exact:true,includeHidden:true})).toHaveAttribute('aria-current','location');
     await expect.poll(()=>position?.anchor).toBe('sec-2');assert(position!.offset<0.005,'closing the resume offer must not move the selected section past its start');await expect(nav.getByRole('link',{name:outline[1]!.text,exact:true,includeHidden:true})).toHaveAttribute('aria-current','location');assert.equal(otherWrites,0);const saved={...position!},atVersion=puts;
@@ -159,12 +205,12 @@ for(const engine of [chromium,webkit])test(`private reading navigation resumes s
     await second.getByRole('button',{name:/继续阅读/}).click();
     const distance=()=>second.locator('#sec-2').evaluate(el=>el.getBoundingClientRect().top-parseFloat(getComputedStyle(el).scrollMarginTop));await expect.poll(distance).toBeLessThan(4);assert.equal(puts,atVersion,'restoring is read-only');
     await second.evaluate(()=>{const p=document.querySelector('#sec-1 + p') as HTMLElement;p.style.paddingTop='700px';});await expect.poll(distance).toBeLessThan(4);await expect.poll(distance).toBeGreaterThan(-4);
-    await second.setViewportSize({width:390,height:740});await expect.poll(distance).toBeLessThan(4);await expect.poll(distance).toBeGreaterThan(-4);assert.equal(puts,atVersion);assert.equal(position!.version,saved.version);assert.equal(otherWrites,0);await expect(second.getByLabel('私人笔记')).toHaveValue('Keep saved note');
+    await second.setViewportSize({width:390,height:740});await expect.poll(distance).toBeLessThan(4);await expect.poll(distance).toBeGreaterThan(-4);assert.equal(puts,atVersion);assert.equal(position!.version,saved.version);assert.equal(otherWrites,0);await expect(second.getByLabel('整篇笔记')).toHaveValue('Keep saved note');
     await second.mouse.move(180,500);await second.mouse.wheel(0,360);await expect.poll(()=>puts).toBe(atVersion+1);const beforeDisplay={...position!},displayVersion=puts;
-    await first.getByLabel('私人笔记').fill('Display changes keep this unsaved draft');await first.getByText('阅读设置',{exact:true}).click();await first.getByRole('slider',{name:'正文字号',exact:true}).fill('20');await first.getByRole('group',{name:'正文行距',exact:true}).getByRole('radio',{name:'宽松',exact:true}).check();
+    await first.getByLabel('整篇笔记').fill('Display changes keep this unsaved draft');await first.getByText('阅读设置',{exact:true}).click();await first.getByRole('slider',{name:'正文字号',exact:true}).fill('20');await first.getByRole('group',{name:'正文行距',exact:true}).getByRole('radio',{name:'宽松',exact:true}).check();
     await expect.poll(()=>second.locator('#reader-body .prose').evaluate(el=>parseFloat(getComputedStyle(el).fontSize))).toBe(20);
     const offset=()=>second.evaluate(anchor=>{const root=document.getElementById('reader-body')!,heading=document.getElementById(anchor!)!,next=heading.parentElement!.querySelector('#sec-3')!;const line=scrollY+parseFloat(getComputedStyle(root).scrollMarginTop),start=heading.getBoundingClientRect().top+scrollY,end=next.getBoundingClientRect().top+scrollY;return (line-start)/(end-start);},beforeDisplay.anchor);
-    assert.equal(beforeDisplay.anchor,'sec-2');await expect.poll(offset).toBeGreaterThan(beforeDisplay.offset-0.005);await expect.poll(offset).toBeLessThan(beforeDisplay.offset+0.005);await second.waitForTimeout(1100);assert.equal(puts,displayVersion,'appearance-only reflow never writes reading position');assert.equal(position!.version,beforeDisplay.version);await expect(first.getByLabel('私人笔记')).toHaveValue('Display changes keep this unsaved draft');
+    assert.equal(beforeDisplay.anchor,'sec-2');await expect.poll(offset).toBeGreaterThan(beforeDisplay.offset-0.005);await expect.poll(offset).toBeLessThan(beforeDisplay.offset+0.005);await second.waitForTimeout(1100);assert.equal(puts,displayVersion,'appearance-only reflow never writes reading position');assert.equal(position!.version,beforeDisplay.version);await expect(first.getByLabel('整篇笔记')).toHaveValue('Display changes keep this unsaved draft');
     const history=await context.newPage();await visit(history,web.origin+'/admin/reader/snapshots/resume-snapshot');await expect.poll(()=>history.locator('#reader-body .prose').evaluate(el=>parseFloat(getComputedStyle(el).fontSize))).toBe(20);assert.equal(puts,displayVersion);
     await history.getByText('阅读设置',{exact:true}).click();await history.getByRole('group',{name:'正文宽度',exact:true}).getByRole('radio',{name:'窄',exact:true}).check();
     for(const path of ['/admin/reader/articles/resume-ui','/admin/reader/snapshots/resume-snapshot'])for(const width of [800,900,1440]){await history.setViewportSize({width,height:850});await visit(history,web.origin+path);const measure=await history.locator('#reader-body .prose').evaluate(el=>el.getBoundingClientRect().width);assert(measure<=641,`${path} at ${width}: narrow body ${measure} exceeds its reading measure`);assert(await history.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));}
@@ -199,7 +245,7 @@ test('reading without headings stops after conflicts or failures, flushes on hid
     mode=0;await page.getByRole('button',{name:'载入阅读位置',exact:true}).click();await page.getByRole('button',{name:/继续阅读/}).click();await page.mouse.wheel(0,200);await expect.poll(()=>position?.version).toBe(2);assert.equal(position!.anchor,null);
     await page.mouse.wheel(0,300);await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));await expect.poll(()=>position?.version).toBe(3);
     mode=503;await page.mouse.wheel(0,400);await expect(page.getByRole('alert')).toContainText('已停止自动保存');const failed=attempts;await page.mouse.wheel(0,200);await page.waitForTimeout(1100);assert.equal(attempts,failed);
-    mode=401;await page.getByRole('button',{name:'载入阅读位置',exact:true}).click();await expect(page.getByRole('button',{name:/继续阅读/})).toBeVisible();await page.mouse.wheel(0,500);await expect(page).toHaveURL(/\/admin\/login/);await expect(page.getByLabel('私人笔记')).toHaveCount(0);await expect(page.getByText('Saved personal note',{exact:true})).toHaveCount(0);
+    mode=401;await page.getByRole('button',{name:'载入阅读位置',exact:true}).click();await expect(page.getByRole('button',{name:/继续阅读/})).toBeVisible();await page.mouse.wheel(0,500);await expect(page).toHaveURL(/\/admin\/login/);await expect(page.getByLabel('整篇笔记')).toHaveCount(0);await expect(page.getByText('Saved personal note',{exact:true})).toHaveCount(0);
   }finally{await browser.close();await web?.stop();}
 });
 test('Markdown download exports the saved server note, keeps drafts and reports failures without navigating',async()=>{
@@ -217,10 +263,10 @@ test('Markdown download exports the saved server note, keeps drafts and reports 
       }
     }));
     const context=await browser.newContext({acceptDownloads:true});await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);const page=await context.newPage();await visit(page,web.origin+'/items/export-ui');
-    await page.getByLabel('私人笔记').fill('Unsaved private draft');await expect(page.getByText('仅导出已保存笔记，当前草稿不会写入文件。',{exact:true})).toBeVisible();
-    const downloading=page.waitForEvent('download');await page.getByRole('button',{name:'导出笔记 Markdown',exact:true}).click();const download=await downloading;assert.equal(download.suggestedFilename(),'reading-note-export-ui.md');const stream=await download.createReadStream();assert(stream);let content='';for await(const part of stream)content+=part;assert(content.includes('Latest saved note'));assert(!content.includes('Unsaved private draft'));await expect(page.getByLabel('私人笔记')).toHaveValue('Unsaved private draft');assert.equal(writes,0);
-    fail=503;await page.getByRole('button',{name:'导出笔记 Markdown',exact:true}).click();await expect(page.getByRole('alert')).toContainText('导出暂时失败');await expect(page).toHaveURL(/\/items\/export-ui$/);await expect(page.getByLabel('私人笔记')).toHaveValue('Unsaved private draft');
-    fail=401;await page.getByRole('button',{name:'导出笔记 Markdown',exact:true}).click();await expect(page.getByLabel('私人笔记')).toHaveCount(0);assert(!(await page.content()).includes('Unsaved private draft'));assert.equal(writes,0);
+    await page.getByLabel('整篇笔记').fill('Unsaved private draft');await expect(page.getByText('仅导出已保存笔记，当前草稿不会写入文件。',{exact:true})).toBeVisible();
+    const downloading=page.waitForEvent('download');await page.getByRole('button',{name:'导出整篇笔记 Markdown',exact:true}).click();const download=await downloading;assert.equal(download.suggestedFilename(),'reading-note-export-ui.md');const stream=await download.createReadStream();assert(stream);let content='';for await(const part of stream)content+=part;assert(content.includes('Latest saved note'));assert(!content.includes('Unsaved private draft'));await expect(page.getByLabel('整篇笔记')).toHaveValue('Unsaved private draft');assert.equal(writes,0);
+    fail=503;await page.getByRole('button',{name:'导出整篇笔记 Markdown',exact:true}).click();await expect(page.getByRole('alert')).toContainText('导出暂时失败');await expect(page).toHaveURL(/\/items\/export-ui$/);await expect(page.getByLabel('整篇笔记')).toHaveValue('Unsaved private draft');
+    fail=401;await page.getByRole('button',{name:'导出整篇笔记 Markdown',exact:true}).click();await expect(page.getByLabel('整篇笔记')).toHaveCount(0);assert(!(await page.content()).includes('Unsaved private draft'));assert.equal(writes,0);
   }finally{await browser.close();await web?.stop();}
 });
 
@@ -238,9 +284,9 @@ test('a late successful note export is discarded after session verification clea
         return {note:{articleId:'late-export',text:'Saved private note',version:1,updatedAt:null},state:{articleId:'late-export',starred:false,status:'to-read',version:0,updatedAt:null}};
       }
     }));
-    const context=await browser.newContext({acceptDownloads:true});await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);const page=await context.newPage();page.on('download',()=>downloads++);await visit(page,web.origin+'/items/late-export');await expect(page.getByLabel('私人笔记')).toHaveValue('Saved private note');
-    await page.getByRole('button',{name:'导出笔记 Markdown',exact:true}).click();await begun;
-    expired=true;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(page.getByLabel('私人笔记')).toHaveCount(0);
+    const context=await browser.newContext({acceptDownloads:true});await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);const page=await context.newPage();page.on('download',()=>downloads++);await visit(page,web.origin+'/items/late-export');await expect(page.getByLabel('整篇笔记')).toHaveValue('Saved private note');
+    await page.getByRole('button',{name:'导出整篇笔记 Markdown',exact:true}).click();await begun;
+    expired=true;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(page.getByLabel('整篇笔记')).toHaveCount(0);
     const returned=page.waitForResponse(response=>response.url().endsWith('/note.md'));release!();const response=await returned;assert.equal(response.status(),200);await response.finished();await page.waitForTimeout(500);assert.equal(downloads,0,'a response from the expired private session must never create a download');assert(!(await page.content()).includes('Saved private note'));
   }finally{release?.();await browser.close();await web?.stop();}
 });
@@ -275,19 +321,19 @@ test("private notes keep a conflicting draft and disappear when the session ends
     await context.addCookies([{name:"testowner",value:"1",url:web.origin}]);
     const first=await context.newPage(),second=await context.newPage();
     await visit(first,web.origin+"/items/private-ui");await visit(second,web.origin+"/items/private-ui");
-    await expect(first.getByLabel("私人笔记")).toHaveValue("server note");
-    await first.getByLabel("私人笔记").fill("first saved");
+    await expect(first.getByLabel("整篇笔记")).toHaveValue("server note");
+    await first.getByLabel("整篇笔记").fill("first saved");
     await first.getByRole("button",{name:"保存笔记",exact:true}).click();
     await expect(first.getByText("笔记已保存", {exact:true})).toBeVisible();
-    await second.getByLabel("私人笔记").fill("second unsaved draft");
+    await second.getByLabel("整篇笔记").fill("second unsaved draft");
     await second.getByRole("button",{name:"保存笔记",exact:true}).click();
     await expect(second.getByRole("alert")).toContainText("冲突");
-    await expect(second.getByLabel("私人笔记")).toHaveValue("second unsaved draft");
+    await expect(second.getByLabel("整篇笔记")).toHaveValue("second unsaved draft");
     await second.getByRole("button",{name:"载入服务端版本",exact:true}).click();
     await expect(second.getByText("first saved",{exact:true})).toBeVisible();
-    await expect(second.getByLabel("私人笔记")).toHaveValue("second unsaved draft");
+    await expect(second.getByLabel("整篇笔记")).toHaveValue("second unsaved draft");
     await context.clearCookies();await second.evaluate(()=>window.dispatchEvent(new Event("focus")));
-    await expect(second.getByLabel("私人笔记")).toHaveCount(0);
+    await expect(second.getByLabel("整篇笔记")).toHaveCount(0);
     assert.ok(!(await second.content()).includes("second unsaved draft"));
   } finally {await browser.close();await web?.stop();}
 });
@@ -317,11 +363,11 @@ test('private reading keeps body and notes together, protects drafts and restore
     await visit(page,web.origin+'/admin/reader/articles/daily-ui');
     await expect(page.getByText('Private body in the reading page.',{exact:true})).toBeVisible();
     await expect(page.getByRole('button',{name:'重试缺失图片'})).toHaveCount(0);
-    await page.getByLabel('私人笔记').fill('Unfinished draft');
+    await page.getByLabel('整篇笔记').fill('Unfinished draft');
     await expect(page.getByText('笔记尚未保存',{exact:true})).toBeVisible();
     const cancelled=page.waitForEvent('dialog').then(dialog=>dialog.dismiss());
     await page.getByRole('link',{name:'私人书库',exact:true}).first().click();await cancelled;
-    await expect(page.getByLabel('私人笔记')).toHaveValue('Unfinished draft');
+    await expect(page.getByLabel('整篇笔记')).toHaveValue('Unfinished draft');
     await page.getByRole('button',{name:'保存笔记',exact:true}).click();await expect(page.getByText('笔记已保存',{exact:true})).toBeVisible();
     await visit(page,web.origin+'/admin/reader?q=memory&starred=true&status=reading&cursor=daily-return');
     await page.getByRole('link',{name:'Daily reading',exact:true}).click();await expect.poll(()=>new URL(page.url()).pathname).toBe('/admin/reader/articles/daily-ui');
@@ -341,12 +387,12 @@ test('private reading keeps body and notes together, protects drafts and restore
     await expect(page.getByRole('searchbox',{name:'关键词',exact:true})).toHaveValue('');await expect(page.getByRole('combobox',{name:'阅读状态',exact:true})).toBeVisible();await page.reload();await expect(page.getByRole('combobox',{name:'阅读状态',exact:true})).toBeHidden();
     for(const route of ['/admin/reader/articles/daily-ui','/admin/reader/snapshots/daily-snapshot']){
       await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);await visit(page,web.origin+route);
-      await expect(page.getByText('Private body in the reading page.',{exact:true})).toBeVisible();await page.getByLabel('私人笔记').fill('Private session draft');
+      await expect(page.getByText('Private body in the reading page.',{exact:true})).toBeVisible();await page.getByLabel('整篇笔记').fill('Private session draft');
       const source=page.getByRole('button',{name:'查看大图：Private diagram',exact:true}),viewer=page.getByRole('dialog');
       await source.click();await viewer.getByRole('button',{name:'原尺寸',exact:true}).click();await page.keyboard.press('Escape');await expect(viewer).toHaveCount(0);await expect(source).toBeFocused();
       await source.click();await viewer.getByRole('button',{name:'原尺寸',exact:true}).click();
       await context.clearCookies();await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
-      await expect(page).toHaveURL(/\/admin\/login/);await expect(page.getByText('Private body in the reading page.',{exact:true})).toHaveCount(0);await expect(page.getByLabel('私人笔记')).toHaveCount(0);
+      await expect(page).toHaveURL(/\/admin\/login/);await expect(page.getByText('Private body in the reading page.',{exact:true})).toHaveCount(0);await expect(page.getByLabel('整篇笔记')).toHaveCount(0);
       await expect(viewer).toHaveCount(0);await expect.poll(()=>page.evaluate(src=>[...document.images].filter(img=>img.src===src).length,picture)).toBe(0);
     }
   }finally{await browser.close();await web?.stop();}
@@ -392,7 +438,7 @@ test('private library combines keywords and six filters through refresh, paginat
     await search.press('Enter');
     await expect.poll(()=>new URL(page.url()).searchParams.get('q')).toBe('memory MCP');await expect(page).toHaveURL(/sourceId=source/);await expect(page.getByRole('combobox',{name:'类别',exact:true})).toBeVisible();
     assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams),{limit:'7',sourceId:'source',category:'agents',topic:'mcp',starred:'true',status:'reading',hasNote:'true',q:'memory MCP'});
-    await expect(page.getByText('正文：memory & tools',{exact:true})).toBeVisible();await expect(page.getByText('私人笔记：memory <img src=x onerror=alert(1)> private thought',{exact:true})).toBeVisible();assert.equal(await page.locator('img[src="x"]').count(),0);
+    await expect(page.getByText('正文：memory & tools',{exact:true})).toBeVisible();await expect(page.getByText('整篇笔记：memory <img src=x onerror=alert(1)> private thought',{exact:true})).toBeVisible();assert.equal(await page.locator('img[src="x"]').count(),0);
     await visit(page,page.url());await expect(page.getByRole('combobox',{name:'类别',exact:true})).toBeVisible();await expect(page.getByRole('combobox',{name:'类别',exact:true})).toHaveValue('agents');await expect(favorite).toBeHidden();await more.click();
     await expect(page.getByRole('searchbox',{name:'关键词',exact:true})).toHaveValue('memory MCP');
     await page.getByRole('link',{name:'更早的文章',exact:true}).click();
@@ -411,7 +457,7 @@ test('private library combines keywords and six filters through refresh, paginat
     await page.getByRole('searchbox',{name:'关键词',exact:true}).fill('memory');await page.getByRole('searchbox',{name:'关键词',exact:true}).press('Enter');await expect(page.getByText('正文：memory & tools',{exact:true})).toBeVisible();
     await search.fill('one two three four five six seven');await search.press('Enter');
     await expect(page.getByRole('alert')).toContainText('最多输入 6 个关键词');await expect(page.getByRole('searchbox',{name:'关键词',exact:true})).toHaveValue('one two three four five six seven');await expect(page.getByText('正文：memory & tools',{exact:true})).toBeVisible();
-    await context.clearCookies();await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(page).toHaveURL(/\/admin\/login/);await expect(page.getByText('私人笔记：memory <img src=x onerror=alert(1)> private thought',{exact:true})).toHaveCount(0);
+    await context.clearCookies();await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(page).toHaveURL(/\/admin\/login/);await expect(page.getByText('整篇笔记：memory <img src=x onerror=alert(1)> private thought',{exact:true})).toHaveCount(0);
   }finally{await browser.close();await web?.stop();}
 });
 
@@ -446,7 +492,7 @@ for(const engine of [chromium,webkit])test(`library date controls preserve draft
     await date.click();await from.fill('2025-12-08');await page.getByRole('link',{name:'下一页',exact:true}).click();await expect(page).toHaveURL(/cursor=date-next/);await expect(dateField).toBeHidden();assert.deepEqual(Object.fromEntries(queries.at(-1)!),{...applied,cursor:'date-next'});await date.click();await expect(from).toHaveValue('2025-12-27');await expect(to).toHaveValue('2026-01-02');await page.keyboard.press('Escape');await expect(views).toBeVisible();
     const add=page.getByRole('form',{name:'保存常用视图',exact:true});await add.getByLabel('视图名称',{exact:true}).fill('一周笔记');await add.getByRole('button',{name:'保存当前条件为视图',exact:true}).click();await expect(page.getByRole('link',{name:'打开视图：一周笔记',exact:true})).toBeVisible();assert.deepEqual(view!.filters,applied);await expect(page.getByRole('region',{name:'视图：一周笔记',exact:true})).toContainText('2025-12-27');
     await page.evaluate(()=>{Date.now=()=>Date.parse('2026-02-01T00:00:00Z');});await page.getByRole('searchbox',{name:'关键词',exact:true}).fill('view keyword draft');await date.click();await from.fill('2025-12-05');await page.getByRole('link',{name:'打开视图：一周笔记',exact:true}).click();await expect(page).not.toHaveURL(/cursor=/);assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams),applied,'saved dates stay fixed when today changes');await expect(dateField).toBeHidden();await expect(views).toBeVisible();await expect(page.getByRole('searchbox',{name:'关键词',exact:true})).toHaveValue('draft kept');await date.click();await expect(dateField).toHaveValue('note-updated');await expect(from).toHaveValue('2025-12-27');await expect(to).toHaveValue('2026-01-02');await page.keyboard.press('Escape');
-    await page.getByRole('checkbox',{name:'选择 Dated article',exact:true}).check();const download=page.waitForEvent('download');await page.getByRole('button',{name:'导出所选笔记 Markdown（ZIP）',exact:true}).click();await download;assert.deepEqual(writes,[{articleIds:['date-book']}]);await expect(page.getByRole('checkbox',{name:'选择 Dated article',exact:true})).toBeChecked();
+    await page.getByRole('checkbox',{name:'选择 Dated article',exact:true}).check();const download=page.waitForEvent('download');await page.getByRole('button',{name:'导出所选整篇笔记 Markdown（ZIP）',exact:true}).click();await download;assert.deepEqual(writes,[{articleIds:['date-book']}]);await expect(page.getByRole('checkbox',{name:'选择 Dated article',exact:true})).toBeChecked();
     await page.getByRole('button',{name:'批量整理',exact:true}).click();const organizer=page.getByRole('dialog');await expect(organizer).toBeVisible();await organizer.getByRole('radio',{name:'收藏与阅读状态',exact:true}).check();await organizer.getByRole('combobox',{name:'批量阅读状态',exact:true}).selectOption('read');await organizer.getByRole('button',{name:'检查批量变更',exact:true}).click();assert.equal(writes.length,1);await organizer.getByRole('button',{name:'确认整理1篇',exact:true}).click();await expect(organizer).toHaveCount(0);await expect(page.getByRole('checkbox',{name:'选择 Dated article',exact:true})).not.toBeChecked();assert.deepEqual(writes[1],{articles:[{id:'date-book',expectedVersion:3}],status:'read'});assert.deepEqual(Object.fromEntries(queries.at(-1)!),applied);
     for(const width of [320,390,1440]){await page.setViewportSize({width,height:850});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),`${engine.name()} ${width}: no horizontal overflow`);}
     await page.getByRole('checkbox',{name:'选择 Dated article',exact:true}).check();await page.getByRole('searchbox',{name:'关键词',exact:true}).fill('keyword pending');await date.click();const beforeClear=queries.length;await page.getByRole('button',{name:'不限日期',exact:true}).click();await expect(from).toHaveValue('');await expect(to).toHaveValue('');await expect(page.getByRole('searchbox',{name:'关键词',exact:true})).toHaveValue('keyword pending');assert.equal(queries.length,beforeClear,'unlimited date only fills the draft');assert.equal(new URL(page.url()).searchParams.get('dateFrom'),'2025-12-27');await page.getByRole('button',{name:'应用日期',exact:true}).click();await expect.poll(()=>new URL(page.url()).searchParams.has('dateFrom')).toBe(false);await expect(dateField).toBeHidden();await expect(page.getByRole('checkbox',{name:'选择 Dated article',exact:true})).not.toBeChecked();assert.equal(queries.at(-1)!.has('dateFrom'),false);assert.equal(queries.at(-1)!.has('dateTo'),false);assert.equal(queries.at(-1)!.has('dateField'),false);assert.equal(queries.at(-1)!.get('q'),'draft kept');assert.equal(queries.at(-1)!.get('status'),'reading');
@@ -464,12 +510,12 @@ test('note review keeps applied filters, shows saved plain text and stores sorti
       if(url.pathname==='/api/admin/reader/views'){if(req.method==='GET')return {items:view?[view]:[]};let text='';for await(const chunk of req)text+=chunk;const body=JSON.parse(text);return view={id:'review-view',name:body.name,filters:body.filters,version:1,createdAt:'2026-10-29T00:00:00Z',updatedAt:'2026-10-29T00:00:00Z'};}
     }));
     const context=await browser.newContext({viewport:{width:320,height:800}});await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);const page=await context.newPage();await visit(page,web.origin+'/admin/reader?'+new URLSearchParams({...filters,cursor:'old-page',limit:'7'}));
-    await page.getByRole('searchbox',{name:'关键词',exact:true}).fill('Unapplied draft');await page.getByRole('link',{name:'笔记回顾',exact:true}).click();await expect(page.getByRole('heading',{name:'私人笔记回顾',exact:true})).toBeVisible();const applied={...filters,hasNote:'true',sort:'note-updated'};assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams),applied);
-    await expect(page.getByText('已保存笔记：Saved <img src=x> private thought',{exact:true})).toBeVisible();await expect(page.locator('time')).toHaveAttribute('datetime','2026-10-29T01:02:03Z');assert.equal(await page.locator('img[src=x]').count(),0);
-    const more=page.locator('summary').filter({hasText:/^更多筛选$/}),noteFilter=page.getByRole('combobox',{name:'笔记',exact:true}),sort=page.getByRole('button',{name:/^排序 · /});await expect(noteFilter).toBeHidden();await expect(sort).toBeVisible();await more.click();await expect(noteFilter).toHaveValue('true');await sort.click();await expect(page.getByRole('menuitemradio',{name:'笔记最近更新',exact:true})).toHaveAttribute('aria-checked','true');await page.keyboard.press('Escape');await page.getByRole('link',{name:'下一页',exact:true}).click();await expect(page).toHaveURL(/cursor=review-next/);await expect(noteFilter).toBeVisible();
+    await page.getByRole('searchbox',{name:'关键词',exact:true}).fill('Unapplied draft');await page.getByRole('link',{name:'笔记回顾',exact:true}).click();await expect(page.getByRole('heading',{name:'私人笔记回顾',exact:true})).toBeVisible();const applied={...filters,hasNote:'recorded',sort:'note-updated'};assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams),applied);
+    await expect(page.getByText('整篇笔记：Saved <img src=x> private thought',{exact:true})).toBeVisible();await expect(page.locator('time')).toHaveAttribute('datetime','2026-10-29T01:02:03Z');assert.equal(await page.locator('img[src=x]').count(),0);
+    const more=page.locator('summary').filter({hasText:/^更多筛选$/}),noteFilter=page.getByRole('combobox',{name:'笔记',exact:true}),sort=page.getByRole('button',{name:/^排序 · /});await expect(noteFilter).toBeHidden();await expect(sort).toBeVisible();await more.click();await expect(noteFilter).toHaveValue('recorded');await sort.click();await expect(page.getByRole('menuitemradio',{name:'笔记最近更新',exact:true})).toHaveAttribute('aria-checked','true');await page.keyboard.press('Escape');await page.getByRole('link',{name:'下一页',exact:true}).click();await expect(page).toHaveURL(/cursor=review-next/);await expect(noteFilter).toBeVisible();
     await page.locator('summary').filter({hasText:/^常用视图$/}).click();const add=page.getByRole('form',{name:'保存常用视图',exact:true});await add.getByRole('textbox',{name:'视图名称',exact:true}).fill('复习笔记');await add.getByRole('button',{name:'保存当前条件为视图',exact:true}).click();await expect(page.getByRole('link',{name:'打开视图：复习笔记',exact:true})).toBeVisible();assert.deepEqual(view!.filters,applied);await page.getByRole('link',{name:'打开视图：复习笔记',exact:true}).click();await expect(page).not.toHaveURL(/cursor=|limit=/);
     if(!(await noteFilter.isVisible())){await expect(more).toBeVisible();await more.click();}await expect(noteFilter).toBeVisible();await noteFilter.selectOption('false');await expect.poll(()=>new URL(page.url()).searchParams.get('hasNote')).toBe('false');const afterNoteFilter=queries.length;await sort.click();await expect(page.getByRole('menuitemradio',{name:'笔记最近更新',exact:true})).toHaveAttribute('aria-checked','true');await page.getByRole('menuitemradio',{name:'收录时间（从新到旧）',exact:true}).click();await expect.poll(()=>queries.length).toBeGreaterThan(afterNoteFilter);await expect.poll(()=>new URL(page.url()).searchParams.get('sort')??'collected').toBe('collected');await expect(sort).toBeVisible();await expect(page).toHaveURL(/hasNote=false/);assert.equal(new URL(page.url()).searchParams.get('q'),'memory');assert.equal(new URL(page.url()).searchParams.get('sort')??'collected','collected');assert.equal(new URLSearchParams(queries.at(-1)!).get('sort')??'collected','collected');
-    await context.clearCookies();await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(page).toHaveURL(/\/admin\/login/);await expect(page.getByText('已保存笔记：Saved <img src=x> private thought',{exact:true})).toHaveCount(0);
+    await context.clearCookies();await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(page).toHaveURL(/\/admin\/login/);await expect(page.getByText('整篇笔记：Saved <img src=x> private thought',{exact:true})).toHaveCount(0);
   }finally{await browser.close();await web?.stop();}
 });
 
@@ -486,10 +532,10 @@ test('batch note download sends selected ids once and keeps classification and s
     }));
     const context=await browser.newContext({viewport:{width:320,height:800},acceptDownloads:true});await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);const page=await context.newPage();await visit(page,web.origin+'/admin/reader');
     await page.getByRole('checkbox',{name:'全选本页',exact:true}).check();await page.getByRole('checkbox',{name:'选择 Export c',exact:true}).uncheck();await page.getByRole('button',{name:'批量整理',exact:true}).click();let organizer=page.getByRole('dialog');await organizer.getByRole('combobox',{name:'Skills',exact:true}).selectOption('add');await organizer.getByRole('radio',{name:'收藏与阅读状态',exact:true}).check();await organizer.getByRole('combobox',{name:'批量阅读状态',exact:true}).selectOption('read');await organizer.getByRole('button',{name:'关闭',exact:true}).click();await expect(organizer).toHaveCount(0);
-    const download=page.waitForEvent('download');await page.getByRole('button',{name:'导出所选笔记 Markdown（ZIP）',exact:true}).click();await expect(page.getByRole('button',{name:'导出中…',exact:true})).toBeDisabled();await expect.poll(()=>requests.length).toBe(1);release!();const file=await download;assert.equal(file.suggestedFilename(),'reading-notes.zip');const stream=await file.createReadStream();assert(stream);let bytes='';for await(const part of stream)bytes+=part;assert.equal(bytes,'private zip bytes');
+    const download=page.waitForEvent('download');await page.getByRole('button',{name:'导出所选整篇笔记 Markdown（ZIP）',exact:true}).click();await expect(page.getByRole('button',{name:'导出中…',exact:true})).toBeDisabled();await expect.poll(()=>requests.length).toBe(1);release!();const file=await download;assert.equal(file.suggestedFilename(),'reading-notes.zip');const stream=await file.createReadStream();assert(stream);let bytes='';for await(const part of stream)bytes+=part;assert.equal(bytes,'private zip bytes');
     await expect(page.getByRole('checkbox',{name:'选择 Export a',exact:true})).toBeChecked();await page.getByRole('button',{name:'批量整理',exact:true}).click();organizer=page.getByRole('dialog');await expect(organizer.getByRole('combobox',{name:'批量阅读状态',exact:true})).toHaveValue('read');await organizer.getByRole('radio',{name:'分类与主题',exact:true}).check();await expect(organizer.getByRole('combobox',{name:'Skills',exact:true})).toHaveValue('add');await organizer.getByRole('button',{name:'关闭',exact:true}).click();assert.equal(reads,1);assert.deepEqual(requests,[{articleIds:['a','b']}]);assert.deepEqual(writes,[]);
-    fail=503;await page.getByRole('button',{name:'导出所选笔记 Markdown（ZIP）',exact:true}).click();await expect(page.getByRole('alert')).toContainText('Batch download unavailable');await page.getByRole('button',{name:'批量整理',exact:true}).click();organizer=page.getByRole('dialog');await expect(organizer.getByRole('combobox',{name:'Skills',exact:true})).toHaveValue('add');await organizer.getByRole('button',{name:'关闭',exact:true}).click();await expect(page.getByRole('checkbox',{name:'选择 Export a',exact:true})).toBeChecked();
-    fail=401;await page.getByRole('button',{name:'导出所选笔记 Markdown（ZIP）',exact:true}).click();await expect(page).toHaveURL(/\/admin\/login/);assert.deepEqual(writes,[]);
+    fail=503;await page.getByRole('button',{name:'导出所选整篇笔记 Markdown（ZIP）',exact:true}).click();await expect(page.getByRole('alert')).toContainText('Batch download unavailable');await page.getByRole('button',{name:'批量整理',exact:true}).click();organizer=page.getByRole('dialog');await expect(organizer.getByRole('combobox',{name:'Skills',exact:true})).toHaveValue('add');await organizer.getByRole('button',{name:'关闭',exact:true}).click();await expect(page.getByRole('checkbox',{name:'选择 Export a',exact:true})).toBeChecked();
+    fail=401;await page.getByRole('button',{name:'导出所选整篇笔记 Markdown（ZIP）',exact:true}).click();await expect(page).toHaveURL(/\/admin\/login/);assert.deepEqual(writes,[]);
   }finally{release?.();await browser.close();await web?.stop();}
 });
 
@@ -505,7 +551,7 @@ test('a pending batch download is discarded after selection, navigation, refresh
     }));
     const context=await browser.newContext({acceptDownloads:true});await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);const page=await context.newPage();page.on('download',()=>downloads++);await visit(page,web.origin+'/admin/reader');
     for(const action of ['selection','navigation','refresh','expiry']){
-      const pick=page.getByRole('checkbox',{name:'选择 Pending export',exact:true});await pick.check();await page.getByRole('button',{name:'导出所选笔记 Markdown（ZIP）',exact:true}).click();await expect.poll(()=>started).toBe(['selection','navigation','refresh','expiry'].indexOf(action)+1);
+      const pick=page.getByRole('checkbox',{name:'选择 Pending export',exact:true});await pick.check();await page.getByRole('button',{name:'导出所选整篇笔记 Markdown（ZIP）',exact:true}).click();await expect.poll(()=>started).toBe(['selection','navigation','refresh','expiry'].indexOf(action)+1);
       if(action==='selection')await pick.uncheck();
       if(action==='navigation'){await page.getByRole('link',{name:'更早的文章',exact:true}).click();await expect(page).toHaveURL(/cursor=next-batch/);}
       if(action==='refresh'){await page.evaluate(()=>{const router=(globalThis as any).__reactRouterDataRouter;void router.revalidate();});await expect(pick).not.toBeChecked();}
@@ -524,7 +570,7 @@ test('native logout submission invalidates a batch download before the logout re
       if(url.pathname==='/api/admin/reader/library')return {items:[{id:'logout-batch',title:'Logout export',source:'Source',category:null,topicSlugs:[],classificationVersion:0,state:{articleId:'logout-batch',starred:false,status:'to-read',version:0,updatedAt:null},note:null,matches:[]}],nextCursor:null,filters:{sources:[],categories:[],topics:[]}};
       if(url.pathname==='/api/admin/reader/notes/export.zip'){started++;await new Promise<void>(resolve=>releaseZip=resolve);res.setHeader('content-type','application/zip');return res.end(Buffer.from('late private file'));}
     }));
-    const context=await browser.newContext({acceptDownloads:true});await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);const page=await context.newPage();page.on('download',()=>downloads++);await visit(page,web.origin+'/admin/reader');await page.getByRole('checkbox',{name:'全选本页',exact:true}).check();await page.getByRole('button',{name:'导出所选笔记 Markdown（ZIP）',exact:true}).click();await expect.poll(()=>started).toBe(1);
+    const context=await browser.newContext({acceptDownloads:true});await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);const page=await context.newPage();page.on('download',()=>downloads++);await visit(page,web.origin+'/admin/reader');await page.getByRole('checkbox',{name:'全选本页',exact:true}).check();await page.getByRole('button',{name:'导出所选整篇笔记 Markdown（ZIP）',exact:true}).click();await expect.poll(()=>started).toBe(1);
     await page.evaluate(()=>document.querySelector<HTMLFormElement>('form[action="/api/auth/logout"]')!.requestSubmit());await expect.poll(()=>logoutStarted).toBe(1);releaseZip!();await page.waitForTimeout(500);assert.equal(downloads,0,'logout began even though the original document remains mounted');releaseLogout!();
   }finally{releaseZip?.();releaseLogout?.();await browser.close();await web?.stop();}
 });
@@ -558,12 +604,12 @@ test('private article topic choices save, survive reload and remain editable aft
     await page.getByRole('button',{name:'保存分类与主题',exact:true}).click();await expect(page.getByText('分类与主题已保存',{exact:true})).toBeVisible();
     assert.deepEqual(writes[0],{expectedVersion:0,category:'agents',topicSlugs:['skills']});
     await visit(page,page.url());await expect(page.getByRole('checkbox',{name:'Skills 与扩展',exact:true})).toBeChecked();
-    await page.getByLabel('私人笔记').fill('Keep note draft');
+    await page.getByLabel('整篇笔记').fill('Keep note draft');
     await page.getByRole('checkbox',{name:'MCP 与工具调用',exact:true}).check();conflict=true;article={...article,classificationVersion:2,topicSlugs:['mcp']};
     await page.getByRole('button',{name:'保存分类与主题',exact:true}).click();await expect(page.getByRole('alert')).toContainText('冲突');
     await expect(page.getByRole('checkbox',{name:'Skills 与扩展',exact:true})).toBeChecked();await expect(page.getByRole('checkbox',{name:'MCP 与工具调用',exact:true})).toBeChecked();
     await page.getByRole('button',{name:'重新载入分类与主题',exact:true}).click();
-    await expect(page.getByRole('checkbox',{name:'Skills 与扩展',exact:true})).not.toBeChecked();await expect(page.getByLabel('私人笔记')).toHaveValue('Keep note draft');
+    await expect(page.getByRole('checkbox',{name:'Skills 与扩展',exact:true})).not.toBeChecked();await expect(page.getByLabel('整篇笔记')).toHaveValue('Keep note draft');
     conflict=false;await page.getByRole('checkbox',{name:'MCP 与工具调用',exact:true}).uncheck();await page.getByRole('button',{name:'保存分类与主题',exact:true}).click();
     await expect(page.getByText('分类与主题已保存',{exact:true})).toBeVisible();assert.deepEqual(writes.at(-1)!.topicSlugs,[]);assert.equal(writes.at(-1)!.expectedVersion,2);
     await context.clearCookies();await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(page).toHaveURL(/\/admin\/login/);await expect(page.getByRole('checkbox')).toHaveCount(0);
@@ -621,7 +667,7 @@ test('private bulk selection survives conflicts and clears on reload, filtering,
       if(url.pathname==='/api/admin/reader/classification'&&req.method==='PATCH'){version++;res.statusCode=409;return {detail:'分类已改变'};}
     }));
     const context=await browser.newContext({viewport:{width:320,height:700}});await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);const page=await context.newPage();await visit(page,web.origin+'/admin/reader');
-    const pick=page.getByRole('checkbox',{name:'选择 Selectable article',exact:true});await expect(page.getByRole('button',{name:'批量整理',exact:true})).toBeDisabled();await expect(page.getByRole('button',{name:'导出所选笔记 Markdown（ZIP）',exact:true})).toBeDisabled();
+    const pick=page.getByRole('checkbox',{name:'选择 Selectable article',exact:true});await expect(page.getByRole('button',{name:'批量整理',exact:true})).toBeDisabled();await expect(page.getByRole('button',{name:'导出所选整篇笔记 Markdown（ZIP）',exact:true})).toBeDisabled();
     await pick.check();await page.getByRole('button',{name:'批量整理',exact:true}).click();const organizer=page.getByRole('dialog'),action=organizer.getByRole('combobox',{name:'Skills 与扩展',exact:true});
     await action.selectOption('add');await organizer.getByRole('button',{name:'检查批量变更',exact:true}).click();await organizer.getByRole('button',{name:'确认整理1篇',exact:true}).click();
     await expect(organizer.getByRole('alert')).toContainText('整批未保存');await expect(organizer).toBeVisible();

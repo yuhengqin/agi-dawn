@@ -53,7 +53,7 @@ export default defineServerModule({ name: "reader",on:{articleCreated:registerTr
   app.patch("/api/admin/reader/state",adminHandler(async(req,_reply,admin)=>saveBulkState(req.body,admin.name)));
   app.put("/api/admin/reader/articles/:id/note",adminHandler(async(req,_reply,admin)=>writeNote(id(req),req.body,admin.name)));
   const annotations='/api/admin/reader/articles/:id/annotations';
-  app.get(annotations,adminHandler(async req=>listAnnotations(id(req))));
+  app.get(annotations,adminHandler(async req=>listAnnotations(id(req),(req.query as {location?:string}).location==='true')));
   app.post(annotations,adminHandler(async(req,_reply,admin)=>createAnnotation(id(req),req.body,admin.name)));
   app.patch(annotations+'/:mark',adminHandler(async(req,_reply,admin)=>updateAnnotation(id(req),(req.params as {mark:string}).mark,req.body,admin.name)));
   app.delete(annotations+'/:mark',adminHandler(async(req,_reply,admin)=>deleteAnnotation(id(req),(req.params as {mark:string}).mark,req.body,admin.name)));

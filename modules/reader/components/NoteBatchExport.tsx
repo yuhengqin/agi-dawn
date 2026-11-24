@@ -34,7 +34,7 @@ export default function NoteBatchExport({ids,result,blocked,onBusy}:{ids:string[
     }finally{if(started===generation.current){pending.current=null;setRunning(false);onBusy(false);}}
   };
   return <section aria-label="批量导出笔记" aria-busy={running} className="min-w-0">
-    <button type="button" disabled={blocked||running||leaving||!ids.length} aria-describedby={description} className="min-h-12 rounded-control border border-line px-4 disabled:opacity-50" onClick={()=>void download()}>{running?'导出中…':'导出所选笔记 Markdown（ZIP）'}</button>
+    <button type="button" disabled={blocked||running||leaving||!ids.length} aria-describedby={description} className="min-h-12 rounded-control border border-line px-4 disabled:opacity-50" onClick={()=>void download()}>{running?'导出中…':'导出所选整篇笔记 Markdown（ZIP）'}</button>
     <p id={description} className="sr-only">每篇文章一个 Markdown 文件，只读取服务端已保存笔记。无笔记的文章也保留文件。</p>
     {error&&<p role="alert" className="mt-2 text-sm text-hot">{error}</p>}{message&&<p role="status" className="mt-2 text-sm">{message}</p>}
   </section>;

@@ -15,3 +15,10 @@ export function librarySearch(value: string) {
 export function withLibrarySearch(path: string, search: string) {
   return search ? path + "?" + new URLSearchParams({library: search}) : path;
 }
+
+export function noteReviewHref(applied:Record<string,string>={}) {
+  const query=new URLSearchParams(librarySearch(new URLSearchParams(applied).toString()));
+  query.delete("limit");query.delete("cursor");
+  query.set("hasNote","recorded");query.set("sort","note-updated");
+  return "/admin/reader?"+query;
+}

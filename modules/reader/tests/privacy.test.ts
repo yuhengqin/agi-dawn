@@ -14,6 +14,7 @@ import {addCategory} from "@agidawn/backend/admin/categories";
 import {tag} from "../../../tests/setup.ts";
 import {currentSnapshot} from "../archive/snapshots.ts";
 import {unzipSync,strFromU8} from 'fflate';
+import {passageBodyKey} from '@agidawn/contracts/passage-key';
 
 installModules([reader]);
 const app = await buildApp();
@@ -87,8 +88,54 @@ test('passage annotations stay private, identify an exact range and reject stale
   assert((await app.inject({method:'DELETE',url:base.replace(id,other)+'/'+mark.id,headers,payload:{expectedVersion:mark.version+1}})).statusCode>=400);
   const published=await app.inject('/api/site/items/'+id);
   assert.equal(published.statusCode,200);assert(!published.body.includes('private passage note'));
+  const forReview=async()=>(await app.inject({url:base+'?location=true',headers})).json();
+  const current=await forReview();assert.match(current.currentBodyKey,/^[a-f0-9]{64}$/);
+  assert.equal(current.currentBodyKey,passageBodyKey(published.json().body));assert.notEqual(current.currentBodyKey,current.items[0].bodyKey);
+  await sql`UPDATE sources SET site_fulltext=false WHERE id=${source}`;
+  const restricted=await forReview();assert.equal(restricted.currentBodyKey,null);assert.equal(restricted.items[0].note,edit.note);
   assert.equal((await app.inject({method:'DELETE',url:base+'/'+mark.id,headers,payload:{expectedVersion:mark.version+1}})).statusCode,200);
   assert.deepEqual((await app.inject({url:base,headers})).json().items,[]);
+});
+
+test('note review groups article notes and passages, including existing highlights with no note',async()=>{
+  const headers=await ownerHeaders(),source='review-'+tag();
+  await sql`INSERT INTO sources(id,name,kind,site_fulltext) VALUES(${source},'Review','rss',true)`;
+  const make=async(slug:string)=>(await upsertMaterial({sourceId:source,title:slug,url:`https://example.org/${source}/${slug}`,via:'fetch'})).articleId;
+  const [whole,both,plain,unused]=await Promise.all(['whole','both','plain','unused'].map(make));
+  const note=async(id:string)=>app.inject({method:'PUT',url:`/api/admin/reader/articles/${id}/note`,headers,payload:{text:'Whole thought',expectedVersion:0}});
+  await note(whole);await note(both);
+  const add=async(id:string,quote:string,noteText:string,start=0)=>{
+    const reply=await app.inject({method:'POST',url:`/api/admin/reader/articles/${id}/annotations`,headers,
+      payload:{bodyKey:'d'.repeat(64),start,end:start+quote.length,quote,note:noteText,color:'blue'}});
+    assert.equal(reply.statusCode,200,reply.body);return reply.json().id as string;
+  };
+  await add(both,'rare excerpt','private thought');await add(both,'another excerpt','',20);
+  const old=await add(plain,'old underline','');
+  const list=async(query:Record<string,string>)=>{
+    const reply=await app.inject({url:'/api/admin/reader/library?'+new URLSearchParams({sourceId:source,sort:'note-updated',hasNote:'recorded',...query}),headers});
+    assert.equal(reply.statusCode,200,reply.body);assert.equal(reply.headers['cache-control'],'no-store');return reply.json();
+  };
+  assert.equal((await list({limit:'1'})).items[0].id,plain);
+  const first=await list({limit:'1'}),second=await list({limit:'1',cursor:first.nextCursor}),third=await list({limit:'1',cursor:second.nextCursor});
+  assert.deepEqual([first,second,third].map(p=>p.items[0].id),[plain,both,whole]);
+  assert.equal(third.nextCursor,null);assert.equal(second.items[0].annotationCount,2);
+  assert.equal(first.items[0].note,null);assert.ok(first.items[0].annotationUpdatedAt);
+  const hits=await list({q:'rare thought'});assert.deepEqual(hits.items.map((i:{id:string})=>i.id),[both]);
+  assert(hits.items[0].matches.some((m:{field:string})=>m.field==='excerpt'));
+  assert(hits.items[0].matches.some((m:{field:string})=>m.field==='annotation'));
+  assert.deepEqual((await list({q:'RARE rare'})).items.map((i:{id:string})=>i.id),[both]);
+  const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  assert.equal((await list({dateField:'note-updated',dateFrom:day,dateTo:day})).items.length,3);
+  assert.deepEqual((await list({hasNote:'true'})).items.map((i:{id:string})=>i.id),[both,whole]);
+  const revise=await app.inject({method:'PATCH',url:`/api/admin/reader/articles/${plain}/annotations/${old}`,headers,payload:{color:'ink',note:'revised',expectedVersion:1}});
+  assert.equal(revise.statusCode,200);
+  const actual=await sql`SELECT created_at FROM audit_log WHERE subject=${'article:'+plain} AND action='reader.annotation.update'`;
+  assert.equal((await list({})).items[0].annotationUpdatedAt,actual[0]!.created_at.toISOString());
+  // The earlier creation audit cannot be used as the date of the current version.
+  await sql`DELETE FROM audit_log WHERE subject=${'article:'+plain} AND action='reader.annotation.update'`;
+  const undated=(await list({})).items.at(-1);
+  assert.equal(undated.id,plain);assert.equal(undated.annotationUpdatedAt,null);
+  assert(!(await list({})).items.some((i:{id:string})=>i.id===unused));
 });
 
 test('private Markdown export reads saved notes and current metadata without changing any article data',async()=>{

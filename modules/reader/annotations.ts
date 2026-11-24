@@ -1,7 +1,9 @@
 import {z} from 'zod';
 import {sql} from '@agidawn/backend/db';
 import {audit,Conflict} from '@agidawn/backend/audit';
-import {annotationColors,annotationNoteLimit,annotationQuoteLimit,type PassageAnnotation} from './contracts.ts';
+import {loadItemDetail} from '@agidawn/backend/publication/detail';
+import {passageBodyKey} from '@agidawn/contracts/passage-key';
+import {annotationColors,annotationNoteLimit,annotationQuoteLimit,type ArticleAnnotations,type PassageAnnotation} from './contracts.ts';
 import {requireArticle} from './state.ts';
 
 const color=z.enum(annotationColors);
@@ -15,10 +17,13 @@ const edit=z.object({expectedVersion,color,note}).strict();
 const remove=z.object({expectedVersion}).strict();
 const columns=sql`id, body_key AS "bodyKey", start_offset AS start, end_offset AS "end", quote, color, note, version`;
 
-export async function listAnnotations(articleId:string){
+export async function listAnnotations(articleId:string,includeLocation=false):Promise<ArticleAnnotations>{
   await requireArticle(articleId);
-  return {items:await sql<PassageAnnotation[]>`SELECT ${columns} FROM reader_annotations
-    WHERE article_id=${articleId} ORDER BY body_key,start_offset,end_offset`};
+  const items=await sql<PassageAnnotation[]>`SELECT ${columns} FROM reader_annotations
+    WHERE article_id=${articleId} ORDER BY body_key,start_offset,end_offset`;
+  if(!includeLocation||!items.length)return {items};
+  const current=await loadItemDetail(articleId);
+  return {items,currentBodyKey:current.kind==='found'?passageBodyKey(current.item.body):null};
 }
 
 export async function createAnnotation(articleId:string,input:unknown,actor:string){

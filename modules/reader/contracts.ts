@@ -21,6 +21,7 @@ export interface Passage {start:number;end:number;quote:string}
 export interface PassageAnnotation extends Passage {
   id:string; bodyKey:string; color:AnnotationColor; note:string; version:number;
 }
+export interface ArticleAnnotations {items:PassageAnnotation[];currentBodyKey?:string|null}
 export interface ReaderStatePatch { expectedVersion: number; starred?: boolean; status?: ReaderState["status"] }
 export interface BulkReaderStatePatch { articles:Array<{id:string;expectedVersion:number}>;starred?:boolean;status?:ReaderState["status"] }
 export interface BulkReaderStateResult { selected:number;changed:number }
@@ -36,11 +37,12 @@ export interface LibraryFilters {
   categories:Array<{id:string;name:string}>;
   topics:Array<{slug:string;name:string;definition:string}>;
 }
-export interface ReaderViewQuery {q?:string;sourceId?:string;category?:string;topic?:string;starred?:"true"|"false";status?:ReaderState["status"];hasNote?:"true"|"false";sort?:"collected"|"note-updated";dateField?:"collected"|"note-updated";dateFrom?:string;dateTo?:string}
+export const noteFilterLabels={recorded:"有划线或笔记",true:"有整篇笔记",false:"无整篇笔记"} as const;
+export interface ReaderViewQuery {q?:string;sourceId?:string;category?:string;topic?:string;starred?:"true"|"false";status?:ReaderState["status"];hasNote?:keyof typeof noteFilterLabels;sort?:"collected"|"note-updated";dateField?:"collected"|"note-updated";dateFrom?:string;dateTo?:string}
 export const readerViewQueryKeys=["q","sourceId","category","topic","starred","status","hasNote","sort","dateField","dateFrom","dateTo"] as const;
 export interface SavedReaderView {id:string;name:string;filters:ReaderViewQuery;version:number;createdAt:string;updatedAt:string}
 export interface ReaderLibrary {
-  items:Array<{id:string;title:string;source:string;withdrawn:boolean;category:string|null;topicSlugs:string[];classificationVersion:number;state:ReaderState;note:{snippet:string;updatedAt:string}|null;matches:LibraryMatch[]}>;
+  items:Array<{id:string;title:string;source:string;withdrawn:boolean;category:string|null;topicSlugs:string[];classificationVersion:number;state:ReaderState;note:{snippet:string;updatedAt:string}|null;annotationCount:number;annotationUpdatedAt:string|null;matches:LibraryMatch[]}>;
   nextCursor:string|null;filters:LibraryFilters;
 }
 export interface BulkClassificationPatch {
@@ -48,7 +50,7 @@ export interface BulkClassificationPatch {
 }
 export interface BulkClassificationResult {selected:number;changed:number}
 export interface ManagedTopic {slug:string;name:string;definition:string;version:number;articleCount:number}
-export interface LibraryMatch {field:"title"|"summary"|"body"|"note";snippet:string}
+export interface LibraryMatch {field:"title"|"summary"|"body"|"note"|"excerpt"|"annotation";snippet:string}
 
 export interface ArchiveLimits {
   maxAssetBytes: number; maxSnapshotBytes: number; maxAssetsPerSnapshot: number; downloadConcurrency: number; timeoutMs: number;

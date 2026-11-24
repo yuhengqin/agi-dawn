@@ -6,10 +6,11 @@ import type {BulkClassificationPatch,BulkClassificationResult,BulkReaderStatePat
 import {withLibrarySearch} from "../library-navigation.ts";
 import {fullDateTime} from "../../../apps/web/app/lib/format.ts";
 import NoteBatchExport from './NoteBatchExport.tsx';
+import LibraryPassages from './LibraryPassages.tsx';
 
 const control="mt-1 block min-h-12 w-full min-w-0 rounded-control border border-line bg-surface px-3 text-base focus-visible:outline-2 focus-visible:outline-accent";
 const button="min-h-12 rounded-control border border-line px-4 disabled:opacity-50";
-const matchLabels={title:"标题",summary:"摘要",body:"正文",note:"私人笔记"};
+const matchLabels={title:"标题",summary:"摘要",body:"正文",note:"整篇笔记",excerpt:"划线摘录",annotation:"选区笔记"};
 const statusLabels={'to-read':"待读",reading:"在读",read:"已读"};
 
 export default function LibraryOrganizer({items,filters,navigating,returnSearch,hasCursor}:{
@@ -113,8 +114,12 @@ export default function LibraryOrganizer({items,filters,navigating,returnSearch,
       <div className="min-w-0 flex-1"><Link className="scroll-mt-24 break-words text-lg text-accent" to={withLibrarySearch("/admin/reader/articles/"+item.id,returnSearch)}>{item.title}</Link><p className="mt-1 text-sm text-ink-3">{item.source} · {statusLabels[item.state.status]} {item.state.starred?"· 已收藏":""} {item.withdrawn?"· 已下架":""}</p>
         {item.category!==undefined&&<p className="mt-1 break-words text-sm text-ink-3">分类：{item.category?(categoryNames.get(item.category)??item.category):"待分类"}
           {!!item.topicSlugs?.length&&<> · 主题：{item.topicSlugs.map(slug=>topicNames.get(slug)??slug).join("、")}</>}</p>}
-        {item.note&&<div className="mt-3 text-sm leading-relaxed"><p className="break-words"><span className="font-medium">{item.matches.some(match=>match.field==='note')?'私人笔记（命中关键词）':'已保存笔记'}：</span>{item.matches.find(match=>match.field==='note')?.snippet??item.note.snippet}</p><p className="mt-1 text-ink-3">笔记保存：<time dateTime={item.note.updatedAt}>{fullDateTime(item.note.updatedAt)}</time></p></div>}
-        {item.matches.length>0&&<div className="mt-3 space-y-2 text-sm leading-relaxed">{item.matches.filter(match=>!item.note||match.field!=='note').map(match=><p key={match.field} className="break-words"><span className="font-medium">{matchLabels[match.field]}：</span>{match.snippet}</p>)}</div>}</div>
+        {item.note&&<div className="mt-3 text-sm leading-relaxed"><p className="break-words"><span className="font-medium">{item.matches.some(match=>match.field==='note')?'整篇笔记（命中关键词）':'整篇笔记'}：</span>{item.matches.find(match=>match.field==='note')?.snippet??item.note.snippet}</p><p className="mt-1 text-ink-3">笔记保存：<time dateTime={item.note.updatedAt}>{fullDateTime(item.note.updatedAt)}</time></p></div>}
+        {item.note&&<Link className="text-sm text-accent underline" to={withLibrarySearch("/admin/reader/articles/"+item.id,returnSearch)+"#private-notes"}>打开整篇笔记</Link>}
+        {item.annotationCount>0&&<><LibraryPassages key={item.id+':'+item.annotationCount+':'+item.annotationUpdatedAt} articleId={item.id} count={item.annotationCount} returnSearch={returnSearch}
+          hits={item.matches.filter(match=>match.field==='annotation'||match.field==='excerpt')}/>
+          {item.annotationUpdatedAt&&<p className="text-sm text-ink-3">划线更新：<time dateTime={item.annotationUpdatedAt}>{fullDateTime(item.annotationUpdatedAt)}</time></p>}</>}
+        {item.matches.length>0&&<div className="mt-3 space-y-2 text-sm leading-relaxed">{item.matches.filter(match=>match.field!=='annotation'&&match.field!=='excerpt'&&(!item.note||match.field!=='note')).map(match=><p key={match.field} className="break-words"><span className="font-medium">{matchLabels[match.field]}：</span>{match.snippet}</p>)}</div>}</div>
     </li>)}</ol></fieldset>
     {!items.length&&<p className="py-4">{hasCursor?"这一页已没有符合条件的文章。":"没有符合条件的文章。"}</p>}
   </div>;

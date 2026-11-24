@@ -25,17 +25,17 @@
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   min-height: 34px; padding: 0 10px; border-radius: var(--radius-control); cursor: pointer;
 }
-.passage-tools button:hover, .passage-close:hover, .passage-list button:hover { background: var(--bg-sunk); }
+.passage-tools button:hover, .passage-close:hover { background: var(--bg-sunk); }
 .passage-tools button:disabled, .passage-dialog button:disabled { opacity: .55; cursor: wait; }
 .passage-swatches { display: flex; padding-inline: 3px; border-inline: 1px solid var(--line); }
 .passage-tools .passage-swatch { width: 25px; padding: 0; }
-.passage-swatch i, .passage-list i { display: inline-block; width: 14px; height: 14px; border-radius: 9999px; flex-shrink: 0; }
-[data-color="yellow"] i, .passage-list i[data-color="yellow"] { background: var(--passage-yellow); }
-[data-color="pink"] i, .passage-list i[data-color="pink"] { background: var(--passage-pink); }
-[data-color="blue"] i, .passage-list i[data-color="blue"] { background: var(--passage-blue); }
-[data-color="ink"] i, .passage-list i[data-color="ink"] { background: var(--passage-ink); }
+.passage-swatch i, .passage-entries i { display: inline-block; width: 14px; height: 14px; border-radius: 9999px; flex-shrink: 0; }
+[data-color="yellow"] i, .passage-entries i[data-color="yellow"] { background: var(--passage-yellow); }
+[data-color="pink"] i, .passage-entries i[data-color="pink"] { background: var(--passage-pink); }
+[data-color="blue"] i, .passage-entries i[data-color="blue"] { background: var(--passage-blue); }
+[data-color="ink"] i, .passage-entries i[data-color="ink"] { background: var(--passage-ink); }
 .passage-swatch[aria-pressed="true"] i { outline: 1px solid var(--ink); outline-offset: 2px; }
-:is(.passage-tools,.passage-dialog,.passage-list) :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:is(.passage-tools,.passage-dialog,.passage-entries) :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .passage-dialog {
   position: fixed; inset: 0; margin: auto; width: min(480px, calc(100vw - 32px));
@@ -54,7 +54,9 @@
   font-family: Georgia, "Songti SC", serif; font-size: 17px; line-height: 1.7;
 }
 .passage-credit, .passage-hint, .passage-counter { color: var(--ink-3); font-size: 13px; overflow-wrap: anywhere; }
-.passage-counter { margin-top: -10px; text-align: right; font-variant-numeric: tabular-nums; }
+.passage-note-meta { display: flex; align-items: center; gap: 12px; margin-top: -8px; }
+.passage-note-meta button { color: var(--ink-3); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.passage-counter { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
 .passage-field { display: grid; gap: 6px; font-weight: 500; }
 .passage-field textarea, .passage-panel input { width: 100%; padding: 9px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-control); background: var(--bg); color: var(--ink); font: inherit; }
 .passage-field textarea { min-height: 104px; resize: vertical; font-weight: 400; }
@@ -71,11 +73,18 @@
 .passage-compare h3 { font-size: 13px; color: var(--ink-3); }
 .passage-card, .passage-qr { display: block; margin-inline: auto; max-height: 53dvh; max-width: 100%; width: auto; object-fit: contain; }
 .passage-qr { width: 210px; image-rendering: pixelated; }
-.passage-list { margin-block: 20px; padding-block: 8px; border-block: 1px solid var(--line); font-size: 14px; }
-.passage-list summary { cursor: pointer; width: fit-content; padding: 6px 0; font-weight: 500; }
-.passage-list button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px; text-align: start; border-radius: var(--radius-control); cursor: pointer; }
-.passage-list button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.passage-list small { flex: none; color: var(--ink-3); }
+.public-article-reading .floating-tools { align-items: flex-end; }
+.floating-tools .passage-shortcut { width: auto; gap: 6px; padding-inline: 12px; font-size: 13px; }
+.passage-feedback { position: fixed; inset: auto 0 24px; z-index: 60; text-align: center; pointer-events: none; }
+.passage-feedback span { display: inline-block; padding: 8px 16px; border-radius: var(--radius-control); background: var(--ink); color: var(--bg); box-shadow: var(--shadow-pop); font-size: 14px; }
+.passage-entries { display: grid; gap: 12px; font-size: 14px; }
+.passage-entries li + li { border-top: 1px solid var(--line); padding-top: 12px; }
+.passage-entries li blockquote, .passage-entry-note { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+.passage-entries li blockquote { margin: 0; padding: 0; border: 0; color: var(--ink-2); }
+.passage-entries i { width: 9px; height: 9px; margin-inline-end: 8px; vertical-align: middle; }
+.passage-entry-note { margin-top: 6px; }
+.passage-entry-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; color: var(--ink-3); font-size: 13px; }
+.passage-entry-actions :is(a,button) { padding-block: 5px; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .article-prose .passage-note-marker {
   display: inline-flex; align-items: center; justify-content: center; vertical-align: text-bottom;
   width: 24px; height: 24px; margin-inline-start: 4px; padding: 0; border: 1px solid var(--line-strong);

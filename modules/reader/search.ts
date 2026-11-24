@@ -7,6 +7,7 @@ import type {LibraryMatch} from "./contracts.ts";
 
 export interface LibraryRow {
   id:string;title:string;source:string;summary:string|null;note:string|null;discovered_at:Date;cursor_at:string;note_at:string|null;note_updated_at:Date|null;
+  annotation_count:number;annotation_updated_at:Date|null;
   visibility:string|null;category:string|null;tags:string[]|null;classification_version:number;starred:boolean|null;status:"to-read"|"reading"|"read"|null;version:number|null;updated_at:Date|null;
 }
 function bodyText(html:string){
@@ -30,12 +31,27 @@ export async function searchLibraryBatch(db:Db,rows:LibraryRow[],words:string[])
     WHERE article_id=ANY(${captures.map(c=>c.articleId)}::text[]) AND representation_hash=ANY(${[...hashes.values()]}::text[])`:[];
   const bodies=new Map(captures.filter(capture=>snapshots.some(s=>s.article_id===capture.articleId&&s.body_revision===capture.bodyRevision&&s.representation_hash===hashes.get(capture.articleId)))
     .map(capture=>[capture.articleId,bodyText(capture.bodyHtml)]));
+  const annotated=rows.filter(row=>row.annotation_count>0).map(row=>row.id);
+  type Field=[LibraryMatch["field"],string];
+  const excerpts=new Map<string,Field[]>();
+  if(annotated.length){
+    const marks=await db<{article_id:string;quote:string;note:string}[]>`SELECT article_id,quote,note FROM reader_annotations
+      WHERE article_id=ANY(${annotated}::text[]) ORDER BY article_id,body_key,start_offset,end_offset`;
+    for(const mark of marks){
+      const fields=excerpts.get(mark.article_id)??[];
+      fields.push(["excerpt",mark.quote],["annotation",mark.note]);excerpts.set(mark.article_id,fields);
+    }
+  }
   const matches=new Map<string,LibraryMatch[]>();
   for(const row of rows){
-    const fields:Array<[LibraryMatch["field"],string]>=[["title",row.title],["summary",row.summary??""],["body",bodies.get(row.id)??""],["note",row.note??""]];
-    const texts=fields.map(([field,text])=>({field,text:collapseWhitespace(text),lower:collapseWhitespace(text).toLowerCase()}));
-    if(words.every(word=>texts.some(text=>text.lower.includes(word))))matches.set(row.id,texts.filter(text=>words.some(word=>text.lower.includes(word)))
-      .map(({field,text})=>({field,snippet:snippet(text,words)})));
+    const fields:Field[]=[["title",row.title],["summary",row.summary??""],["body",bodies.get(row.id)??""],["note",row.note??""],...(excerpts.get(row.id)??[])];
+    const hits=new Map<LibraryMatch["field"],LibraryMatch>(),found=new Set<string>();
+    for(const [field,value] of fields){
+      const text=collapseWhitespace(value),lower=text.toLowerCase(),matched=words.filter(word=>lower.includes(word));
+      if(matched.length&&!hits.has(field))hits.set(field,{field,snippet:snippet(text,matched)});
+      for(const word of matched)found.add(word);
+    }
+    if(words.every(word=>found.has(word)))matches.set(row.id,[...hits.values()]);
   }
   return matches;
 }

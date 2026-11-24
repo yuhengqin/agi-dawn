@@ -49,9 +49,13 @@ export function passageRanges(index:Index,start:number,end:number,quote?:string)
   return ranges;
 }
 
-export function passageUrl(bodyKey:string,{start,end}:Passage){
+export function passageHash(bodyKey:string,{start,end}:Passage){
+  return `#passage-${bodyKey}-${start}-${end}`;
+}
+
+export function passageUrl(bodyKey:string,passage:Passage){
   const url=new URL(location.pathname,location.origin);
-  url.hash=`passage-${bodyKey}-${start}-${end}`;
+  url.hash=passageHash(bodyKey,passage);
   return url.href;
 }
 
