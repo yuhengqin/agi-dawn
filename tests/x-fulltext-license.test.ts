@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {after,test} from "node:test";
 import {sql,closeDb} from "@agidawn/backend/db";
 import {upsertMaterial} from "@agidawn/backend/content/materials";
-import {setVisibility} from "@agidawn/backend/admin/content";
+import {setVisibility} from "@agidawn/backend/operations/editorial";
 import {buildApp} from "../apps/api/src/app.ts";
 const app=await buildApp();after(async()=>{await app.close();await closeDb();});
 test("original X text follows current full-text permission and persistent manual visibility",async()=>{

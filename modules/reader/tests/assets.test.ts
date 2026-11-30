@@ -14,7 +14,7 @@ import {config} from "@agidawn/backend/config";
 import {installModules} from "@agidawn/backend/modules";
 import {upsertMaterial} from "@agidawn/backend/content/materials";
 import {stopBoss} from "@agidawn/backend/jobs/queue";
-import {setVisibility} from "@agidawn/backend/admin/content";
+import {setVisibility} from "@agidawn/backend/operations/editorial";
 import {passwordLogin,SESSION_COOKIE} from "@agidawn/backend/admin/auth";
 import {buildApp} from "../../../apps/api/src/app.ts";
 import reader from "../server.ts";

@@ -4,11 +4,10 @@ import {after,test} from "node:test";
 import {sql,closeDb} from "@agidawn/backend/db";
 import {addCategory,renameCategory} from "@agidawn/backend/admin/categories";
 import {listCategories} from "@agidawn/backend/publication/categories";
-import {overrideFields} from "@agidawn/backend/admin/content";
+import {overrideFields,setVisibility} from "@agidawn/backend/operations/editorial";
 import {upsertMaterial} from "@agidawn/backend/content/materials";
 import {loadReaderList} from "@agidawn/backend/publication/pool";
 import {listTopicSummaries} from "@agidawn/backend/publication/topics";
-import {setVisibility} from "@agidawn/backend/admin/content";
 import {applyReaderTaxonomy} from "../scripts/apply-reader-taxonomy.ts";
 after(closeDb);
 test("placeholder categories can be extended, renamed with CAS and assigned without changing article identity",async()=>{

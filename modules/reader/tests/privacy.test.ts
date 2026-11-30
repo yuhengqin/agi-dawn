@@ -10,7 +10,7 @@ import { upsertMaterial,updatePresentation } from "@agidawn/backend/content/mate
 import { captureStoredMaterial } from "@agidawn/backend/content/capture";
 import { stopBoss } from "@agidawn/backend/jobs/queue";
 import reader from "../server.ts";
-import {overrideFields,setVisibility} from "@agidawn/backend/admin/content";
+import {overrideFields,setVisibility} from "@agidawn/backend/operations/editorial";
 import {addCategory} from "@agidawn/backend/admin/categories";
 import {tag} from "../../../tests/setup.ts";
 import {currentSnapshot} from "../archive/snapshots.ts";

@@ -6,7 +6,7 @@ import {z} from "zod";
 import {REPO_ROOT} from "@agidawn/backend/config";
 import {sql,closeDb} from "@agidawn/backend/db";
 import {addCategoryTx} from "@agidawn/backend/admin/categories";
-import {overrideFieldsTx} from "@agidawn/backend/admin/content";
+import {overrideFieldsTx} from "@agidawn/backend/operations/editorial";
 import {listTopics} from "@agidawn/backend/publication/topics";
 
 const batchSchema=z.object({

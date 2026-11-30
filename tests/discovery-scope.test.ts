@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {after,test} from "node:test";
 import {sql,closeDb} from "@agidawn/backend/db";
 import {upsertMaterial} from "@agidawn/backend/content/materials";
-import {setVisibility} from "@agidawn/backend/admin/content";
+import {setVisibility} from "@agidawn/backend/operations/editorial";
 import {listTopicSummaries} from "@agidawn/backend/publication/topics";
 import {buildApp} from "../apps/api/src/app.ts";
 const app=await buildApp();after(async()=>{await app.close();await closeDb();});

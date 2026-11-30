@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {after,before,test} from "node:test";
 import {sql,closeDb} from "@agidawn/backend/db";
 import {upsertMaterial} from "@agidawn/backend/content/materials";
-import {overrideFields,setVisibility} from "@agidawn/backend/admin/content";
+import {overrideFields,setVisibility} from "@agidawn/backend/operations/editorial";
 import {publishArticle,republishSource} from "@agidawn/backend/publication/publish";
 import {processArticle} from "@agidawn/backend/jobs/content";
 import {stopBoss} from "@agidawn/backend/jobs/queue";

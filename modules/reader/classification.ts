@@ -1,6 +1,6 @@
 import {z} from "zod";
 import {sql,type Db} from "@agidawn/backend/db";
-import {overrideFieldsTx} from "@agidawn/backend/admin/content";
+import {overrideFieldsTx} from "@agidawn/backend/operations/editorial";
 import {Conflict} from "@agidawn/backend/audit";
 import {listTopics} from "@agidawn/backend/publication/topics";
 import {categoryExists} from "@agidawn/backend/publication/categories";

@@ -9,7 +9,7 @@ import { releaseReceipt } from "@agidawn/backend/operations/recover";
 import {createServer} from "node:http";
 import {once} from "node:events";
 import {extractArticleBody} from "@agidawn/backend/content/extract";
-import {setVisibility} from "@agidawn/backend/admin/content";
+import {setVisibility} from "@agidawn/backend/operations/editorial";
 import {canReadArticleBody} from "@agidawn/backend/publication/access";
 import {config} from "@agidawn/backend/config";
 import {queueProcessing,processArticle} from '@agidawn/backend/jobs/content';

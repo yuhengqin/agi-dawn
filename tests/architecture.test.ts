@@ -60,7 +60,7 @@ test("the web reaches the backend only over HTTP", () => {
 
 test("packages never import the apps, and nothing below the admin imports it", () => {
   assert.deepEqual(violations(sources("packages"), (_file, spec) => /(^|\/)apps\//.test(spec)), []);
-  const found = violations([...sources("packages/backend/src"), ...sources("apps/worker")], (file, spec) =>
+  const found = violations([...sources("packages/backend/src"), ...sources("apps/worker"), ...modules()], (file, spec) =>
     !file.startsWith("packages/backend/src/admin/") && (backendPath(file, spec)?.startsWith("admin/") ?? false));
   assert.deepEqual(found, [], "admin/ is the top layer: move what others need to the folder that owns it");
 });
@@ -86,6 +86,7 @@ test("public routes read content only through the public read layer", () => {
 const OWNERS: Record<string, string> = {
   publications: "publication/", pool_search: "publication/",
   receipts: "providers/receipts.ts", receipt_attempts: "providers/receipts.ts",
+  editorial_overrides: "operations/editorial.ts",
   audit_log: "audit.ts",
   feedback_submission_state: "operations/feedback.ts",
 };
