@@ -6,6 +6,7 @@ import { installModules } from "@agidawn/backend/modules";
 import { upsertMaterial } from "@agidawn/backend/content/materials";
 import { stopBoss } from "@agidawn/backend/jobs/queue";
 import reader from "../server.ts";
+import {listSnapshots,readSnapshot} from "../archive/snapshots.ts";
 import {publishArticle} from "@agidawn/backend/publication/publish";
 
 installModules([reader]);
@@ -27,6 +28,9 @@ test("snapshot captures and archive jobs commit with their exact material",async
   assert.equal(revised[0]!.body_revision,revised[1]!.body_revision,"HTML layout change is a distinct representation of the same text revision");
   assert.notEqual(revised[0]!.representation_hash,revised[1]!.representation_hash);
   assert.equal(revised.find(row=>row.id===original.id)!.data.bodyHtml,input.bodyHtml,"old versions are immutable");
+  const history=await listSnapshots(original.article_id);
+  assert.deepEqual(history.map(snapshot=>snapshot.id),revised.map(row=>row.id).reverse());
+  assert.deepEqual(history,await Promise.all(history.map(snapshot=>readSnapshot(snapshot.id))));
   await assert.rejects(sql.begin(async tx=>{
     await upsertMaterial({...input,url:"https://example.com/rolled-back",title:"Rolled back"},tx);
     throw new Error("intentional rollback");

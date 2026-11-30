@@ -3,7 +3,8 @@ import {sql} from "../db.ts";
 import {withOutline} from '../content/outline.ts';
 import {cleanArticlePresentation} from '../content/presentation.ts';
 import {locateArticleFigures} from '../content/figure-links.ts';
-import {materialRepresentationHash,serverModules,type MaterialCapture} from "../modules.ts";
+import {materialRepresentationHash,serverModules} from "../modules.ts";
+import {materialFromRow} from "../content/capture.ts";
 import {READER_COLUMNS,readerTranslationJoin,toReaderItem,withReaderMetadata,type ReaderRow} from "./items.ts";
 import {READER_FROM,readerVisible} from "./access.ts";
 import {listTopics} from "./topics.ts";
@@ -13,9 +14,7 @@ export async function loadItemDetail(id:string):Promise<{kind:"found";item:Reade
     SELECT ${READER_COLUMNS},a.title AS raw_title,a.url AS raw_url,a.published_at AS raw_published_at
     ${READER_FROM} WHERE p.article_id=${id} AND ${readerVisible}`;
   if(!row)return {kind:"not_found"};
-  const capture:MaterialCapture|null=row.quality_html&&row.body_revision!==null
-    ?{articleId:id,bodyRevision:row.body_revision,bodyHtml:row.quality_html,title:row.raw_title,author:row.author,originalUrl:row.raw_url,
-      publishedAt:row.raw_published_at?.toISOString()??null,discoveredAt:row.discovered_at.toISOString(),sourceId:row.source_id,sourceName:row.source_name,quality:row.body_quality==="partial"?"partial":"ready",issues:row.body_issues}:null;
+  const capture=materialFromRow({...row,body_quality:row.body_quality==="partial"?"partial":"ready"});
   const input=capture?{articleId:id,bodyRevision:capture.bodyRevision,representationHash:materialRepresentationHash(capture),html:capture.bodyHtml}:null;
   const translated=input&&await serverModules().find(module=>module.publicationTranslation)?.publicationTranslation?.(input);
   const summary=toReaderItem({...row,translated_html:translated?.html});
