@@ -18,6 +18,16 @@ export function usePassageSelection(body:RefObject<HTMLDivElement|null>,bodyKey:
     if(selection?.rangeCount&&body.current?.contains(selection.getRangeAt(0).commonAncestorContainer))selection.removeAllRanges();
     setPick(null);
   };
+  const resume=()=>{
+    if(!pick)return;
+    setPick({...pick,pinned:true});
+    requestAnimationFrame(()=>{
+      const range=pick.ranges[0],selection=document.getSelection();
+      if(!toolbar.current||!range||!body.current?.contains(range.commonAncestorContainer))return;
+      if(!pick.pinned&&selection){selection.removeAllRanges();selection.addRange(range);}
+      toolbar.current.querySelector<HTMLButtonElement>('[data-passage-share]')?.focus({preventScroll:true});
+    });
+  };
   const paint=useEffectEvent(()=>{
     painted.current=marks.filter(mark=>mark.bodyKey===bodyKey).map(mark=>({mark,ranges:passageRanges(readIndex(),mark.start,mark.end,mark.quote)}));
     const anchors=painted.current.flatMap(({mark,ranges})=>{
@@ -108,7 +118,7 @@ export function usePassageSelection(body:RefObject<HTMLDivElement|null>,bodyKey:
     if(body.current)paint();
     return ()=>{painted.current=[];for(const color of annotationColors)CSS.highlights?.delete('passage-'+color);};
   },[body,bodyKey,marks]);
-  return {pick,clear,toolbar,linkMessage,noteAnchors,locateMark};
+  return {pick,clear,resume,toolbar,linkMessage,noteAnchors,locateMark};
 }
 
 /** Follow the selected line while scrolling, including inside a wide code block. */

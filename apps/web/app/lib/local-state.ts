@@ -332,6 +332,14 @@ export function clearRecentSearches() {
   invalidate(KEYS.recentSearches);
 }
 
+export function restoreRecentSearches(cleared:string[]){
+  const merged=getRecentSearches().slice();
+  const known=new Set(merged.map(term=>term.toLowerCase()));
+  for(const term of cleared)if(!known.has(term.toLowerCase())){merged.push(term);known.add(term.toLowerCase());}
+  writeRaw(KEYS.recentSearches,JSON.stringify(merged.slice(0,RECENT_SEARCH_LIMIT)));
+  invalidate(KEYS.recentSearches);
+}
+
 // the page the reader was on (feedback records where a problem was seen)
 const LAST_PAGE_KEY = "agidawn:last-page";
 const NOT_A_PLACE = /^\/(feedback|more)(\/|$)|^\/admin(\/|$)/;

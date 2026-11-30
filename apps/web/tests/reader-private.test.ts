@@ -76,6 +76,10 @@ test('a selected passage can be annotated privately and shared with a reader at 
     await confirm.getByRole('button',{name:'取消'}).click();
     await expect(note.getByLabel('笔记内容')).toHaveValue('只有站主可见的想法');
     await note.getByLabel('笔记内容').fill('保留当前草稿');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button',{name:'继续编辑'})).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(note.getByLabel('笔记内容')).toHaveValue('保留当前草稿');
     await expect.poll(()=>page.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true})))).toBe(true);
     const original=marks.get('one')!;marks.set('one',{...original,color:'pink',note:'另一窗口修改',version:original.version+1});
     await note.getByRole('button',{name:'保存笔记'}).click();await expect(note.getByRole('alert')).toBeVisible();

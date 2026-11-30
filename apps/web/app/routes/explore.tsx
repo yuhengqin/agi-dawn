@@ -1,4 +1,5 @@
 import {data,Link,useLoaderData} from "react-router";
+import type {ReactNode} from 'react';
 import {SITE} from "@agidawn/site";
 import type {TopicSummary,TopicsResponse} from "@agidawn/contracts/site";
 import type {Route} from "./+types/explore";
@@ -21,11 +22,15 @@ export async function loader({request}:Route.LoaderArgs){
 }
 
 const card="group flex h-full items-center gap-3 py-4 transition-colors active:bg-bg-sunk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent lg:card lg:card-hover lg:items-stretch lg:px-5 lg:py-4";
+function DirectoryEntry({to,label,children}:{to:string|null;label:string;children:ReactNode}){
+  return to?<Link to={to} aria-labelledby={label} className={card}>{children}<IconChevronRight size={16} className="shrink-0 text-ink-4 lg:hidden"/></Link>
+    :<div className="h-full py-4 lg:card lg:px-5">{children}</div>;
+}
 function UpdatedAt({at}:{at:string}){
   return <p className="mt-1.5"><time dateTime={at} title={fullDateTime(at)} suppressHydrationWarning>{relativeTime(at)}</time> 更新</p>;
 }
 function TopicCard({topic}:{topic:TopicSummary}){
-  return <Link to={`/?${new URLSearchParams({topic:topic.slug})}`} aria-labelledby={`topic-${topic.slug}`} className={card}>
+  return <DirectoryEntry to={topic.total?`/?${new URLSearchParams({topic:topic.slug})}`:null} label={`topic-${topic.slug}`}>
     <article className="flex min-w-0 flex-1 flex-col [overflow-wrap:anywhere]">
       <h2 id={`topic-${topic.slug}`} className="text-[16px] font-semibold text-ink group-hover:text-accent">{topic.name}</h2>
       <p className="mt-1.5 line-clamp-2 flex-1 text-[13px] leading-relaxed text-ink-2">{topic.latest?.title??topic.definition}</p>
@@ -34,19 +39,17 @@ function TopicCard({topic}:{topic:TopicSummary}){
         {topic.latest?<UpdatedAt at={topic.latest.at}/>:<p className="mt-1.5">暂无文章</p>}
       </footer>
     </article>
-    <IconChevronRight size={16} className="shrink-0 text-ink-4 lg:hidden"/>
-  </Link>;
+  </DirectoryEntry>;
 }
 function SourceCard({source}:{source:ReaderSource}){
-  return <Link to={`/?${new URLSearchParams({sourceId:source.id})}`} aria-labelledby={`source-${source.id}`} className={card}>
+  return <DirectoryEntry to={source.articles?`/?${new URLSearchParams({sourceId:source.id})}`:null} label={`source-${source.id}`}>
     <article className="flex min-w-0 flex-1 flex-col [overflow-wrap:anywhere]">
       <h2 id={`source-${source.id}`} className="text-[16px] font-semibold text-ink group-hover:text-accent">{source.name}</h2>
       {(source.description||source.url)&&<p className="mt-1.5 line-clamp-2 flex-1 text-[13px] leading-relaxed text-ink-2">{source.description||source.url}</p>}
       <footer className="mt-3 text-[12px] text-ink-3"><p>{source.articles.toLocaleString("zh-CN")} 篇已收录文章</p>
         {source.latestAt&&<UpdatedAt at={source.latestAt}/>}</footer>
     </article>
-    <IconChevronRight size={16} className="shrink-0 text-ink-4 lg:hidden"/>
-  </Link>;
+  </DirectoryEntry>;
 }
 
 export default function Explore(){
@@ -59,7 +62,7 @@ export default function Explore(){
         className="inline-flex min-h-11 items-center gap-2 border-b-2 border-transparent px-1 text-sm text-ink-3 aria-[current=page]:border-accent aria-[current=page]:font-semibold aria-[current=page]:text-accent focus-visible:outline-2 focus-visible:outline-accent">{option.name}<span aria-hidden="true" className="text-[12px]">{option.count}</span></Link>)}
     </nav>
     <h2 className="sr-only">{bySource?"来源目录":"技术主题"}</h2>
-    {!(bySource?sources.length:topics.length)&&<p className="py-8 text-ink-3">{bySource?"尚未收录来源文章。":"主题将随文章积累逐步整理。现在可以按来源和日期查找文章。"}</p>}
+    {!(bySource?sources.length:topics.length)&&<p className="py-8 text-ink-3">{bySource?"尚未收录来源文章。":sources.some(s=>s.articles>0)?<>暂时没有已整理的主题。<Link className="text-accent underline" to="/explore?view=sources">按来源浏览</Link></>:"还没有收录文章。"}</p>}
     <ul className="mt-4 divide-y divide-line lg:grid lg:grid-cols-3 lg:gap-3 lg:divide-y-0 xl:grid-cols-4">{bySource?sources.map(source=><li className="min-w-0" key={source.id}><SourceCard source={source}/></li>):topics.map(topic=><li className="min-w-0" key={topic.slug}><TopicCard topic={topic}/></li>)}</ul>
   </section>;
 }

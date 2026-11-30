@@ -19,7 +19,7 @@ interface Editor {
   passage:Passage; bodyKey:string; mark?:PassageAnnotation; color:AnnotationColor; draft:string;
   error?:string; compare?:string; review?:boolean; fromList?:boolean;
 }
-type Panel={kind:'note';editor:Editor}|{kind:'delete';editor:Editor;fromEditor?:boolean}|{kind:'list';issue?:string}|{kind:'share';passage:Passage}|{kind:'login'};
+type Panel={kind:'note';editor:Editor}|{kind:'discard';editor:Editor}|{kind:'delete';editor:Editor;fromEditor?:boolean}|{kind:'list';issue?:string}|{kind:'share';passage:Passage};
 type Props=ArticlePassages&{base:string;owner:boolean;checking:boolean;onDirtyChange:(dirty:boolean)=>void;onArticleNote:()=>void};
 const expired=(err:unknown)=>err instanceof OwnerRequestError&&err.status===401;
 const deleteLabel=(mark?:PassageAnnotation)=>mark?.note.trim()?'删除划线及笔记':'删除划线';
@@ -31,7 +31,7 @@ export default function PassageTools({body,actionHost,bodyKey,title,credit,base,
   const [feedback,setFeedback]=useState<{text:string}|null>(null);
   const alive=useRef(true),working=useRef(false);
   const visible=owner&&!checking?marks:empty;
-  const {pick,clear,toolbar,linkMessage,noteAnchors,locateMark}=usePassageSelection(body,bodyKey,visible,!!panel||busy);
+  const {pick,clear,resume,toolbar,linkMessage,noteAnchors,locateMark}=usePassageSelection(body,bodyKey,visible,!!panel||busy);
   const showBar=!!pick&&!panel;
   usePassageToolbar(toolbar,pick,showBar);
   const read=(signal?:AbortSignal)=>ownerRequest<{items:PassageAnnotation[]}>(base,'GET',undefined,{signal});
@@ -50,6 +50,9 @@ export default function PassageTools({body,actionHost,bodyKey,title,credit,base,
   },[feedback]);
   const close=()=>{
     if(working.current)return;
+    if(panel?.kind==='discard'){setPanel({kind:'note',editor:panel.editor});return;}
+    if(panel?.kind==='note'&&panel.editor.draft!==(panel.editor.mark?.note??'')){setPanel({kind:'discard',editor:panel.editor});return;}
+    if(panel?.kind==='share'){setPanel(null);resume();return;}
     if(panel?.kind==='delete'&&panel.fromEditor){setPanel({kind:'note',editor:panel.editor});return;}
     if(panel?.kind==='note'&&panel.editor.fromList){setPanel({kind:'list'});return;}
     setPanel(null);clear();
@@ -58,7 +61,7 @@ export default function PassageTools({body,actionHost,bodyKey,title,credit,base,
     passage,bodyKey:mark?.bodyKey??bodyKey,mark,color:mark?.color??color,draft:mark?.note??'',
   });
   const write=async(editor:Editor,operation:'highlight'|'note'|'delete')=>{
-    if(!owner){setPanel({kind:'login'});return;}
+    if(!owner)return;
     if(working.current)return;
     if(editor.passage.quote.length>annotationQuoteLimit){
       setPanel({kind:'note',editor:{...editor,error:'这段选文太长，请缩短到 20,000 字符以内。'}});return;
@@ -122,11 +125,10 @@ export default function PassageTools({body,actionHost,bodyKey,title,credit,base,
   const saveColor=(chosen:AnnotationColor)=>{
     if(pick)void write({...editorFor(pick.passage,pick.mark),color:chosen},'highlight');
   };
-  const openNote=(passage:Passage,mark?:PassageAnnotation)=>setPanel(owner
-    ?{kind:'note',editor:editorFor(passage,mark)}:{kind:'login'});
+  const openNote=(passage:Passage,mark?:PassageAnnotation)=>{if(owner)setPanel({kind:'note',editor:editorFor(passage,mark)});};
   const privatePanel=panel?.kind==='note'||panel?.kind==='delete'?panel:null;
   const edit=privatePanel?.editor;
-  const dirty=!!edit&&edit.draft!==(edit.mark?.note??'');
+  const dirty=panel?.kind==='discard'||(!!edit&&edit.draft!==(edit.mark?.note??''));
   useEffect(()=>{onDirtyChange(dirty);return ()=>onDirtyChange(false);},[dirty,onDirtyChange]);
   const disabled=busy||checking||loading;
   return <>
@@ -144,12 +146,12 @@ export default function PassageTools({body,actionHost,bodyKey,title,credit,base,
     {showBar&&pick&&createPortal(<div ref={toolbar} role="group" aria-label="选中文字操作" className="passage-tools" data-reading-controls
       onMouseDown={event=>event.preventDefault()}
       onBlur={event=>{if(event.relatedTarget&&!event.currentTarget.contains(event.relatedTarget as Node)&&!panel)clear();}}>
-      {!pick.mark&&<button type="button" disabled={disabled} onClick={()=>saveColor(color)}>划线</button>}
+      {owner&&!checking&&!pick.mark&&<button type="button" disabled={disabled} onClick={()=>saveColor(color)}>划线</button>}
       {owner&&!checking&&<div className="passage-swatches">{annotationColors.map(c=>
         <button key={c} type="button" className="passage-swatch" data-color={c} title={colors[c]} aria-label={colors[c]}
           aria-pressed={pick.mark?.color===c} disabled={disabled} onClick={()=>saveColor(c)}><i/></button>)}</div>}
-      <button type="button" disabled={disabled} onClick={()=>openNote(pick.passage,pick.mark)}><IconMessage size={15}/>笔记</button>
-      <button type="button" disabled={busy} onClick={()=>setPanel({kind:'share',passage:pick.passage})}><IconShare size={15}/>分享</button>
+      {owner&&!checking&&<button type="button" disabled={disabled} onClick={()=>openNote(pick.passage,pick.mark)}><IconMessage size={15}/>笔记</button>}
+      <button type="button" data-passage-share disabled={busy} onClick={()=>setPanel({kind:'share',passage:pick.passage})}><IconShare size={15}/>分享</button>
       {pick.mark&&owner&&!checking&&<button type="button" disabled={disabled} onClick={()=>setPanel({kind:'delete',editor:editorFor(pick.passage,pick.mark)})}>{deleteLabel(pick.mark)}</button>}
     </div>,document.body)}
     {panel?.kind==='list'&&owner&&!checking&&<PassageDialog title="本文划线与笔记" returnTo={body} onClose={close}>
@@ -167,9 +169,11 @@ export default function PassageTools({body,actionHost,bodyKey,title,credit,base,
       </div>
     </PassageDialog>}
     {owner&&!checking&&loadError&&<p className="passage-hint">私人划线暂时无法载入。 <button type="button" disabled={busy} onClick={()=>void reload()}>重新载入</button></p>}
-    {panel?.kind==='login'&&<PassageDialog title="保存到私人阅读" returnTo={body} onClose={close}>
-      <div className="passage-panel"><p>登录管理员账号后，回到本页即可保存划线和笔记。</p>
-        <div className="passage-actions"><a className="primary" href="/admin/login" target="_blank" rel="noreferrer">在新标签页登录</a></div></div>
+    {panel?.kind==='discard'&&owner&&!checking&&<PassageDialog title="放弃这段笔记的修改？" returnTo={body} onClose={close}>
+      <div className="passage-panel"><p>这段笔记还有未保存的修改。</p><div className="passage-actions">
+        <button type="button" data-initial-focus className="primary" onClick={close}>继续编辑</button>
+        <button type="button" onClick={()=>{clear();setPanel(panel.editor.fromList?{kind:'list'}:null);}}>放弃修改</button>
+      </div></div>
     </PassageDialog>}
     {panel?.kind==='share'&&<PassageDialog title="分享这段文字" returnTo={body} onClose={close}>
       <PassageShare quote={panel.passage.quote} title={title} credit={credit} url={passageUrl(bodyKey,panel.passage)}/>

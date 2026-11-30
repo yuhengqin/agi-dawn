@@ -42,11 +42,11 @@ export function Toaster() {
           <motion.div
             key={t.id}
             layout
-            initial={{ opacity: 0, y: 12, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 6, scale: 0.98 }}
-            transition={{ duration: 0.22, ease: [0.25, 1, 0.5, 1] }}
-            className={`pointer-events-auto max-w-md rounded-card px-4 py-2.5 text-[13.5px] shadow-lg ring-1 backdrop-blur ${
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 2 }}
+            transition={{ duration: 0.16, ease: [0.25, 1, 0.5, 1] }}
+            className={`max-w-md rounded-card px-4 py-2.5 text-[13.5px] shadow-lg ring-1 ${
               t.tone === "error" ? "bg-hot text-white ring-hot/40" : t.tone === "ok" ? "bg-ink text-bg ring-line-strong" : "bg-surface text-ink ring-line-strong"
             }`}
           >

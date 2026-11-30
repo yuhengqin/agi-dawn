@@ -40,22 +40,23 @@ export function ReaderNavigation({categories,topics,query}:Pick<ReaderPageData,'
     const observer=new ResizeObserver(update);observer.observe(container.current!);observer.observe(measure.current!);update();return()=>observer.disconnect();
   },[labels]);
   const visible=ordered.slice(0,visibleCount).filter(t=>t.total>0),extraSelected=selected&&!visible.includes(selected);
-  const allVisible=ordered.length>0&&visible.length>=ordered.length;
+  const hasTopics=ordered.length>0||!!query.topic,hasCategories=categories.length>0||!!query.category;
+  const allVisible=visible.length>=ordered.length;
   const topicLinks=<nav aria-label="全部技术主题" className="grid grid-cols-2 gap-1">
     <Link className={`${navLink} lg:hidden`} to={readerLink(target,{topic:null})} aria-current={!query.topic?'page':undefined}>全部主题</Link>
     {ordered.map(t=><Link key={t.slug} className={`${navLink} justify-between gap-3${visible.includes(t)?' lg:hidden':''}`} to={readerLink(target,{topic:t.slug})} aria-label={t.name} aria-description={`共${t.total}篇文章`} aria-current={query.topic===t.slug?'page':undefined}><span>{t.name}</span><span aria-hidden="true" className="text-xs tabular-nums text-ink-4">{t.total}</span></Link>)}
   </nav>;
   const tab="flex min-h-11 shrink-0 items-center whitespace-nowrap border-b-2 border-transparent py-2 text-[13px] text-ink-3 hover:text-accent aria-[current=page]:border-accent aria-[current=page]:font-semibold aria-[current=page]:text-accent";
-  return <div ref={container} className="reader-navigation relative mt-5 grid min-h-11 grid-cols-2 gap-4 border-b border-line lg:flex lg:gap-5">
+  return <div ref={container} className={`reader-navigation relative mt-5 min-h-11 grid-cols-2 gap-4 border-b border-line lg:gap-5 ${hasCategories||hasTopics?'grid':'hidden'} ${hasTopics?'lg:flex':'lg:hidden'}`}>
     <div ref={measure} aria-hidden="true" className="pointer-events-none invisible absolute flex w-full gap-5 overflow-hidden font-semibold"><span className={tab}>全部主题</span>{ordered.map(t=><span key={t.slug} className={tab}>{t.name}</span>)}</div>
-    <ReaderPopover label={`类别：${categories.find(c=>c.id===query.category)?.name??'全部类别'}`} className="min-w-0 lg:hidden" panelClassName="reader-mobile-options"><CategoryNavigation {...{categories,query}}/></ReaderPopover>
+    {hasCategories&&<ReaderPopover label={`类别：${categories.find(c=>c.id===query.category)?.name??'全部类别'}`} className="min-w-0 lg:hidden" panelClassName="reader-mobile-options"><CategoryNavigation {...{categories,query}}/></ReaderPopover>}
     <nav aria-label="文章主题" className="-mb-px hidden min-w-0 gap-5 lg:flex">
       <Link className={tab} to={readerLink(target,{topic:null})} aria-current={!query.topic?'page':undefined}>全部主题</Link>
       {visible.map(t=><Link key={t.slug} className={tab} to={readerLink(target,{topic:t.slug})} aria-current={query.topic===t.slug?'page':undefined}>{t.name}</Link>)}
     </nav>
-    <ReaderPopover label={<><span className="lg:hidden">主题：{selected?.name??'全部主题'}</span><span className="hidden max-w-40 truncate lg:block">{extraSelected?selected.name:'更多主题'}</span></>}
+    {hasTopics&&<ReaderPopover label={<><span className="lg:hidden">主题：{selected?.name??query.topic??'全部主题'}</span><span className="hidden max-w-40 truncate lg:block">{extraSelected?selected.name:'更多主题'}</span></>}
       className={`min-w-0 lg:relative lg:-mb-px lg:shrink-0${allVisible?' lg:hidden':''}`} panelClassName="reader-mobile-options reader-topic-options" active={!!extraSelected}>
       {topicLinks}
-    </ReaderPopover>
+    </ReaderPopover>}
   </div>;
 }

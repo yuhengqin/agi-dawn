@@ -23,6 +23,7 @@ import { useHydratedFlag } from "./lib/hydration";
 import { titled } from "./lib/seo";
 import { webModules } from "./site-modules";
 import type {ReaderPageData} from "./features/feed/reader.server";
+import {ReaderQueryProvider} from "./features/feed/useReaderQuery";
 
 export const links: Route.LinksFunction = () => [
   // The icon endpoints have a 30-day cache; new artwork gets a new browser cache key.
@@ -144,9 +145,9 @@ export default function App() {
   if (pathname === "/admin" || pathname.startsWith("/admin/")) return <Outlet />;
   return (
     <>
-      <SiteShell changelogVersion={meta.changelogVersion}>
+      <ReaderQueryProvider><SiteShell changelogVersion={meta.changelogVersion}>
         <Outlet />
-      </SiteShell>
+      </SiteShell></ReaderQueryProvider>
       {webModules().map((m) => m.root?.Bottom && <m.root.Bottom key={m.name} />)}
     </>
   );

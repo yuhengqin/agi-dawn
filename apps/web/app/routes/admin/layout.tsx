@@ -1,10 +1,11 @@
-import { motion } from "motion/react";
+import { motion, MotionConfig } from "motion/react";
 import { Suspense,useEffect,useState } from "react";
 import { SITE } from "@agidawn/site";
 import { Await, Link, Outlet, useLocation, useNavigation, type ShouldRevalidateFunction } from "react-router";
 import type { Route } from "./+types/layout";
 import { RingMark } from "@agidawn/site/brand/Logo.tsx";
 import { NavigationProgress } from "../../components/shell/Chrome";
+import {ReaderPopover} from "../../components/ui/Popover";
 import type { AdminMe, AdminNavCounts } from "@agidawn/contracts/admin";
 import { Toaster } from "../../features/admin/toast";
 import { adminGet } from "../../lib/admin.server";
@@ -94,7 +95,7 @@ export default function AdminLayout({ loaderData }: Route.ComponentProps) {
     return to.length > best.length && (pathname === target || pathname.startsWith(target + "/")) ? to : best;
   }, "");
   return (
-    <div className="flex min-h-dvh bg-bg">
+    <MotionConfig reducedMotion="user"><div className="flex min-h-dvh bg-bg">
       <NavigationProgress active={navigation.state === "loading"} />
       <aside className="sticky top-0 hidden h-dvh w-[216px] shrink-0 flex-col border-r border-line bg-bg-sunk/50 px-3 py-4 lg:flex">
         <a href="/" className="mb-5 flex items-center gap-2 px-2">
@@ -129,6 +130,10 @@ export default function AdminLayout({ loaderData }: Route.ComponentProps) {
             <RingMark className="size-5 text-accent" />
             <span className="text-[14px] font-semibold text-ink">{`${SITE.name} 后台`}</span>
             {me.dev && <span className="rounded-mark bg-amber/15 px-1.5 text-[11px] font-medium text-amber">开发</span>}
+            <ReaderPopover label="账号" className="relative ml-auto" panelClassName="admin-account-panel">
+              <a href="/" className="flex min-h-11 items-center px-3">返回阅读站</a>
+              <form method="post" action="/api/auth/logout"><button className="min-h-11 w-full px-3 text-left">退出登录</button></form>
+            </ReaderPopover>
           </div>
           <nav className="no-scrollbar flex gap-1 overflow-x-auto px-3 py-2">
             {flat.map((i) => {
@@ -147,6 +152,6 @@ export default function AdminLayout({ loaderData }: Route.ComponentProps) {
         </main>
       </div>
       <Toaster />
-    </div>
+    </div></MotionConfig>
   );
 }

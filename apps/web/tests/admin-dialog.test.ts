@@ -4,6 +4,30 @@ import { chromium, webkit, expect } from "./browser.ts";
 import type { AdminSettings, Timestamp } from "@agidawn/contracts/admin";
 import { fakeApi, startWebServer, visit, type WebServer } from "./web-server.ts";
 
+test('source drafts are labelled, survive a type switch and discard a stale preview', async () => {
+  let release!:()=>void;
+  const held=new Promise<void>(resolve=>release=resolve);
+  const web=await startWebServer(fakeApi(async url=>{
+    if(url.pathname==='/api/admin/me')return {name:'Fixture admin',csrf:'test-csrf',dev:false};
+    if(url.pathname==='/api/admin/nav-counts')return {};
+    if(url.pathname==='/api/admin/sources/preview'){
+      await held;return {count:1,ms:1,items:[{title:'原配置预览',url:'https://example.org/article'}]};
+    }
+  }));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage({viewport:{width:390,height:844}});
+    await visit(page,web.origin+'/admin/sources/new');
+    const config=page.getByRole('textbox',{name:'采集配置（JSON）'}),kind=page.getByRole('combobox',{name:'采集方式'});
+    await page.getByText('采集配置（JSON）',{exact:true}).click();await expect(config).toBeFocused();
+    const rss='{"feedUrl":"https://example.org/saved.xml"}';
+    await config.fill(rss);await kind.selectOption('web_list');await kind.selectOption('rss');await expect(config).toHaveValue(rss);
+    await page.getByRole('button',{name:'预览抓取'}).click();await config.fill('{"feedUrl":"https://example.org/changed.xml"}');
+    release();await expect(page.getByText('配置已变化，请重新预览。')).toBeVisible();
+    await expect(page.getByRole('link',{name:'原配置预览'})).toHaveCount(0);
+  }finally{release();await browser.close();await web.stop();}
+});
+
 for (const engine of [chromium, webkit]) test(`reason dialog contains focus and preserves the budget submission contract (${engine.name()})`, async () => {
   const browser = await engine.launch();
   let web: WebServer | undefined, release: (() => void) | undefined;
@@ -63,8 +87,27 @@ for (const engine of [chromium, webkit]) test(`reason dialog contains focus and 
       }).observe(document, { subtree: true, attributes: true, attributeFilter: ["data-state"], attributeOldValue: true });
     });
     await visit(page, web.origin + "/admin/settings");
-    await page.getByRole("spinbutton").first().fill("20");
+    const minute = page.getByRole("spinbutton", { name: "llm 每分钟" });
     const opener = page.getByRole("button", { name: "保存", exact: true });
+    await minute.fill("");
+    await expect(minute).toHaveValue("");
+    await expect(minute).toHaveAttribute("aria-invalid", "true");
+    await expect(page.getByText(/请输入 0 到 2147483647 的整数/)).toBeVisible();
+    await expect(opener).toBeDisabled();
+    assert.equal(commands.length, 0);
+    for (const invalid of ["-1", "1.5", "2147483648"]) {
+      await minute.fill(invalid);
+      await expect(minute).toHaveAttribute("aria-invalid", "true");
+      await expect(opener).toBeDisabled();
+    }
+    await minute.fill("0");
+    await expect(opener).toBeEnabled();
+    await opener.click();
+    await expect(page.getByRole("dialog")).toHaveAccessibleDescription(/每分钟：10 → 0/);
+    await expect(page.getByRole("dialog")).toHaveAccessibleDescription(/将立即停用.*服务/);
+    await page.getByRole("dialog").getByRole("button", { name: "取消", exact: true }).click();
+    assert.equal(commands.length, 0);
+    await minute.fill("20");
     await opener.click();
     const dialog = page.getByRole("dialog");
     const reason = dialog.getByRole("textbox");
@@ -82,6 +125,7 @@ for (const engine of [chromium, webkit]) test(`reason dialog contains focus and 
     await expect(save).toBeFocused();
     await expect(dialog).toHaveAccessibleName("调整 llm 的请求上限");
     await expect(dialog).toHaveAccessibleDescription(/超过后请求暂停/);
+    await expect(dialog).toHaveAccessibleDescription(/每分钟：10 → 20/);
     await save.click();
     await expect.poll(() => commands.length).toBe(1);
     await expect(save).toBeDisabled();

@@ -129,7 +129,8 @@ export function Sidebar({ changelogVersion, categories, initiallyCategoriesColla
   const reader = useRouteLoaderData<ReaderPageData>("routes/home");
   const article = useRouteLoaderData<ReaderItemDetail>("routes/item");
   const [categoriesCollapsed, setCategoriesCollapsed] = useState(initiallyCategoriesCollapsed);
-  const drag = useRef<{ x: number; width: number } | null>(null);
+  const drag = useRef<{ x: number; width: number; next: number; frame: number } | null>(null);
+  useEffect(()=>()=>{if(drag.current){cancelAnimationFrame(drag.current.frame);document.documentElement.style.removeProperty('--sidebar-drag-width');}},[]);
   const currentCategory = reader ? (reader.query.category ?? "") : article ? (article.category ?? "uncategorized") : null;
   const categoryItems = reader?.categories ?? categories;
   const categoryName = categoryItems.find(category => category.id === currentCategory)?.name;
@@ -182,15 +183,24 @@ export function Sidebar({ changelogVersion, categories, initiallyCategoriesColla
         title="拖动调整侧栏宽度" tabIndex={0} className="sidebar-resize-handle sidebar-expanded-only"
         onPointerDown={event => {
           if (event.button !== 0 || !event.isPrimary) return;
-          drag.current = { x: event.clientX, width };
+          drag.current = { x: event.clientX, width, next:width, frame:0 };
           event.currentTarget.setPointerCapture(event.pointerId);
         }}
         onPointerMove={event => {
           if (drag.current && event.currentTarget.hasPointerCapture(event.pointerId)) {
-            resize(drag.current.width + event.clientX - drag.current.x);
+            const held=drag.current;
+            held.next=Math.max(MIN_SIDEBAR_WIDTH,Math.min(MAX_SIDEBAR_WIDTH,Math.round(held.width+event.clientX-held.x)));
+            if(!held.frame)held.frame=requestAnimationFrame(()=>{
+              held.frame=0;
+              document.documentElement.style.setProperty('--sidebar-drag-width',held.next+'px');
+            });
           }
         }}
-        onLostPointerCapture={() => { drag.current = null; }}
+        onLostPointerCapture={() => {
+          const held=drag.current;if(!held)return;
+          cancelAnimationFrame(held.frame);
+          resize(held.next);document.documentElement.style.removeProperty('--sidebar-drag-width');drag.current=null;
+        }}
         onDoubleClick={() => resize(DEFAULT_SIDEBAR_WIDTH)}
         onKeyDown={event => {
           const next = { ArrowLeft: width - 8, ArrowRight: width + 8, Home: MIN_SIDEBAR_WIDTH, End: MAX_SIDEBAR_WIDTH }[event.key];

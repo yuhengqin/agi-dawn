@@ -54,7 +54,7 @@ export function Menu({ trigger, label, children, triggerClassName }: {
             if (tabExit.current) event.preventDefault();
             tabExit.current = false;
           }}
-          className="z-50 w-max min-w-[168px] max-w-[calc(100vw-24px)] max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto rounded-control border border-line bg-raised py-1 shadow-[var(--shadow-pop)]"
+          className="action-menu z-50 w-max min-w-[168px] max-w-[calc(100vw-24px)] max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto rounded-control border border-line bg-raised py-1 shadow-[var(--shadow-pop)]"
         >
           {children(() => setOpen(false))}
         </DropdownMenu.Content>

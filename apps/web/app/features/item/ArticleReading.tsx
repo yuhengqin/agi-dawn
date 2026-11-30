@@ -22,15 +22,16 @@ export function useArticleReading(outline:OutlineEntry[],html:string|null,focus:
   useLayoutEffect(()=>{
     if(!body.current||!scope.current)return;
     const root=body.current,bar=toolbar.current,container=scope.current;
+    const fill=container.querySelector<HTMLElement>('.article-progress > div');
     let frame=0,layoutChanged=true;
     const update=()=>{
       frame=0;
-      measure();
-      if(layoutChanged){layoutChanged=false;adjust();}
+      if(layoutChanged){layoutChanged=false;measure();adjust();}
       const box=root.getBoundingClientRect(),offset=parseFloat(getComputedStyle(root).scrollMarginTop)||0;
       const distance=box.height-window.innerHeight+offset;
       const value=distance>0?Math.min(1,Math.max(0,(offset-box.top)/distance)):(box.bottom<=window.innerHeight?1:0);
-      container.style.setProperty('--article-progress',String(value));setProgress(Math.round(value*100));
+      if(fill)fill.style.transform=`scaleX(${value})`;
+      setProgress(Math.round(value*100));
     };
     const schedule=()=>{if(!frame)frame=requestAnimationFrame(update);};
     const layout=()=>{layoutChanged=true;schedule();};

@@ -2,13 +2,13 @@
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
-/** Reader-triggered scrolling stays smooth under either system motion preference. */
-export const scrollBehavior = (): ScrollBehavior => "smooth";
+export const prefersReducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+export const scrollBehavior = (): ScrollBehavior => prefersReducedMotion() ? "instant" : "smooth";
 
 /** Cross-fades an appearance change after React has committed its DOM, keeping page navigation separate. */
 export function transitionAppearance(update: () => void) {
   const apply = () => flushSync(update);
-  if (document.startViewTransition) {
+  if (document.startViewTransition && !prefersReducedMotion()) {
     delete document.documentElement.dataset.vt;
     document.startViewTransition(apply);
   } else apply();
@@ -39,13 +39,17 @@ export function useCurrentSection(ids: string[], watch = true,activationFraction
   const key = ids.join(" ");
   useEffect(() => {
     if (!watch) return;
-    const sections = key.split(" ");
+    const sections = key.split(" ").filter(id=>id&&document.getElementById(id));
+    if(!sections.length){setCurrent(null);return;}
     const update = () => {
       let at: string | null = null;
-      for (const id of sections) {
-        const el = document.getElementById(id);
-        // Fractional positions need one pixel of tolerance.
-        if (el && el.getBoundingClientRect().top <= Math.max(landing(el)+1,window.innerHeight*activationFraction)) at = id;
+      // Headings follow document order. Only inspect the few around the reading line.
+      let start=0,end=sections.length;
+      while(start<end){
+        const middle=Math.floor((start+end)/2),id=sections[middle]!,el=document.getElementById(id);
+        if(el&&el.getBoundingClientRect().top<=Math.max(landing(el)+1,window.innerHeight*activationFraction)){
+          at=id;start=middle+1;
+        }else end=middle;
       }
       const bottom = window.scrollY > 0 && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
       if (bottom) {

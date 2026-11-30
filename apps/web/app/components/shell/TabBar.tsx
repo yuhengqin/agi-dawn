@@ -42,12 +42,12 @@ export function TabBar({ changelogVersion }: { changelogVersion: string | null }
       <div className="mx-auto grid h-[50px] max-w-[640px]" style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}>
         {items.map((t) => {
           const on = t.key === active;
-          const atRoot = pathname + search === t.to;
+          const atRoot = pathname === t.to.split('?')[0];
           const Icon = t.icon;
           return (
             <IntentLink
               key={t.key}
-              to={t.to}
+              to={on && atRoot ? pathname + search : t.to}
               aria-current={on ? "page" : undefined}
               viewTransition={on && !atRoot}
               onClick={(event) => {

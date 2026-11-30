@@ -10,9 +10,14 @@ export function ReaderPopover({label,triggerLabel,triggerRef,children,className=
     if(!ref.current?.open)return;
     const panel=ref.current.querySelector<HTMLElement>('.reader-popover-panel')!;
     if(fitHeight){panel.style.top='';panel.style.bottom='';panel.style.maxHeight='';}
-    panel.style.translate='none';const bounds=panel.getBoundingClientRect();
+    panel.style.left='';panel.style.right='';panel.style.width='';
+    const bounds=panel.getBoundingClientRect();
     const shift=Math.max(12-bounds.left,Math.min(0,window.innerWidth-12-bounds.right));
-    panel.style.translate=`${shift}px 0`;
+    if(shift){
+      // Move the layout box too. WebKit includes the unshifted box in page overflow with translate.
+      panel.style.width=bounds.width+'px';
+      panel.style.left=(panel.offsetLeft+shift)+'px';panel.style.right='auto';
+    }
     const style=fitHeight?getComputedStyle(panel):null;
     if(style?.position==='absolute'){
       const below=window.innerHeight-bounds.top-12;

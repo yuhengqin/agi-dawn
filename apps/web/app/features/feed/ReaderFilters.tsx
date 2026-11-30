@@ -1,11 +1,12 @@
 import {useEffect,useLayoutEffect,useRef,useState,type Ref} from "react";
+import {flushSync} from 'react-dom';
 import {Form,Link,useLocation,useNavigate,useNavigation,useNavigationType,useSubmit} from "react-router";
 import type {ReaderPageData} from "./reader.server";
 import {readerLink} from "./ReaderNavigation";
 import {ReaderDatePicker,dateRangeLabel} from "./ReaderDatePicker";
 import {IconSearch,IconChevronDown} from "../../components/icons";
-import {addRecentSearch,clearRecentSearches,useRecentSearches} from "../../lib/local-state";
-import {useReaderQuery} from './useReaderQuery';
+import {addRecentSearch,clearRecentSearches,restoreRecentSearches,useRecentSearches} from "../../lib/local-state";
+import {useReaderQuery,useEditReaderQuery} from './useReaderQuery';
 
 export function PreservedFilters({query,except}:{query:Record<string,string>;except:string[]}){
   const target=useReaderQuery(query);
@@ -16,6 +17,9 @@ export function ReaderSearch({query}:{query:Record<string,string>}){
   const location=useLocation(),navigate=useNavigate(),navigation=useNavigation(),navigationType=useNavigationType();
   const [draft,setDraft]=useState(query.q??''),[focused,setFocused]=useState(false),[recentOpen,setRecentOpen]=useState(false);
   const recentSearches=useRecentSearches();
+  const editQuery=useEditReaderQuery();
+  const [cleared,setCleared]=useState<string[]>([]);
+  useEffect(()=>{if(!recentOpen)setCleared(previous=>previous.length?[]:previous);},[recentOpen]);
   const container=useRef<HTMLDivElement>(null),input=useRef<HTMLInputElement>(null),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
   const composing=useRef(false),submitted=useRef<string|null>(null),editedFor=useRef<string|null>(null),suppressOpenOnFocus=useRef(false);
   const target=useReaderQuery(query),latestQuery=useRef(target);
@@ -39,19 +43,23 @@ export function ReaderSearch({query}:{query:Record<string,string>}){
   useLayoutEffect(()=>{
     // A reader may have already edited the server-rendered input before React attached.
     const value=input.current?.value;
-    if(value!==undefined&&value!==(query.q??'')){editedFor.current=location.key;setDraft(value);}
+    if(value!==undefined&&value!==(query.q??'')){
+      editedFor.current=location.key;setDraft(value);editQuery({key:location.key,value:value.trim()});
+    }
   },[]);
   useLayoutEffect(()=>{
     const ownSearch=navigationType!=='POP'&&submitted.current===location.pathname+location.search;
     submitted.current=null;
     // Only edits made for this history entry survive its response, even when URLs are identical.
-    if(editedFor.current===location.key||ownSearch)return;
+    if(editedFor.current===location.key)return;
+    editQuery(null);
+    if(ownSearch)return;
     cancel();editedFor.current=null;setDraft(query.q??'');
   },[location.key]);
   useLayoutEffect(()=>{
     if(navigation.location){cancel();editedFor.current=null;}
   },[navigation.location]);
-  useEffect(()=>()=>cancel(),[]);
+  useEffect(()=>()=>{cancel();editQuery(null);},[editQuery]);
   useLayoutEffect(()=>{
     const onKeyDown=(event:KeyboardEvent)=>{
       if(event.defaultPrevented||event.isComposing)return;
@@ -67,15 +75,23 @@ export function ReaderSearch({query}:{query:Record<string,string>}){
     const onPointerDown=(event:PointerEvent)=>{
       if(!container.current?.contains(event.target as Node))setRecentOpen(false);
     };
+    const followLink=(event:MouseEvent)=>{
+      if(!timer.current||event.button||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+      const link=event.target instanceof Element?event.target.closest<HTMLAnchorElement>('a[href]'):null;
+      // The filter URL already includes the draft. Stop its older timer before the router yields.
+      if(link&&(!link.target||link.target==='_self')&&link.origin===window.location.origin&&link.pathname==='/'&&new URL(link.href).searchParams.get('q')===input.current?.value.trim())cancel();
+    };
     document.addEventListener('keydown',onKeyDown);
     document.addEventListener('pointerdown',onPointerDown);
-    return()=>{document.removeEventListener('keydown',onKeyDown);document.removeEventListener('pointerdown',onPointerDown);};
+    document.addEventListener('click',followLink,true);
+    return()=>{document.removeEventListener('keydown',onKeyDown);document.removeEventListener('pointerdown',onPointerDown);document.removeEventListener('click',followLink,true);};
   },[]);
   const changed=(value:string)=>{
     setDraft(value);editedFor.current=navigation.location?.key??location.key;cancel();if(composing.current)return;
+    flushSync(()=>editQuery({key:editedFor.current!,value:value.trim()}));
     if(!value)search('',true);else timer.current=setTimeout(()=>search(value,true),300);
   };
-  const showRecent=(focused||recentOpen)&&recentOpen&&!draft&&recentSearches.length>0;
+  const showRecent=recentOpen&&!draft&&(recentSearches.length>0||cleared.length>0);
   return <div ref={container} className="relative min-w-0"
     onBlur={event=>{if(!event.relatedTarget||!event.currentTarget.contains(event.relatedTarget as Node))setRecentOpen(false);}}
     onKeyDown={event=>{
@@ -100,13 +116,16 @@ export function ReaderSearch({query}:{query:Record<string,string>}){
         onChange={event=>changed(event.currentTarget.value)} onCompositionStart={()=>{composing.current=true;cancel();}} onCompositionEnd={event=>{composing.current=false;changed(event.currentTarget.value);}}/>
       {!draft&&!focused&&<kbd aria-hidden="true" className="reader-search-kbd hidden lg:inline-flex">/</kbd>}
       <span role="status" aria-atomic="true" title={feedback||undefined} className={feedback?'max-w-[48%] shrink-0 truncate text-xs text-ink-3':'sr-only'}>{feedback}</span>
-      {draft&&<button type="button" aria-label="清除搜索" className="min-h-10 min-w-8 text-lg text-ink-3" onClick={()=>{composing.current=false;setDraft('');search('',true);input.current?.focus();}}>×</button>}
+      {draft&&<button type="button" aria-label="清除搜索" className="min-h-10 min-w-8 text-lg text-ink-3" onClick={()=>{composing.current=false;changed('');input.current?.focus();}}>×</button>}
       <button type="submit" aria-label="搜索" title="搜索" className="grid size-11 shrink-0 place-items-center rounded-mark text-accent hover:bg-accent/10 focus-visible:outline-2 focus-visible:outline-accent"><IconSearch size={20}/></button>
     </Form>
     {showRecent&&<div className="reader-recent-searches" aria-label="最近搜索">
       <div className="reader-recent-searches-header">
-        <span>最近搜索</span>
-        <button type="button" className="reader-recent-searches-clear" onMouseDown={event=>event.preventDefault()} onClick={()=>{suppressOpenOnFocus.current=true;clearRecentSearches();setRecentOpen(false);input.current?.focus();}}>清空历史</button>
+        <span>{cleared.length?'最近搜索已清空':'最近搜索'}</span>
+        {cleared.length?<button type="button" className="reader-recent-searches-clear" onMouseDown={event=>event.preventDefault()} onClick={()=>{
+          restoreRecentSearches(cleared);
+          setCleared([]);input.current?.focus();
+        }}>撤销</button>:<button type="button" className="reader-recent-searches-clear" onMouseDown={event=>event.preventDefault()} onClick={()=>{setCleared(recentSearches);clearRecentSearches();input.current?.focus();}}>清空历史</button>}
       </div>
       <div className="reader-recent-searches-list">
         {recentSearches.map(term=><button key={term} type="button" className="reader-recent-search-item" onMouseDown={event=>event.preventDefault()} onClick={()=>{setDraft(term);addRecentSearch(term);setRecentOpen(false);search(term,false);}}>{term}</button>)}

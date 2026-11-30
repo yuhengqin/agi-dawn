@@ -6,7 +6,7 @@ import type {ReaderState,ReaderNote} from "../contracts.ts";
 import {withLibrarySearch} from "../library-navigation.ts";
 const button="min-h-11 rounded-control border border-line px-4 text-sm hover:bg-bg-sunk disabled:opacity-50";
 const PassageTools=lazy(()=>import('./PassageTools.tsx'));
-export default function OwnerTools({articleId,libraryReturnSearch="",passages}:{articleId:string;libraryReturnSearch?:string;passages?:ArticlePassages}) {
+export default function OwnerTools({articleId,libraryReturnSearch="",passages,classificationDirty=false}:{articleId:string;libraryReturnSearch?:string;passages?:ArticlePassages;classificationDirty?:boolean}) {
   const [saved,setSaved]=useState<{state:ReaderState;note:ReaderNote}|null>(null),[draft,setDraft]=useState(""),[message,setMessage]=useState(""),[error,setError]=useState("");
   const [checking,setChecking]=useState(true),[busy,setBusy]=useState(false),[serverNote,setServerNote]=useState<string|null>(null);
   const [passageDirty,setPassageDirty]=useState(false);
@@ -18,9 +18,9 @@ export default function OwnerTools({articleId,libraryReturnSearch="",passages}:{
   const clear=()=>{invalidateDownload();savedRef.current=null;setSaved(null);setDraft('');setServerNote(null);setMessage('');setError('');};
   useEffect(()=>()=>invalidateDownload(),[articleId]);
   const dirty=!!saved&&draft!==saved.note.text;
-  const unsaved=dirty||passageDirty;
+  const unsaved=dirty||passageDirty||classificationDirty;
   const blocker=useBlocker(({currentLocation,nextLocation})=>unsaved&&(currentLocation.pathname!==nextLocation.pathname||currentLocation.search!==nextLocation.search));
-  useEffect(()=>{if(blocker.state==='blocked'){if(unsaved&&window.confirm('笔记尚未保存，确定放弃草稿并离开？'))blocker.proceed();else blocker.reset();}},[blocker,unsaved]);
+  useEffect(()=>{if(blocker.state==='blocked'){if(!unsaved||window.confirm(classificationDirty?'当前修改尚未保存，确定放弃并离开？':'笔记尚未保存，确定放弃草稿并离开？'))blocker.proceed();else blocker.reset();}},[blocker,unsaved,classificationDirty]);
   useEffect(()=>{if(!unsaved)return;const protect=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue='';};window.addEventListener('beforeunload',protect);return()=>window.removeEventListener('beforeunload',protect);},[unsaved]);
   useEffect(()=>{
     let active=true;const abort=new AbortController();

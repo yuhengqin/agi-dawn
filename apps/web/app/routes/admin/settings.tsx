@@ -1,5 +1,5 @@
 import { ADMIN, SITE } from "@agidawn/site";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { Route } from "./+types/settings";
 import type { AdminSettings } from "@agidawn/contracts/admin";
 import { adminGet } from "../../lib/admin.server";
@@ -51,29 +51,43 @@ function QrSlot({ slot, label, src }: { slot: "wechatQr" | "feishuQr"; label: st
 
 function BudgetRow({ b }: { b: AdminSettings["budgets"][number] }) {
   const { run, pending } = useAdminAction();
-  const [v, setV] = useState({ perMinute: b.per_minute, perHour: b.per_hour, perDay: b.per_day });
+  const id = useId();
+  const [v, setV] = useState({ perMinute: String(b.per_minute), perHour: String(b.per_hour), perDay: String(b.per_day) });
   const [open, setOpen] = useState(false);
-  const changed = v.perMinute !== b.per_minute || v.perHour !== b.per_hour || v.perDay !== b.per_day;
+  const windows = [
+    { key: "perMinute", label: "每分钟", before: b.per_minute },
+    { key: "perHour", label: "每小时", before: b.per_hour },
+    { key: "perDay", label: "每天", before: b.per_day },
+  ] as const;
+  const isValid = (value: string) => /^\d+$/.test(value) && Number(value) <= 2147483647;
+  const valid = windows.every(({ key }) => isValid(v[key]));
+  const changes = windows.filter(({ key, before }) => isValid(v[key]) && Number(v[key]) !== before);
+  const stopsService = changes.some(({ key, before }) => before !== 0 && Number(v[key]) === 0);
   return (
     <tr className="border-b border-line/70 last:border-0">
       <td className="px-3 py-2 font-mono text-[12.5px]">{b.service}</td>
-      {(["perMinute", "perHour", "perDay"] as const).map((k) => (
-        <td key={k} className="px-3 py-2">
-          <Input type="number" min={0} className="!w-24 !py-1 text-right" value={v[k]} onChange={(e) => setV({ ...v, [k]: Number(e.target.value) })} />
-        </td>
-      ))}
+      {windows.map(({ key, label }) => {
+        const invalid = !isValid(v[key]);
+        const errorId = `${id}-${key}-error`;
+        return (
+          <td key={key} className="px-3 py-2">
+            <Input type="number" min={0} max={2147483647} step={1} required aria-label={`${b.service} ${label}`} aria-invalid={invalid} aria-describedby={invalid ? errorId : undefined} className="!w-24 !py-1 text-right" value={v[key]} onChange={(e) => setV({ ...v, [key]: e.target.value })} />
+            {invalid && <div id={errorId} className="mt-1 text-[12px] text-hot">请输入 0 到 2147483647 的整数</div>}
+          </td>
+        );
+      })}
       <td className="num px-3 py-2 text-right text-ink-3">{num(b.used_hour)} / {num(b.used_day)}</td>
       <td className="px-3 py-2 text-right">
-        <Button size="sm" tone="primary" disabled={!changed} onClick={event => { event.currentTarget.focus({ preventScroll: true }); setOpen(true); }}>保存</Button>
+        <Button size="sm" tone="primary" disabled={!valid || changes.length === 0} onClick={event => { event.currentTarget.focus({ preventScroll: true }); setOpen(true); }}>保存</Button>
         <ReasonDialog
           open={open}
           className="text-right text-[13px]"
           title={`调整 ${b.service} 的请求上限`}
-          description={`上限是付费请求的熔断：超过后请求暂停并按窗口重试。填 0 表示立即停用这个服务。${ADMIN.budgetNote ?? ""}`}
+          description={`上限是付费请求的熔断：超过后请求暂停并按窗口重试。填 0 表示立即停用这个服务。${ADMIN.budgetNote ?? ""} ${changes.map(({ key, label, before }) => `${label}：${before} → ${Number(v[key])}`).join("；")}。${stopsService ? `此更改将立即停用 ${b.service} 服务。` : ""}`}
           confirmLabel="保存"
           busy={pending === "budget"}
           onClose={() => setOpen(false)}
-          onSubmit={async (reason) => (await run("PUT", `/api/admin/budgets/${encodeURIComponent(b.service)}`, { ...v, reason }, { label: "budget", success: "上限已更新" })) !== null}
+          onSubmit={async (reason) => valid && (await run("PUT", `/api/admin/budgets/${encodeURIComponent(b.service)}`, { perMinute: Number(v.perMinute), perHour: Number(v.perHour), perDay: Number(v.perDay), reason }, { label: "budget", success: "上限已更新" })) !== null}
         />
       </td>
     </tr>

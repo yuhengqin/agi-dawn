@@ -2,6 +2,7 @@ import { useEffect,useLayoutEffect,useRef,useState,type RefObject } from "react"
 import { createPortal } from "react-dom";
 import { createImageZoom } from "./image-zoom";
 import { useModal } from "./modal";
+import { prefersReducedMotion } from "../../lib/motion";
 import { IconArrowLeft, IconArrowRight, IconClose } from "../icons";
 
 export interface LightboxImage {
@@ -78,6 +79,10 @@ export function Lightbox({ images, index, onIndex, onClose, returnFocus }: { ima
     closeButton.current?.focus({preventScroll:true});
     setPhase('closing');
     const at=generation.current;
+    if(prefersReducedMotion()){
+      // Reveal the opener before the modal restores focus, even if the preference changed while zoomed.
+      motion.current?.dispose();motion.current=null;state.current.onClose();return;
+    }
     const finished=img.current?motion.current?.close(images[index!]!.source,img.current):undefined;
     void Promise.resolve(finished).finally(()=>{if(generation.current===at)state.current.onClose();});
   };
@@ -129,6 +134,7 @@ export function Lightbox({ images, index, onIndex, onClose, returnFocus }: { ima
     let stopped=false;
     const start=()=>{
       if(stopped||closing.current)return;
+      if(prefersReducedMotion()){setPhase('open');return;}
       motion.current=createImageZoom(origin,picture,stage.current!,layer.current!,()=>{if(!stopped&&!closing.current)setPhase('open');});
     };
     if(picture.complete&&picture.naturalWidth)start();else void picture.decode().then(start,()=>{if(!stopped)setPhase('open');});
@@ -143,7 +149,7 @@ export function Lightbox({ images, index, onIndex, onClose, returnFocus }: { ima
     const el = img.current;
     const shade = backdrop.current;
     if (!el || !shade) return;
-    el.style.transition = animate ? "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)" : "none";
+    el.style.transition = animate && !prefersReducedMotion() ? "transform var(--motion-panel) var(--ease-out-quart)" : "none";
     el.style.transform = dx || dy ? `translate(${dx}px, ${dy}px)` : "";
     shade.style.backgroundColor = dy > 0 ? `rgba(0, 0, 0, ${Math.max(0.3, 0.85 - dy / 600)})` : "";
   };
@@ -153,6 +159,7 @@ export function Lightbox({ images, index, onIndex, onClose, returnFocus }: { ima
     place(0, 0, true);
   };
   const onTouchStart = (e: React.TouchEvent) => {
+    if(enlarged||phase!=='open')return;
     if (e.touches.length !== 1 || zoomed()) return cancelDrag();
     suppressTap.current = false;
     drag.current = e.target instanceof Element && e.target.closest("button") ? null : { x: e.touches[0]!.clientX, y: e.touches[0]!.clientY, dx: 0, dy: 0, axis: null, moved: false };
@@ -240,7 +247,7 @@ export function Lightbox({ images, index, onIndex, onClose, returnFocus }: { ima
             className="lightbox-img rounded-control object-contain shadow-2xl"/>}
         </div>
         <div ref={layer} className="lightbox-transition-layer pointer-events-none fixed inset-0" aria-hidden="true" />
-        <div className="lightbox-tools absolute left-5 top-5 flex gap-1 rounded-control bg-black/60 p-1 text-sm text-white ring-1 ring-white/15 backdrop-blur-sm" onClick={event=>event.stopPropagation()}>
+        <div className="lightbox-tools lightbox-zoom-tools absolute left-5 top-5 flex gap-1 rounded-control bg-black/60 p-1 text-sm text-white ring-1 ring-white/15 backdrop-blur-sm" onClick={event=>event.stopPropagation()}>
           <button type="button" className="min-h-11 rounded-mark px-3 hover:bg-white/10 aria-pressed:bg-white/25 aria-pressed:font-semibold" aria-pressed={zoom===null} disabled={phase!=='open'} onClick={()=>resize(null)}>适应窗口</button>
           <button type="button" className="min-h-11 rounded-mark px-3 hover:bg-white/10 aria-pressed:bg-white/25 aria-pressed:font-semibold" aria-pressed={zoom!==null&&Math.abs(scale-1)<0.005} disabled={phase!=='open'||!fit} onClick={()=>resize(1)}>原尺寸</button>
           <button type="button" className="min-h-11 rounded-mark px-3 hover:bg-white/10 disabled:opacity-40" aria-label="缩小图片" disabled={phase!=='open'||!enlarged} onClick={()=>resize(scale/1.25<=fit+0.001?null:scale/1.25)}>－</button>

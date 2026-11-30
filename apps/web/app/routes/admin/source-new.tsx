@@ -24,10 +24,15 @@ export default function NewSource() {
   const navigate = useNavigate();
   const { run, pending } = useAdminAction();
   const [form, setForm] = useState({ id: "", name: "", kind: "rss", tier: "T2", participation_mode: "editorial", interval_minutes: SOURCE_DEFAULTS.intervalMinutes, first_party: false, site_fulltext: SOURCE_DEFAULTS.siteFulltext, tags: "" });
-  const [config, setConfig] = useState(JSON.stringify(TEMPLATES.rss, null, 2));
+  const [configs, setConfigs] = useState<Record<string, string>>({ rss: JSON.stringify(TEMPLATES.rss, null, 2) });
   const [error, setError] = useState<string | null>(null);
-  const [preview, setPreview] = useState<AdminSourcePreview | null>(null);
-  const [duplicate, setDuplicate] = useState<{ id: string; name: string } | null>(null);
+  const [preview, setPreview] = useState<{ id: string; kind: string; config: string; result: AdminSourcePreview } | null>(null);
+  const [duplicate, setDuplicate] = useState<{ id: string; kind: string; config: string; result: { id: string; name: string } } | null>(null);
+  const config = configs[form.kind] ?? JSON.stringify(TEMPLATES[form.kind] ?? {}, null, 2);
+  const matchesCurrent = (entry: { id: string; kind: string; config: string }) =>
+    entry.id === form.id && entry.kind === form.kind && entry.config === config;
+  const currentPreview = preview && matchesCurrent(preview) ? preview.result : null;
+  const currentDuplicate = duplicate && matchesCurrent(duplicate) ? duplicate.result : null;
 
   const parsed = () => {
     try {
@@ -40,7 +45,7 @@ export default function NewSource() {
   };
 
   return (
-    <AdminPage title="新建信源" subtitle="先判重、先预览：优先 RSS/JSON 等稳定协议；首抓成功且有真实条目才算接入完成。一手身份要有运营主体或官方交叉链接证据。">
+    <AdminPage title="新建信源" subtitle="填写来源和采集方式后，可以先预览文章。创建时会检查重复地址。">
       <div className="grid gap-5 xl:grid-cols-[1fr_420px]">
         <Card title="信源定义">
           <div className="grid gap-4 sm:grid-cols-2">
@@ -50,13 +55,11 @@ export default function NewSource() {
             <Field label="名称">
               <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="OpenAI 博客" />
             </Field>
-            <Field label="类型">
+            <Field label="采集方式">
               <Select
                 value={form.kind}
                 onChange={(e) => {
-                  setForm({ ...form, kind: e.target.value });
-                  setConfig(JSON.stringify(TEMPLATES[e.target.value] ?? {}, null, 2));
-                  setPreview(null);
+                  setForm({ ...form, kind: e.target.value });setError(null);
                 }}
               >
                 {Object.entries(KIND_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -70,7 +73,7 @@ export default function NewSource() {
                 {Object.entries(MODE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </Select>
             </Field>
-            <Field label="等级" hint="仅 T1 为一手信源">
+            <Field label="等级" hint="仅将已核实为官方发布的来源设为 T1">
               <Select value={form.tier} onChange={(e) => setForm({ ...form, tier: e.target.value })}>
                 {Object.entries(TIER_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </Select>
@@ -91,13 +94,17 @@ export default function NewSource() {
           </div>
           <div className="mt-4">
             <Field label="采集配置（JSON）">
-              <Textarea className="font-mono !text-[12px]" rows={10} value={config} onChange={(e) => setConfig(e.target.value)} spellCheck={false} />
+              <Textarea className="font-mono !text-[12px]" rows={10} value={config} onChange={(e) => {
+                const value = e.target.value;
+                setError(null);
+                setConfigs((current) => ({ ...current, [form.kind]: value }));
+              }} spellCheck={false} />
             </Field>
             {error && <div className="mt-1 text-[12.5px] text-hot">{error}</div>}
           </div>
-          {duplicate && (
+          {currentDuplicate && (
             <div className="mt-4 rounded-card bg-amber/10 px-4 py-3 text-[13px] text-ink-2 ring-1 ring-amber/25">
-              这个地址已经在监控：<Link className="font-medium text-accent" to={`/admin/sources/${encodeURIComponent(duplicate.id)}`}>{duplicate.name}</Link>（{duplicate.id}）。没有新建。
+              这个地址已经在监控：<Link className="font-medium text-accent" to={`/admin/sources/${encodeURIComponent(currentDuplicate.id)}`}>{currentDuplicate.name}</Link>（{currentDuplicate.id}）。没有新建。
             </div>
           )}
           <div className="mt-5 flex justify-end gap-2">
@@ -106,8 +113,9 @@ export default function NewSource() {
               onClick={async () => {
                 const c = parsed();
                 if (!c) return;
+                const key = { id: form.id, kind: form.kind, config };
                 const r = await run<AdminSourcePreview>("POST", "/api/admin/sources/preview", { id: form.id || "draft", kind: form.kind, config: c }, { label: "preview", revalidate: false });
-                if (r) setPreview(r);
+                if (r) setPreview({ ...key, result: r });
               }}
             >
               预览抓取
@@ -119,6 +127,7 @@ export default function NewSource() {
               onClick={async () => {
                 const c = parsed();
                 if (!c) return;
+                const key = { id: form.id, kind: form.kind, config };
                 const r = await run<AdminSourceCreated>(
                   "POST",
                   "/api/admin/sources",
@@ -127,19 +136,19 @@ export default function NewSource() {
                 );
                 if (!r) return;
                 if (r.created) navigate(`/admin/sources/${encodeURIComponent(r.source.id)}`);
-                else setDuplicate(r.duplicate);
+                else setDuplicate({ ...key, result: r.duplicate });
               }}
             >
               创建
             </Button>
           </div>
         </Card>
-        <Card title={preview ? `预览：${preview.count} 条（${preview.ms}ms）` : "预览"}>
-          {!preview ? (
-            <Empty>填好配置后点“预览抓取”，这里显示将会采集到的条目（不入库）。</Empty>
-          ) : preview.items.length ? (
+        <Card title={currentPreview ? `预览：${currentPreview.count} 条（${currentPreview.ms}ms）` : "预览"}>
+          {!currentPreview ? (
+            <Empty>{preview ? "配置已变化，请重新预览。" : "填好配置后点“预览抓取”，这里显示将会采集到的条目（不入库）。"}</Empty>
+          ) : currentPreview.items.length ? (
             <ul className="space-y-3">
-              {preview.items.map((i) => (
+              {currentPreview.items.map((i) => (
                 <li key={i.url} className="text-[13px]">
                   <a href={i.url} target="_blank" rel="noreferrer" className="font-medium text-ink hover:text-accent">{i.title}</a>
                   <div className="text-[12px] text-ink-4">{i.publishedAt ? bj(i.publishedAt, true) : "无发布时间"}</div>

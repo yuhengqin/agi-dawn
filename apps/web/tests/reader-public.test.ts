@@ -15,9 +15,12 @@ test('public passage tools share visible math and reveal horizontally scrolled c
     await visit(page,web.origin+'/items/'+article.id);
     const body=page.getByRole('region',{name:'文章正文'}),menu=page.getByRole('group',{name:'选中文字操作'}),share=page.getByRole('dialog',{name:'分享这段文字'});
     await body.locator('p').evaluate(p=>getSelection()!.selectAllChildren(p));
-    await expect(menu).toBeVisible();await page.keyboard.press('Tab');await expect(menu.getByRole('button',{name:'划线',exact:true})).toBeFocused();
+    await expect(menu).toBeVisible();await page.keyboard.press('Tab');await expect(menu.getByRole('button',{name:'分享',exact:true})).toBeFocused();
+    await expect(menu.getByRole('button',{name:'划线',exact:true})).toHaveCount(0);
     await menu.getByRole('button',{name:'分享',exact:true}).click();await expect(share.locator('blockquote')).toHaveText('取 x 的值。');
     await page.keyboard.press('Escape');
+    await expect(menu.getByRole('button',{name:'分享',exact:true})).toBeFocused();
+    await body.focus();
     const code=body.locator('pre code');
     await code.evaluate(el=>{
       const scroller=el.closest('pre')!;scroller.scrollLeft=scroller.scrollWidth;
@@ -126,6 +129,9 @@ test('article like controls share pending requests and recover together after a 
   try{
     web=await startWebServer(fakeApi(async(url,res,req)=>{
       if(url.pathname==='/api/site/items/shared-like')return itemDetail({id:'shared-like',title:'Shared likes',bodyHtml:'<p>Short article.</p>'});
+      if(url.pathname==='/api/site/articles')return readerPage([feedItem({id:'shared-like',title:'Shared likes'})],url);
+      if(url.pathname==='/api/site/sources'||url.pathname==='/api/site/categories')return {items:[]};
+      if(url.pathname==='/api/site/topics')return {topics:[]};
       if(url.pathname==='/api/site/engagement')return {items:[{id:'shared-like',views:1,likes:liked?1:0,liked}]};
       if(url.pathname==='/api/site/items/shared-like/view')return {id:'shared-like',views:1,likes:liked?1:0,liked};
       if(url.pathname==='/api/site/items/shared-like/like'){
@@ -135,14 +141,20 @@ test('article like controls share pending requests and recover together after a 
     }));
     const page=await browser.newPage({viewport:{width:1440,height:1000},reducedMotion:'reduce'});await visit(page,web.origin+'/items/shared-like');
     const top=page.getByRole('button',{name:/^(?:取消)?点赞$/}),bottom=page.getByRole('contentinfo',{name:'文章后续阅读'}).getByRole('button');
-    gate();await bottom.click();await started;await expect(top).toBeDisabled();await expect(bottom).toBeDisabled();assert.deepEqual(methods,['PUT']);
-    release();await expect(top).toHaveAttribute('aria-pressed','true');await expect(bottom).toHaveAttribute('aria-pressed','true');await expect(top).toBeEnabled();
-    gate();await top.click();await started;await expect(bottom).toBeDisabled();release();
-    await expect(top).toHaveAttribute('aria-pressed','false');await expect(bottom).toHaveAttribute('aria-pressed','false');assert.deepEqual(methods,['PUT','DELETE']);
-    fail=true;gate();await bottom.click();await started;await expect(top).toBeDisabled();release();
+    gate();await bottom.click();await started;await expect(top).toHaveAttribute('aria-pressed','true');await expect(bottom).toHaveAttribute('aria-pressed','true');
+    await top.click();await expect(bottom).toHaveAttribute('aria-pressed','false');assert.deepEqual(methods,['PUT']);
+    release();await expect.poll(()=>methods).toEqual(['PUT','DELETE']);await expect.poll(()=>liked).toBe(false);
+    fail=true;gate();await bottom.click();await started;await expect(top).toHaveAttribute('aria-pressed','true');release();
     await expect(page.getByRole('status')).toContainText('点赞未能保存');await expect(top).toBeEnabled();await expect(bottom).toBeEnabled();
     await expect(top).toHaveAttribute('aria-pressed','false');await expect(bottom).toHaveAttribute('aria-pressed','false');
     fail=false;gate();await top.click();await started;release();await expect(top).toHaveAttribute('aria-pressed','true');await expect(bottom).toHaveAttribute('aria-pressed','true');
+    await expect.poll(()=>liked).toBe(true);
+    gate();await top.click();await started;await bottom.click();
+    await page.locator('aside').first().getByRole('link',{name:'文章',exact:true}).click();
+    await expect(page).toHaveURL(web.origin+'/');release();
+    await expect.poll(()=>methods.slice(-2)).toEqual(['DELETE','PUT']);
+    await expect.poll(()=>liked).toBe(true);
+    await expect(page.getByRole('button',{name:'取消点赞',exact:true})).toHaveAttribute('aria-pressed','true');
   }finally{release();await browser.close();await web?.stop();}
 });
 
@@ -284,13 +296,14 @@ for(const engine of [chromium,webkit])for(const reducedMotion of ['no-preference
     const dialog=page.getByRole('dialog'),image=dialog.getByRole('img');await expect(image).toBeVisible();const expanded=(await image.boundingBox())!;
     assert(expanded.width>origin.width+100);
     assert(opening.every(frame=>frame.box||frame.visibleSources.includes('Motion diagram')),'opening keeps an image visible while handing off to the interactive viewer');
-    assert(opening.some(frame=>frame.box&&frame.box.width>origin.width+5&&frame.box.width<expanded.width-5),'opening visibly passes through sizes between the article image and the fitted image');
+    const intermediate=(frame:typeof opening[number])=>!!frame.box&&frame.box.width>origin.width+5&&frame.box.width<expanded.width-5;
+    assert.equal(opening.some(intermediate),reducedMotion==='no-preference','only normal motion expands the thumbnail');
     const closing=await sampleViewerMotion(page,'Escape');
     const returning=closing.flatMap(frame=>frame.box?[frame.box.width]:[]);
     assert(returning.every((width,at)=>!at||width<=returning[at-1]!+1),'the expanded image does not flash back after returning to the article');
     assert(closing.every(frame=>frame.box||frame.visibleSources.includes('Motion diagram')),'closing keeps an image visible through the return handoff');
-    assert(closing.some(frame=>frame.box&&frame.box.width>origin.width+5&&frame.box.width<expanded.width-5),'closing visibly shrinks the retained image back towards the article');
-    assert(closing.filter(frame=>frame.ms>50&&frame.ms<130).every(frame=>frame.box&&frame.focused),'the image and modal focus remain during the return animation');
+    assert.equal(closing.some(intermediate),reducedMotion==='no-preference','only normal motion shrinks the image');
+    if(reducedMotion==='no-preference')assert(closing.filter(frame=>frame.ms>50&&frame.ms<130).every(frame=>frame.box&&frame.focused),'the image and modal focus remain during the return animation');
     await expect(dialog).toHaveCount(0);await expect(source).toBeVisible();await expect(source).toBeFocused();
     const returned=(await source.boundingBox())!;assert(Math.abs(returned.x-origin.x)<1&&Math.abs(returned.y-origin.y)<1,'returning does not shift the article');
   }finally{await browser.close();await web?.stop();}
@@ -758,8 +771,20 @@ for(const engine of [chromium,webkit])test(`reader search debounces, respects co
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'unfinished');
       input!.dispatchEvent(new Event('input',{bubbles:true}));(link as HTMLAnchorElement).click();
     },{input:await input.elementHandle(),link:await page.locator('aside').first().getByRole('link',{name:'全部类别',exact:true}).elementHandle()});
+    await expect(page).toHaveURL(web.origin+'/?q=unfinished');
+    await expect(input).toHaveValue('unfinished');assert(searches.includes('unfinished'));
+    await page.goBack();await expect(input).toHaveValue('');
+    await page.locator('aside').first().getByRole('link',{name:'全部类别',exact:true}).click();
     await expect(page).toHaveURL(web.origin+'/');
-    await expect(input).toHaveValue('');assert(!searches.includes('unfinished'));
+    await page.evaluate(()=>{
+      const box=document.querySelector<HTMLInputElement>('input[type="search"]')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(box,'discarded');
+      box.dispatchEvent(new Event('input',{bubbles:true}));
+      document.querySelector<HTMLButtonElement>('button[aria-label="清除搜索"]')!.click();
+    });
+    await expect(input).toHaveValue('');
+    await page.locator('aside').first().getByRole('link',{name:'AI 编程',exact:true}).click();
+    await expect(page).toHaveURL(web.origin+'/?category=coding');
   }finally{await browser.close();await web?.stop();}
 });
 
@@ -1003,6 +1028,7 @@ for(const engine of [chromium,webkit])test(`reader search submits the text enter
     await page.goto(web.origin+'/?q=old&limit=50',{waitUntil:'commit'});
     const input=page.getByRole('searchbox');await input.fill('new keyword');release();
     await expect(page.getByRole('button',{name:'主题切换'})).toBeVisible();
+    await expect.poll(async()=>new URL(await page.locator('aside').getByRole('link',{name:'全部类别',exact:true}).getAttribute('href')??'/',web.origin).searchParams.get('q')).toBe('new keyword');
     await input.press('Enter');
     await expect.poll(()=>Object.fromEntries(new URL(page.url()).searchParams)).toEqual({q:'new keyword',limit:'50'});
     await expect(input).toHaveValue('new keyword');
@@ -1223,58 +1249,16 @@ for(const engine of [chromium,webkit])test(`not-found recovery searches public a
   }finally{await browser.close();await web?.stop();}
 });
 
-for(const engine of [chromium,webkit])test(`not-found idle redirect respects activity, visibility and cancellation (${engine.name()})`,async()=>{
-  const browser=await engine.launch();let web:WebServer|undefined,releaseRoute=()=>{},begunRoute=()=>{},holdRoute=false,homeReads=0;
-  const pendingRoute=new Promise<void>(resolve=>releaseRoute=resolve),startedRoute=new Promise<void>(resolve=>begunRoute=resolve);
-  const article=feedItem({id:'idle-home',title:'自动返回后的文章'});
+for(const engine of [chromium,webkit])test(`not-found search keeps its draft while the reader pauses (${engine.name()})`,async()=>{
+  const browser=await engine.launch();let web:WebServer|undefined;
   try{
-    web=await startWebServer(fakeApi(async(url,res)=>{
-      if(url.pathname==='/api/site/articles'){homeReads++;return readerPage([article],url);}
-      if(holdRoute&&(url.pathname==='/api/site/sources'||url.pathname==='/api/site/topics')){begunRoute();await pendingRoute;}
-      if(url.pathname==='/api/site/categories'||url.pathname==='/api/site/sources')return {items:[]};
-      if(url.pathname==='/api/site/topics')return {topics:[]};
-      if(url.pathname==='/api/site/engagement')return {items:[{id:article.id,views:0,likes:0,liked:false}]};
-      if(url.pathname==='/api/site/items/unavailable'){res.statusCode=500;return {};}
-    }));
-    const page=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'});
-    await page.clock.install({time:new Date('2026-11-07T02:00:00Z')});
-    await page.clock.pauseAt(new Date('2026-11-07T02:00:01Z'));
-    await visit(page,web.origin+'/explore');await visit(page,web.origin+'/does-not-exist');
-    const input=page.getByRole('searchbox',{name:'搜索文章',exact:true}),timer=page.getByRole('timer');
-    await expect(timer).toContainText('8');
-    await input.focus();await page.clock.runFor(7000);await expect(page).toHaveURL(web.origin+'/does-not-exist');
-    await page.keyboard.press('ArrowLeft');await expect(timer).toContainText('8');await page.clock.runFor(7000);
-    await input.fill('尚未提交');await expect(timer).toContainText('8');await page.clock.runFor(7000);
-    await page.mouse.move(10,10);await expect(timer).toContainText('8');await page.clock.runFor(7999);
+    web=await startWebServer(fakeApi(url=>url.pathname==='/api/site/articles'?readerPage([],url):undefined));
+    const page=await browser.newPage();await page.clock.install();
+    await visit(page,web.origin+'/does-not-exist');const input=page.getByRole('searchbox',{name:'搜索文章'});
+    await input.fill('尚未提交');await page.clock.fastForward(30000);
     await expect(page).toHaveURL(web.origin+'/does-not-exist');await expect(input).toHaveValue('尚未提交');
-    await page.clock.runFor(1);await expect(page).toHaveURL(web.origin+'/');
-    await expect(page.getByRole('link',{name:article.title,exact:true})).toBeVisible();
-    await expect(page.getByRole('button',{name:'点赞',exact:true})).toBeEnabled();
-    await page.goBack();await expect(page).toHaveURL(web.origin+'/explore');
-
-    await visit(page,web.origin+'/items/missing');await expect(timer).toContainText('8');
-    await page.clock.runFor(7000);
-    await page.evaluate(()=>{Object.defineProperty(document,'visibilityState',{value:'hidden',configurable:true});document.dispatchEvent(new Event('visibilitychange'));});
-    await page.clock.runFor(30000);await expect(page).toHaveURL(web.origin+'/items/missing');
-    await page.evaluate(()=>{Object.defineProperty(document,'visibilityState',{value:'visible',configurable:true});document.dispatchEvent(new Event('visibilitychange'));});
-    await expect(timer).toContainText('8');await page.clock.runFor(7999);await expect(page).toHaveURL(web.origin+'/items/missing');
-    await page.getByRole('button',{name:'取消自动跳转',exact:true}).click();
-    await expect(page.getByRole('status')).toHaveText('已取消自动跳转。');
-    await page.clock.runFor(30000);await expect(page).toHaveURL(web.origin+'/items/missing');
-    await input.fill('取消后仍可搜索');await input.press('Enter');
-    await expect(page).toHaveURL(web.origin+'/?'+new URLSearchParams({q:'取消后仍可搜索'}));
-    await expect(page.getByRole('button',{name:'点赞',exact:true})).toBeEnabled();
-    await visit(page,web.origin+'/does-not-exist');await expect(timer).toContainText('8');
-    holdRoute=true;const readsBeforeRoute=homeReads,moving=page.locator('aside').getByRole('link',{name:'探索',exact:true}).click();await startedRoute;
-    await page.clock.runFor(20000);assert.equal(homeReads,readsBeforeRoute,'waiting for sidebar navigation must not trigger an idle navigation');
-    releaseRoute();await moving;
-    await expect(page.getByRole('heading',{level:1,name:'探索',exact:true})).toBeVisible();
-    await page.clock.runFor(20000);await expect(page).toHaveURL(web.origin+'/explore');
-    const unavailable=await page.goto(web.origin+'/items/unavailable');assert.equal(unavailable!.status(),503);
-    await expect(page.getByRole('heading',{level:1,name:'暂时无法加载',exact:true})).toBeVisible();
-    await expect(timer).toHaveCount(0);await page.clock.runFor(20000);
-    await expect(page).toHaveURL(web.origin+'/items/unavailable');
-  }finally{releaseRoute();await browser.close();await web?.stop();}
+    await input.press('Enter');await expect(page).toHaveURL(web.origin+'/?'+new URLSearchParams({q:'尚未提交'}));
+  }finally{await browser.close();await web?.stop();}
 });
 
 for(const engine of [chromium,webkit])test(`not-found idle redirect stops for pending document navigation (${engine.name()})`,async()=>{
@@ -1296,7 +1280,7 @@ for(const engine of [chromium,webkit])test(`not-found idle redirect stops for pe
       if(url.pathname==='/api/site/items/unavailable'){res.statusCode=500;return {};}
     }));
     const page=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'});
-    await visit(page,web.origin+'/does-not-exist');await expect(page.getByRole('timer')).toContainText('8');
+    await visit(page,web.origin+'/does-not-exist');await expect(page.getByRole('timer')).toHaveCount(0);
     const input=page.getByRole('searchbox',{name:'搜索文章',exact:true});await input.fill('wait');
     let submitError:unknown;const submitting=input.press('Enter').catch(error=>{submitError=error;});await started;
     // Clock commands can stall during native document navigation; observe the real timeout instead.
@@ -1305,7 +1289,7 @@ for(const engine of [chromium,webkit])test(`not-found idle redirect stops for pe
     await expect(page).toHaveURL(web.origin+'/?q=wait');await expect(page.getByRole('link',{name:article.title,exact:true})).toBeVisible();
     await expect(page.getByRole('button',{name:'点赞',exact:true})).toBeEnabled();
 
-    await visit(page,web.origin+'/does-not-exist');await expect(page.getByRole('timer')).toContainText('8');
+    await visit(page,web.origin+'/does-not-exist');await expect(page.getByRole('timer')).toHaveCount(0);
     holdExplore=true;let clickError:unknown;
     const clicking=page.getByRole('main').getByRole('link',{name:'探索主题',exact:true}).click().catch(error=>{clickError=error;});await startedExplore;
     await new Promise(resolve=>setTimeout(resolve,9000));assert.equal(plainHomeReads,0,'waiting for a recovery link must not trigger an idle navigation');
@@ -1850,23 +1834,22 @@ for(const engine of [chromium,webkit])test(`floating theme toggle follows the di
   }finally{await browser.close();await web?.stop();}
 });
 
-for(const engine of [chromium,webkit])test(`reader motion remains enabled under a reduced-motion preference (${engine.name()})`,async()=>{
+for(const engine of [chromium,webkit])test(`reader respects reduced motion for appearance and scrolling (${engine.name()})`,async()=>{
   const browser=await engine.launch();let web:WebServer|undefined;
   const article=itemDetail({id:'retained-motion',title:'Retained motion',bodyHtml:'<p>'+('Readable article content. '.repeat(1200))+'</p>'});
   try{
     web=await startWebServer(fakeApi(url=>{if(url.pathname==='/api/site/items/'+article.id)return article;if(url.pathname==='/api/site/engagement')return {items:[]};}));
     const page=await browser.newPage({viewport:{width:1440,height:900},colorScheme:'light',reducedMotion:'reduce'});await visit(page,web.origin+'/items/'+article.id);
-    const nativeTransitions=await page.evaluate(()=>typeof document.startViewTransition==='function');
     for(const name of ['主题切换','开启专注模式']){
       const animated=await page.getByRole('button',{name,exact:true}).evaluate(async button=>{
         (button as HTMLButtonElement).click();let animated=false;
         for(let frame=0;frame<24;frame++){
           await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
-          animated ||= document.getAnimations().some(animation=>animation.playState==='running');
+          animated ||= document.getAnimations().some(animation=>animation.playState==='running'&&animation instanceof CSSAnimation&&animation.animationName.includes('view-transition'));
         }
         return animated;
       });
-      if(nativeTransitions)assert(animated,name+' retains its appearance transition');
+      assert(!animated,name+' applies without a page transition');
     }
     await expect(page.locator('html')).toHaveAttribute('data-theme','dark');
     await expect(page.getByRole('button',{name:'退出专注模式',exact:true})).toHaveAttribute('aria-pressed','true');
@@ -1876,14 +1859,14 @@ for(const engine of [chromium,webkit])test(`reader motion remains enabled under 
       for(let frame=0;frame<18;frame++){await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));samples.push(Number(getComputedStyle(button).opacity));}
       return samples;
     });
-    assert(opacity.some(value=>value>0&&value<1),'the back-to-top control keeps its CSS fade');
+    assert.equal(opacity.at(-1),1,'the control reaches its visible state');
     const scrolling=page.evaluate(async()=>{
       const from=window.scrollY,samples:number[]=[];
       for(let frame=0;frame<60;frame++){await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));samples.push(window.scrollY);}
       return {from,samples};
     });
     await back.click();const movement=await scrolling;
-    assert(movement.samples.some(value=>value>0&&value<movement.from),'returning to the top passes through intermediate scroll positions');
+    assert(!movement.samples.some(value=>value>0&&value<movement.from),'returning to the top skips intermediate scroll positions');
     await expect.poll(()=>page.evaluate(()=>window.scrollY)).toBe(0);
     await page.evaluate(()=>window.scrollTo({top:4000,behavior:'instant'}));await expect(back).toBeEnabled();await expect(back).toBeVisible();
     await back.focus();await expect(back).toBeFocused();await back.press('Enter');await expect.poll(()=>page.evaluate(()=>window.scrollY)).toBe(0);
@@ -2114,7 +2097,7 @@ for(const engine of [chromium,webkit])test(`exploration and article links lead t
     const topic=page.getByRole('link',{name:'MCP 与工具调用',exact:true});
     await expect(topic).toContainText('3 篇文章');await expect(topic).toContainText('近 30 天 1 篇');await expect(topic).toContainText('A practical MCP article');
     await expect(topic.locator('time')).toHaveAttribute('datetime','2026-10-27T12:00:00Z');
-    await expect(page.getByRole('link',{name:'空主题',exact:true})).toContainText('暂无文章');
+    await expect(page.getByRole('listitem').filter({has:page.getByRole('heading',{name:'空主题'})})).toContainText('暂无文章');
     await topic.click();await expect(page.getByRole('heading',{level:1})).toHaveText('文章');
     await expect(page).toHaveURL(web.origin+'/?topic=mcp');
     await expect(page.getByText('主题：MCP 与工具调用',{exact:true})).toBeVisible();
@@ -2126,7 +2109,7 @@ for(const engine of [chromium,webkit])test(`exploration and article links lead t
     await page.locator('article header').getByRole('link',{name:'Source UI',exact:true}).click();
     await expect(page).toHaveURL(web.origin+'/?sourceId=source-ui');
     await expect(page.getByLabel('来源',{exact:true})).toHaveValue('source-ui');
-    await page.getByRole('navigation',{name:'底部导航'}).getByRole('link',{name:'文章',exact:true}).click();await expect(page).toHaveURL(web.origin+'/');
+    await page.getByRole('navigation',{name:'底部导航'}).getByRole('link',{name:'文章',exact:true}).click();await expect(page).toHaveURL(web.origin+'/?sourceId=source-ui');
     await page.getByRole('navigation',{name:'底部导航'}).getByRole('link',{name:'探索',exact:true}).click();await expect(page).toHaveURL(web.origin+'/explore');
     const bottom=page.getByRole('navigation',{name:'底部导航'});await expect(bottom.getByRole('link')).toHaveText(['文章','探索','我的']);
     await bottom.getByRole('link',{name:/^我的/}).click();
@@ -2134,7 +2117,7 @@ for(const engine of [chromium,webkit])test(`exploration and article links lead t
     await page.locator('main').getByRole('link',{name:'探索',exact:true}).click();
     await expect(bottom.getByRole('link',{name:'探索',exact:true})).toHaveAttribute('aria-current','page');
     await page.setViewportSize({width:1440,height:900});
-    await page.getByRole('link',{name:'空主题',exact:true}).click();await expect(page.getByRole('heading',{name:'没有符合条件的文章',exact:true})).toBeVisible();
+    await expect(page.getByRole('link',{name:'空主题',exact:true})).toHaveCount(0);
     const plain=await browser.newPage({javaScriptEnabled:false,viewport:{width:390,height:844}});
     await plain.goto(web.origin+'/explore?view=sources');await plain.getByRole('navigation',{name:'探索方式'}).getByRole('link',{name:'主题',exact:true}).click();await expect(plain).toHaveURL(web.origin+'/explore');
     await plain.goto(web.origin+'/explore');await plain.getByRole('link',{name:'MCP 与工具调用',exact:true}).click();await expect(plain).toHaveURL(web.origin+'/?topic=mcp');
@@ -2252,8 +2235,12 @@ test('desktop reading polish covers Go highlighting, no-body summary UX, search 
     await expect(searchRegion).not.toContainText('搜索结果命中标题原文');
     await searchRegion.getByRole('button',{name:'下一处匹配',exact:true}).click();
     await expect(searchRegion).toContainText('1 /');
-    await searchRegion.getByRole('link',{name:'清除高亮',exact:true}).click();
-    await expect(searchRegion).toHaveCount(0);
+    const searchUrl=page.url();
+    await searchRegion.getByRole('button',{name:'隐藏高亮',exact:true}).click();
+    await expect(searchRegion.getByRole('button',{name:'下一处匹配'})).toHaveCount(0);
+    await searchRegion.getByRole('button',{name:'显示高亮'}).click();
+    await expect(searchRegion.getByRole('button',{name:'下一处匹配'})).toBeVisible();
+    assert.equal(page.url(),searchUrl);
     await expect(page.getByRole('contentinfo',{name:'文章后续阅读'})).toContainText('约 6 分钟');
     await page.getByRole('button',{name:'查看大图：Go diagram',exact:true}).click();
     await expect(page.getByRole('dialog')).toContainText('图 1 架构图');

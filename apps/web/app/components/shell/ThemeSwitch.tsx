@@ -1,10 +1,12 @@
 import { useId } from "react";
 import { IconMoon, IconSun } from "../icons";
-import { applyTheme, resolvedTheme, setThemePreference, type ThemePreference } from "../../lib/local-state";
+import { applyTheme, resolvedTheme, setThemePreference } from "../../lib/local-state";
 import { transitionAppearance } from "../../lib/motion";
 
-function changeTheme(nextPref: ThemePreference) {
+function changeTheme() {
   transitionAppearance(() => {
+    const next = resolvedTheme() === "dark" ? "light" : "dark";
+    const nextPref = next === resolvedTheme(null) ? null : next;
     setThemePreference(nextPref);
     applyTheme(resolvedTheme(nextPref), nextPref === null);
   });
@@ -14,10 +16,7 @@ function changeTheme(nextPref: ThemePreference) {
 export function ThemeToggle() {
   const descriptionId = useId();
   return (
-    <button type="button" className="floating-tool-button theme-toggle" aria-label="主题切换" aria-describedby={descriptionId} title="主题切换" onClick={() => {
-      const next = resolvedTheme() === "dark" ? "light" : "dark";
-      changeTheme(next === resolvedTheme(null) ? null : next);
-    }}>
+    <button type="button" className="floating-tool-button theme-toggle" aria-label="主题切换" aria-describedby={descriptionId} title="主题切换" onClick={changeTheme}>
       <span className="theme-when-light"><IconSun size={21} /></span>
       <span className="theme-when-dark"><IconMoon size={21} /></span>
       <span id={descriptionId} className="sr-only">
