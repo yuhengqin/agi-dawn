@@ -9,25 +9,36 @@ const root = path.resolve(import.meta.dirname, "..");
 export interface ImportEdge { specifier: string; lazy: boolean; target?: string }
 export type SourceGraph = Map<string, ImportEdge[]>;
 
-export function runtimeImports(file: string, source: string): ImportEdge[] {
+export function sourceImports(file: string, source: string, mode: "runtime" | "all" = "runtime"): ImportEdge[] {
   const edges: ImportEdge[] = [];
   const parsed = parseSync(file, source);
   if (parsed.errors.length) throw new Error(`${file}: ${parsed.errors[0]!.message}`);
   new Visitor({
     ImportDeclaration(node) {
-      if (node.importKind !== "type") edges.push({ specifier: node.source.value, lazy: false });
+      if (mode === "all" || node.importKind !== "type") edges.push({ specifier: node.source.value, lazy: false });
     },
     ExportNamedDeclaration(node) {
-      if (node.source && node.exportKind !== "type") edges.push({ specifier: node.source.value, lazy: false });
+      if (node.source && (mode === "all" || node.exportKind !== "type")) edges.push({ specifier: node.source.value, lazy: false });
     },
     ExportAllDeclaration(node) {
-      if (node.exportKind !== "type") edges.push({ specifier: node.source.value, lazy: false });
+      if (mode === "all" || node.exportKind !== "type") edges.push({ specifier: node.source.value, lazy: false });
+    },
+    TSImportType(node) {
+      if (mode === "all") edges.push({ specifier: node.source.value, lazy: false });
     },
     ImportExpression(node) {
-      if (node.source.type === "Literal" && typeof node.source.value === "string") {
-        edges.push({ specifier: node.source.value, lazy: true });
-      } else if (node.source.type === "TemplateLiteral" && node.source.expressions.length === 0) {
-        edges.push({ specifier: node.source.quasis[0]!.value.cooked!, lazy: true });
+      const source = node.source;
+      if (source.type === "Literal" && typeof source.value === "string") {
+        edges.push({ specifier: source.value, lazy: true });
+      } else if (source.type === "TemplateLiteral" && source.expressions.length === 0) {
+        edges.push({ specifier: source.quasis[0]!.value.cooked!, lazy: true });
+      } else if (mode === "all") {
+        // A computed target has no resolved graph edge. Its known prefix can still cross a layer.
+        let first: typeof node.source = source;
+        while (first.type === "BinaryExpression" && first.operator === "+") first = first.left;
+        const prefix = first.type === "Literal" && typeof first.value === "string" ? first.value
+          : first.type === "TemplateLiteral" ? first.quasis[0]?.value.cooked : null;
+        if (prefix) edges.push({ specifier: prefix + "…", lazy: true });
       }
     },
     CallExpression(node) {
@@ -69,7 +80,7 @@ export function sourceGraph(): SourceGraph {
   const graph: SourceGraph = new Map();
   for (const file of files) {
     if (!/\.(?:tsx?|m?js)$/.test(file) || /\/tests\/|\.d\.m?ts$/.test(file) || !existsSync(path.join(root, file))) continue;
-    const edges = runtimeImports(file, readFileSync(path.join(root, file), "utf8"));
+    const edges = sourceImports(file, readFileSync(path.join(root, file), "utf8"));
     for (const edge of edges) edge.target = targetOf(file, edge.specifier);
     graph.set(file, edges);
   }

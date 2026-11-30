@@ -8,7 +8,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { closeDb, sql } from "@agidawn/backend/db";
 import { MODULES } from "@agidawn/site/modules";
-import { sourceGraph } from "../scripts/source-graph.ts";
+import { sourceGraph, sourceImports } from "../scripts/source-graph.ts";
 
 after(closeDb);
 
@@ -32,9 +32,6 @@ function sources(dir: string, kind = /\.tsx?$/): Array<{ file: string; text: str
   return out;
 }
 
-/** Module specifiers a file imports (static, dynamic and type imports). */
-const specifiers = (text: string) => [...text.matchAll(/\b(?:from|import)\s*\(?\s*["']([^"']+)["']/g)].map((m) => m[1]!);
-
 /** A specifier as a path under packages/backend/src (`events/group.ts`), or null outside the backend. */
 function backendPath(file: string, spec: string): string | null {
   if (spec.startsWith("@agidawn/backend/")) return `${spec.slice("@agidawn/backend/".length)}.ts`;
@@ -44,7 +41,8 @@ function backendPath(file: string, spec: string): string | null {
 }
 
 function violations(files: Array<{ file: string; text: string }>, broken: (file: string, spec: string) => boolean): string[] {
-  return files.flatMap(({ file, text }) => specifiers(text).filter((spec) => broken(file, spec)).map((spec) => `${file} → ${spec}`));
+  return files.flatMap(({ file, text }) => sourceImports(file, text, "all")
+    .filter(edge => broken(file, edge.specifier)).map(edge => `${file} → ${edge.specifier}`));
 }
 
 test("the web reaches the backend only over HTTP", () => {
@@ -59,7 +57,7 @@ test("the web reaches the backend only over HTTP", () => {
 });
 
 test("packages never import the apps, and nothing below the admin imports it", () => {
-  assert.deepEqual(violations(sources("packages"), (_file, spec) => /(^|\/)apps\//.test(spec)), []);
+  assert.deepEqual(violations(sources("packages"), (_file, spec) => /(^|\/)apps\//.test(spec) || /^@agidawn\/(api|worker|web)(\/|$)/.test(spec)), []);
   const found = violations([...sources("packages/backend/src"), ...sources("apps/worker"), ...modules()], (file, spec) =>
     !file.startsWith("packages/backend/src/admin/") && (backendPath(file, spec)?.startsWith("admin/") ?? false));
   assert.deepEqual(found, [], "admin/ is the top layer: move what others need to the folder that owns it");
@@ -81,8 +79,7 @@ test("public routes read content only through the public read layer", () => {
   assert.deepEqual(found, [], "a public route imports backend internals; add or reuse a function in publication/");
 });
 
-// Tables whose rules must not be rewritten elsewhere: the public projection and its sync ledger, paid
-// receipts, content pushes, grouping, and the audit trail. Other code reads them freely.
+// Write owners of the public projection, paid receipts, editorial decisions, audit and feedback.
 const OWNERS: Record<string, string> = {
   publications: "publication/", pool_search: "publication/",
   receipts: "providers/receipts.ts", receipt_attempts: "providers/receipts.ts",
@@ -103,13 +100,11 @@ test("the tables that carry a rule are written only by the code that owns it", (
   assert.deepEqual(found, []);
 });
 
-// The composite rule compares a scope with the 'composite' literal: =, <>, != or IS [NOT] DISTINCT FROM.
-test("the public scope and the composite rule are spelled once, in publication/scope.ts", () => {
+test("runtime queries do not reintroduce retired composite publication or delayed visibility", () => {
   const found = [...sources("packages/backend/src"), ...modules()]
-    .filter(({ file }) => !file.endsWith("publication/scope.ts"))
     .filter(({ text }) => /(?:=|<>|DISTINCT FROM)\s*'composite'|visible_after <= \$\{/i.test(text))
     .map(({ file }) => file);
-  assert.deepEqual(found, [], "use the predicates of publication/scope.ts");
+  assert.deepEqual(found, [], "use current source permission and editorial visibility in publication/access.ts");
 });
 
 // Nothing kept that nothing uses. Stored state and settings outlive the code that used them, and an
@@ -214,23 +209,14 @@ const convertsBeijingTime = (line: string) =>
   /(?<![\d.])8 ?\* ?(?:3_?600|60 ?\* ?60)/.test(line)
   || (line.includes("+08:00") && line.includes("${"))
   || /(?:timeZone:|AT TIME ZONE) ?["']Asia\/Shanghai/.test(line);
-const CONVERTS_BEIJING_TIME: Record<string, string> = {
-  "packages/contracts/src/time.ts": "the conversions themselves",
-  "modules/codex-reset/web/admin-monitor.tsx": "sends a Beijing date and time typed in the admin with its zone, to the minute",
-  "site/changelog/FeatureRelease.tsx": "a changelog entry's Beijing date and time with its zone, to the minute, in dateTime",
-  "clients/decisions/decisions.mjs": "installed as one file away from the repository, so it cannot import time.ts",
-  "clients/watchdog/watchdog.mjs": "installed as one file away from the repository, so it cannot import time.ts",
-};
 
 test("Beijing time is converted only in contracts/time.ts", () => {
   const code = ["*.ts", "*.tsx", "*.mjs", "*.js"].flatMap(tracked).filter((file) => !/(^|\/)tests\/|\.test\.ts$|^reference\//.test(file));
   const lines = (file: string) => readFileSync(path.join(ROOT, file), "utf8").split("\n")
     .map((line, i) => ({ at: `${file}:${i + 1}`, line: line.replace(/\s\/\/.*$/, "") }))
     .filter(({ line }) => !/^\s*(\/\/|\/\*|\*)/.test(line));
-  const found = code.filter((file) => !(file in CONVERTS_BEIJING_TIME)).flatMap((file) => lines(file).filter(({ line }) => convertsBeijingTime(line)).map(({ at }) => at));
-  assert.deepEqual(found, [], "use packages/contracts/src/time.ts, or add the file to CONVERTS_BEIJING_TIME with its reason");
-  const stale = Object.keys(CONVERTS_BEIJING_TIME).filter((file) => existsSync(path.join(ROOT, file)) && !lines(file).some(({ line }) => convertsBeijingTime(line)));
-  assert.deepEqual(stale, [], "converts nothing any more: take it off CONVERTS_BEIJING_TIME");
+  const found = code.filter((file) => file !== "packages/contracts/src/time.ts").flatMap((file) => lines(file).filter(({ line }) => convertsBeijingTime(line)).map(({ at }) => at));
+  assert.deepEqual(found, [], "use packages/contracts/src/time.ts for Beijing time conversions");
 });
 
 // A module can use the engine, but it does not reach into another module; the site composes capabilities.
