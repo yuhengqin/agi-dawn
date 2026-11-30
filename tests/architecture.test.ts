@@ -7,6 +7,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { after, test } from "node:test";
 import { closeDb, sql } from "@agidawn/backend/db";
+import { MODULES } from "@agidawn/site/modules";
+import { sourceGraph } from "../scripts/source-graph.ts";
 
 after(closeDb);
 
@@ -47,6 +49,12 @@ function violations(files: Array<{ file: string; text: string }>, broken: (file:
 
 test("the web reaches the backend only over HTTP", () => {
   const found = violations([...sources("apps/web"), ...moduleWeb()], (_file, spec) => spec.startsWith("@agidawn/backend") || spec.includes("packages/backend") || spec === "postgres" || spec === "pg-boss");
+  for (const file of webDependencies) {
+    if (file.startsWith(BACKEND + "/")) found.push(file);
+    for (const edge of graph.get(file) ?? []) {
+      if (edge.specifier === "postgres" || edge.specifier === "pg-boss") found.push(`${file} → ${edge.specifier}`);
+    }
+  }
   assert.deepEqual(found, [], "apps/web imports backend code; read it through /api/site or /api/admin instead");
 });
 
@@ -110,8 +118,26 @@ test("the public scope and the composite rule are spelled once, in publication/s
 const PRODUCTION = ["packages/backend/src", "packages/contracts/src", "apps/api/src", "apps/worker/src", "apps/web/app"];
 /** The site's modules (modules/<name>/), their tests and local tools left out. */
 const modules = (kind?: RegExp) => (existsSync(path.join(ROOT, "modules")) ? sources("modules", kind).filter(({ file }) => !/\/(tests|scripts)\//.test(file)) : []);
-/** The modules' pages: each one's web.tsx and web/ folder. */
-const moduleWeb = (kind?: RegExp) => modules(kind).filter(({ file }) => /^modules\/[^/]+\/web(?:\.|\/)/.test(file));
+// A route's source file is registered by name. Imports from that page or the web extension
+// can reach module components, stylesheets and shared client code in any directory.
+const graph = sourceGraph();
+const webEntries = [...graph.keys()].filter(file => file.startsWith("apps/web/") || /^modules\/[^/]+\/web\.tsx?$/.test(file));
+for (const module of MODULES) {
+  for (const page of [...(module.pages ?? []), ...(module.adminPages ?? [])]) {
+    const files = "layout" in page ? [page.layout, ...page.pages.map(child => child.file)] : [page.file];
+    for (const file of files) {
+      const entry = path.posix.join("modules", module.name, file);
+      assert.ok(graph.has(entry), `declared route source is missing: ${entry}`);
+      webEntries.push(entry);
+    }
+  }
+}
+const webDependencies = new Set(webEntries);
+for (const file of webDependencies) {
+  for (const edge of graph.get(file) ?? []) if (edge.target) webDependencies.add(edge.target);
+}
+// Check all module styles, including sheets included through CSS @import.
+const moduleWeb = (kind?: RegExp) => modules(kind).filter(({ file }) => file.endsWith(".css") || webDependencies.has(file));
 const production = () => [...PRODUCTION.flatMap((dir) => sources(dir)), { file: "apps/web/server.ts", text: readFileSync(path.join(ROOT, "apps/web/server.ts"), "utf8") }, ...modules()];
 const words = (text: string) => new Set(text.match(/[A-Za-z_][A-Za-z0-9_]*/g));
 
