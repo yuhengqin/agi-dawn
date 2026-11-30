@@ -1,6 +1,6 @@
 import type {ArticleEngagement} from "@agidawn/contracts/site";
 import {sql} from "../db.ts";
-import {READER_FROM,readerVisible} from "./items.ts";
+import {READER_FROM,readerVisible} from "./access.ts";
 
 export async function loadEngagement(ids:string[],visitorHash:string):Promise<ArticleEngagement[]>{
   return sql<ArticleEngagement[]>`SELECT p.article_id AS id,

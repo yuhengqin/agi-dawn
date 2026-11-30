@@ -38,7 +38,7 @@ test('a Ghost audio preview omits flattened player controls and list syntax',()=
 
 test('snippet truncation uses cleaned wording while preserving the metadata translation identity',()=>{
   const summary='0:00 /11:14 1× The opening explains the production system and its operational';
-  const row:ReaderRow={id:'audio',title:'An interview',summary,source_id:'ghuntley',source_name:'Geoffrey Huntley',author:null,url:'https://ghuntley.com/interview/',published_at:null,discovered_at:new Date(),sort_at:new Date(),category:null,tags:[],body_status:'ok',body_revision:1,site_fulltext:true,visibility:'public',manual_visibility:null,processing_state:'new',body_quality:'ready',body_issues:[],views:0,likes:0,reading_text:'The opening explains the production system and its operational constraints.'};
+  const row:ReaderRow={id:'audio',title:'An interview',summary,source_id:'ghuntley',source_name:'Geoffrey Huntley',author:null,url:'https://ghuntley.com/interview/',published_at:null,discovered_at:new Date(),sort_at:new Date(),category:null,tags:[],body_status:'ok',body_revision:1,body_allowed:true,processing_state:'new',body_quality:'ready',body_issues:[],views:0,likes:0,reading_text:'The opening explains the production system and its operational constraints.'};
   const item=toReaderItem(row);assert.equal(item.summary,summary);assert.equal(item.summaryTruncated,true);
 });
 

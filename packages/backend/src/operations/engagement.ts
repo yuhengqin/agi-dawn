@@ -2,7 +2,7 @@ import {createHmac,randomBytes,timingSafeEqual} from "node:crypto";
 import {credential} from "../config.ts";
 import {sql} from "../db.ts";
 import {sha256} from "../lib/ids.ts";
-import {READER_FROM,readerVisible} from "../publication/items.ts";
+import {READER_FROM,readerVisible} from "../publication/access.ts";
 
 export const VISITOR_COOKIE="reader_visitor";
 function signature(value:string){

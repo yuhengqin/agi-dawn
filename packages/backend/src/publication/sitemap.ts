@@ -2,7 +2,7 @@ import {sql} from "../db.ts";
 import {escapeXml} from "../lib/text.ts";
 import {sha256,stableJson} from "../lib/ids.ts";
 import {serverModules,type SitemapEntry} from "../modules.ts";
-import {READER_FROM,readerVisible} from "./items.ts";
+import {READER_FROM,readerVisible} from "./access.ts";
 import {siteUrl} from "./links.ts";
 import {listTopicSummaries} from "./topics.ts";
 import {loadPublicSources} from "./sources.ts";

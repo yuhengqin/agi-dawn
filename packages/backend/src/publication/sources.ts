@@ -1,6 +1,6 @@
 import { sql } from "../db.ts";
 import { publicSourceName } from "./rules.ts";
-import { READER_FROM, readerVisible } from "./items.ts";
+import { READER_FROM, readerVisible } from "./access.ts";
 
 export async function loadPublicSources() {
   const rows = await sql`SELECT s.id,s.name,s.config,s.site_fulltext,count(*)::int AS articles,max(p.sort_at) AS latest_at ${READER_FROM}

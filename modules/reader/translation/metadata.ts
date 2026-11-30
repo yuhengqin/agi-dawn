@@ -1,6 +1,6 @@
 import {sql} from '@agidawn/backend/db';
 import {emit} from '@agidawn/backend/modules';
-import {READER_FROM,readerVisible} from '@agidawn/backend/publication/items';
+import {READER_FROM,readerVisible} from '@agidawn/backend/publication/access';
 import {isChineseText} from '@agidawn/backend/lib/text';
 import {cleanSummary,metadataAddsMarkup,plainMetadata} from '@agidawn/backend/content/snippets';
 import {shutdownSignal} from '@agidawn/backend/lib/shutdown';

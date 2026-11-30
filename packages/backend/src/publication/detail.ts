@@ -4,7 +4,8 @@ import {withOutline} from '../content/outline.ts';
 import {cleanArticlePresentation} from '../content/presentation.ts';
 import {locateArticleFigures} from '../content/figure-links.ts';
 import {materialRepresentationHash,serverModules,type MaterialCapture} from "../modules.ts";
-import {READER_COLUMNS,READER_FROM,readerTranslationJoin,readerVisible,toReaderItem,withReaderMetadata,type ReaderRow} from "./items.ts";
+import {READER_COLUMNS,readerTranslationJoin,toReaderItem,withReaderMetadata,type ReaderRow} from "./items.ts";
+import {READER_FROM,readerVisible} from "./access.ts";
 import {listTopics} from "./topics.ts";
 import {articleIntro,isChineseBody} from '../content/reading.ts';
 export async function loadItemDetail(id:string):Promise<{kind:"found";item:ReaderItemDetail}|{kind:"not_found"}>{

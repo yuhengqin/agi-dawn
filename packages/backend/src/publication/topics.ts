@@ -4,7 +4,7 @@ import path from "node:path";
 import {READER_TOPIC_FILTERS,type ReaderTopicQuery,type TopicGroup,type TopicGroupKey,type TopicsResponse} from "@agidawn/contracts/site";
 import {REPO_ROOT} from "../config.ts";
 import {sql,type Db} from "../db.ts";
-import {READER_FROM} from "./items.ts";
+import {READER_FROM} from "./access.ts";
 import {readerFilters,withSearchCapacity} from './query.ts';
 import {shared} from '../lib/cache.ts';
 export interface Topic {slug:string;name:string;group:TopicGroupKey;definition:string;tags:string[]}

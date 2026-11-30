@@ -3,7 +3,8 @@ import {beijingMidnight} from '@agidawn/contracts/time';
 import {searchWords,searchPattern} from '@agidawn/contracts/search';
 import {sql,withCustomPlans,type Db} from '../db.ts';
 import {categoryExists} from './categories.ts';
-import {readerBodyAllowed,readerTranslationJoin,readerVisible} from './items.ts';
+import {readerTranslationJoin} from './items.ts';
+import {readerBodyAllowed,readerVisible} from './access.ts';
 import {bodySearchMatch,htmlSearchText,sourceSearchText,summarySearchText} from './search-text.ts';
 
 export class ReaderQueryError extends Error {readonly statusCode=400;}
