@@ -8,7 +8,7 @@ import {config} from "@agidawn/backend/config";
 import {guardedFetch,requireOk} from "@agidawn/backend/lib/http-fetch";
 import {sha256} from "@agidawn/backend/lib/ids";
 import {normalizeTechnicalMarkup} from "@agidawn/backend/content/technical-markup";
-import {storedMaterial} from "@agidawn/backend/content/materials";
+import {storedMaterial} from "@agidawn/backend/content/capture";
 import {materialRepresentationHash,type PublishedBodyInput} from "@agidawn/backend/modules";
 import {ARCHIVE_LIMITS as limits} from "../config.ts";
 import {readSnapshot} from "./snapshots.ts";

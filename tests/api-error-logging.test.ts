@@ -11,7 +11,7 @@ test("API startup is quiet and an unexpected error retains the request, stack an
     import assert from "node:assert/strict";
     import { buildApp } from ${JSON.stringify(new URL("../apps/api/src/app.ts", import.meta.url).href)};
     import { Readable } from "node:stream";
-    import { siteHandler } from ${JSON.stringify(new URL("../apps/api/src/routes/site.ts", import.meta.url).href)};
+    import { siteHandler } from ${JSON.stringify(new URL("../apps/api/src/http/site-handler.ts", import.meta.url).href)};
     import { SearchBusyError } from "@agidawn/backend/publication/pool";
     const app = await buildApp();
     app.get("/api/log-check", async () => { throw new DOMException("upstream timed out", "TimeoutError"); });

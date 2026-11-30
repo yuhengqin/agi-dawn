@@ -1,5 +1,5 @@
 import type {Db} from "@agidawn/backend/db";
-import {storedMaterials} from "@agidawn/backend/content/materials";
+import {storedMaterials} from "@agidawn/backend/content/capture";
 import {materialRepresentationHash} from "@agidawn/backend/modules";
 import {collapseWhitespace} from "@agidawn/backend/lib/text";
 import * as cheerio from "cheerio";

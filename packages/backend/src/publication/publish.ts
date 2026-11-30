@@ -5,7 +5,7 @@ import {collapseWhitespace} from "../lib/text.ts";
 import {emit} from "../modules.ts";
 import {shutdownSignal} from "../jobs/queue.ts";
 import {publicSourceName,displayTags} from "./rules.ts";
-import {captureStoredMaterial} from "../content/materials.ts";
+import {captureStoredMaterial} from "../content/capture.ts";
 export interface PublishOptions {now?:Date}
 export interface PublishResult {articleId:string;changed:boolean;changeKind:"content";visibility:string;reduced:boolean}
 const text=(value:unknown,fallback:string|null)=>typeof value==="string"?value.trim()||fallback:fallback;

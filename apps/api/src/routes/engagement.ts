@@ -4,7 +4,7 @@ import {cookie,parseCookies} from "@agidawn/backend/lib/cookies";
 import {loadEngagement} from "@agidawn/backend/publication/engagement";
 import {newVisitor,visitorHash,VISITOR_COOKIE,recordEngagement} from "@agidawn/backend/operations/engagement";
 import {looseQuery,QueryError,sendProblem} from "../http/respond.ts";
-import {siteHandler} from "./site.ts";
+import {siteHandler} from "../http/site-handler.ts";
 
 function sameOrigin(req:FastifyRequest):boolean{
   try{

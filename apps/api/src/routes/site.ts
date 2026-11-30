@@ -1,35 +1,18 @@
 // Anonymous site reads use publication; owner data has separate guarded routes.
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { READER_TOPIC_FILTERS,type ReaderListQuery,type ReaderTopicQuery } from "@agidawn/contracts/site";
 import { loadItemDetail } from "@agidawn/backend/publication/detail";
-import { loadReaderList, ReaderQueryError, SearchBusyError } from "@agidawn/backend/publication/pool";
+import { loadReaderList, ReaderQueryError } from "@agidawn/backend/publication/pool";
 import { loadPublicSources } from "@agidawn/backend/publication/sources";
 import {listCategories} from "@agidawn/backend/publication/categories";
 import { listTopicSummaries, topicBrowseLinks } from "@agidawn/backend/publication/topics";
 import { loadChangelog, siteMeta } from "@agidawn/backend/site/meta";
 import { loadContact } from "@agidawn/backend/site/contact";
 import { loadSiteStats } from "@agidawn/backend/site/stats";
-import { QueryError, looseQuery, sendProblem } from "../http/respond.ts";
+import { looseQuery, sendProblem } from "../http/respond.ts";
+import { siteHandler } from "../http/site-handler.ts";
 import { registerFeedback } from "./feedback.ts";
 import {registerEngagement} from "./engagement.ts";
-
-type Handler=(req:FastifyRequest,reply:FastifyReply)=>Promise<unknown>;
-export function siteHandler(fn:Handler):Handler {
-  return async(req,reply)=>{
-    reply.header("Cache-Control","no-store");
-    try { return await fn(req,reply); }
-    catch(error) {
-      if(error instanceof ReaderQueryError||error instanceof QueryError)
-        return sendProblem(req,reply,{status:400,code:"invalid_request",detail:error.message});
-      if(error instanceof SearchBusyError) {
-        req.log.warn({err:error,reason:"search_capacity_exhausted",status:503},"search busy");
-        return sendProblem(req,reply,{status:503,code:"temporarily_unavailable",detail:"search busy",retryAfter:error.retryAfter});
-      }
-      req.log.error({err:error},"site read failed");
-      return sendProblem(req,reply,{status:503,code:"temporarily_unavailable",detail:"temporarily unavailable",retryAfter:10});
-    }
-  };
-}
 
 function listQuery(req:FastifyRequest):ReaderListQuery {
   const q=looseQuery(req);
