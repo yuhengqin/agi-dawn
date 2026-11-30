@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import {Link,useOutletContext} from "react-router";
 import {OwnerRequestError,ownerRequest} from "../client.ts";
 import type {LibraryFilters,ReaderViewQuery,SavedReaderView} from "../contracts.ts";
-import {noteFilterLabels,readerViewQueryKeys as keys} from "../contracts.ts";
+import {noteFilterLabels,readerViewQueryKeys as keys,savedViewFilters} from "../contracts.ts";
 
 const base="/api/admin/reader/views";
 const control="mt-1 block min-h-12 w-full min-w-0 rounded-control border border-line bg-surface px-3 text-base focus-visible:outline-2 focus-visible:outline-accent";
@@ -49,7 +49,7 @@ function ViewEditor({item,applied,catalog,onChanged,onDeleted}:{item:SavedReader
 }
 
 export default function SavedViews({query,catalog}:{query:Record<string,string>;catalog:LibraryFilters}){
-  const applied=Object.fromEntries(keys.filter(key=>query[key]?.trim()&&!(key==='sort'&&query[key]==='collected')&&!(key==='dateField'&&(query[key]==='collected'||(!query.dateFrom&&!query.dateTo)))).map(key=>[key,query[key]])) as ReaderViewQuery;
+  const applied=savedViewFilters(query);
   const [items,setItems]=useState<SavedReaderView[]>([]),[refreshing,setRefreshing]=useState(true),[loadError,setLoadError]=useState(""),[name,setName]=useState(""),[message,setMessage]=useState("");
   const requestId=useRef(0),pendingChanges=useRef(new Map<string,SavedReaderView|null>()),{expireSession}=useOutletContext<{expireSession:()=>void}>(),command=useCommand();
   const refresh=async()=>{

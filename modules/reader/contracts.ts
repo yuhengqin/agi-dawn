@@ -40,6 +40,16 @@ export interface LibraryFilters {
 export const noteFilterLabels={recorded:"有划线或笔记",true:"有整篇笔记",false:"无整篇笔记"} as const;
 export interface ReaderViewQuery {q?:string;sourceId?:string;category?:string;topic?:string;starred?:"true"|"false";status?:ReaderState["status"];hasNote?:keyof typeof noteFilterLabels;sort?:"collected"|"note-updated";dateField?:"collected"|"note-updated";dateFrom?:string;dateTo?:string}
 export const readerViewQueryKeys=["q","sourceId","category","topic","starred","status","hasNote","sort","dateField","dateFrom","dateTo"] as const;
+/** Persist applied filters without a page cursor or redundant defaults. */
+export function savedViewFilters(query: ReaderViewQuery): ReaderViewQuery {
+  const entries = readerViewQueryKeys.flatMap(key => {
+    const value = query[key];
+    if (!value || (key === "sort" && value === "collected")) return [];
+    if (key === "dateField" && (value === "collected" || (!query.dateFrom && !query.dateTo))) return [];
+    return [[key, value]];
+  });
+  return Object.fromEntries(entries);
+}
 export interface SavedReaderView {id:string;name:string;filters:ReaderViewQuery;version:number;createdAt:string;updatedAt:string}
 export interface ReaderLibrary {
   items:Array<{id:string;title:string;source:string;withdrawn:boolean;category:string|null;topicSlugs:string[];classificationVersion:number;state:ReaderState;note:{snippet:string;updatedAt:string}|null;annotationCount:number;annotationUpdatedAt:string|null;matches:LibraryMatch[]}>;

@@ -6,10 +6,10 @@ import {listCategories} from "@agidawn/backend/publication/categories";
 import {listTopics} from "@agidawn/backend/publication/topics";
 import {libraryFiltersSchema,checkLibraryFilters} from "./state.ts";
 import type {ReaderViewQuery,SavedReaderView} from "./contracts.ts";
-import {readerViewQueryKeys} from "./contracts.ts";
+import {readerViewQueryKeys,savedViewFilters} from "./contracts.ts";
 
 const name=z.string().trim().min(1).max(60).refine(value=>!/[\0\r\n]/.test(value));
-const filters=libraryFiltersSchema.transform(value=>Object.fromEntries(Object.entries(value).filter(([key,v])=>v!==undefined&&v!==""&&!(key==="sort"&&v==="collected")&&!(key==="dateField"&&(v==="collected"||(!value.dateFrom&&!value.dateTo))))) as ReaderViewQuery);
+const filters=libraryFiltersSchema.transform(savedViewFilters);
 const version=z.number().int().nonnegative();
 const createSchema=z.object({name,filters}).strict();
 const updateSchema=z.object({name:name.optional(),filters:filters.optional(),expectedVersion:version}).strict().refine(value=>value.name!==undefined||value.filters!==undefined);
