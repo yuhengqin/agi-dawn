@@ -145,6 +145,8 @@ node scripts/local-reader.ts stop
 
 `install`写入当前用户的systemd目录并校验配置；unit只引用工作副本.env，不复制密钥。`start`启动已有PG容器并启用 `agi-dawn.target`，用户登录后自动启动。`stop`停止应用及两个timer，保留PG容器；不取消下次登录自动启动，如需取消运行 `systemctl --user disable agi-dawn.target`。所有控制命令核对实际加载unit的工作副本归属，不操作另一副本的同名服务。
 
+升级本机 worker 的停止策略时，从已确认归属的运行副本重新执行上述 `install`。新 unit 先向 worker 主进程发送 SIGTERM，让它等待备份子进程和在途任务结束。systemd 与 Compose 都为 worker 保留 515 秒，超过 pg-boss 的 470 秒等待时间。
+
 进程异常退出由systemd自动重启，主动停止不会复活；日志用journalctl保留。`status`的active表示进程状态，启动后API监听可能晚于web，HTTP就绪再执行smoke；本机重启不承诺零停机。机器关机或休眠期间不能采集。此轮未修改用户linger设置，也未进行整机重启验收；PG容器已配置 `unless-stopped`，跟随Docker恢复。
 
 当前11个已确认来源在本机私有.env中开启 `COLLECT_ENABLED=true`，采集间隔为720分钟（12小时），后台新增与初始化默认值相同。自动调频已移除，后台单独修改的间隔会保留。模板和测试仍关闭外部采集。原有五源全文已按站主授权开启，新增六源保持默认 `site_fulltext=false`，通知及IndexNow保持关闭。

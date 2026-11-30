@@ -6,6 +6,7 @@ import path from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {assertLocalEnvironment,installLocalUnits,assertInstalledOwner} from '../scripts/local-reader.ts';
+import {STOP_TIMEOUT_MS} from '@agidawn/backend/jobs/queue';
 
 test('local services reject public addresses before installation',()=>{
   const env={SITE_URL:'http://localhost:3000',API_BASE_URL:'http://127.0.0.1:3001',DATABASE_URL:'postgres://127.0.0.1:55432/reader_dev'};
@@ -16,6 +17,15 @@ test('generated Linux units are accepted by the installed systemd with a space i
   const dir=await mkdtemp(path.join(tmpdir(),'reader units '));
   try{
     const files=await installLocalUnits({unitDir:path.join(dir,'units'),root:dir,node:process.execPath,searchPath:'/usr/bin:/bin'});
+    const worker=await readFile(path.join(dir,'units','agi-dawn-worker.service'),'utf8');
+    const compose=await readFile(path.join(import.meta.dirname,'..','docker-compose.yml'),'utf8');
+    const workerTimeout=worker.match(/^TimeoutStopSec=(\d+)s$/m);
+    const composeTimeout=compose.match(/^  worker:\r?\n(?:    .*\r?\n)*?    stop_grace_period: (\d+)s\r?$/m);
+    assert.match(worker,/^KillMode=mixed$/m);
+    assert.ok(workerTimeout);
+    assert.ok(composeTimeout);
+    assert.equal(Number(workerTimeout[1]),Number(composeTimeout[1]));
+    assert.ok(Number(workerTimeout[1])*1000>STOP_TIMEOUT_MS);
     await promisify(execFile)('systemd-analyze',['--user','verify',...files]);
   }finally{await rm(dir,{recursive:true,force:true});}
 });

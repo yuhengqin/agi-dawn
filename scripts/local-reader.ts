@@ -25,14 +25,31 @@ export async function installLocalUnits(options:UnitOptions){
   if([root,node,searchPath].some(value=>/[\r\n\0]/.test(value)))throw new Error('服务路径含不支持的控制字符');
   const owner=`# AGI黎明 local worktree: ${root}\n`;
   const command=(file:string,args:string[]=[])=>[node,'--env-file='+path.join(root,'.env'),file,...args].map(value=>quote(value.replace(/\$/g,()=> '$$'))).join(' ');
-  const service=(title:string,file:string,args:string[]=[],once=false)=>`${owner}[Unit]\nDescription=AGI黎明 ${title}\nPartOf=agi-dawn.target\nStartLimitIntervalSec=0\n\n[Service]\nType=${once?'oneshot':'simple'}\nWorkingDirectory=${root.replace(/%/g,'%%')}\nEnvironment=${quote('PATH='+searchPath)}\nEnvironment=NODE_ENV=production API_HOST=127.0.0.1 WEB_HOST=127.0.0.1 FEISHU_INTERNAL_ENABLED=false INDEXNOW_SUBMIT_ENABLED=false\nExecStart=${command(file,args)}\n${once?'':'Restart=on-failure\nRestartSec=5\n'}TimeoutStopSec=90\nUMask=0077\n`;
+  const service = (title: string, file: string, args: string[] = [], mode: 'simple'|'oneshot'|'worker' = 'simple') => {
+    const restart = mode === 'oneshot' ? '' : 'Restart=on-failure\nRestartSec=5\n';
+    const stop = mode === 'worker' ? 'KillMode=mixed\nTimeoutStopSec=515s' : 'TimeoutStopSec=90';
+    return `${owner}[Unit]
+Description=AGI黎明 ${title}
+PartOf=agi-dawn.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=${mode === 'oneshot' ? 'oneshot' : 'simple'}
+WorkingDirectory=${root.replace(/%/g, '%%')}
+Environment=${quote('PATH=' + searchPath)}
+Environment=NODE_ENV=production API_HOST=127.0.0.1 WEB_HOST=127.0.0.1 FEISHU_INTERNAL_ENABLED=false INDEXNOW_SUBMIT_ENABLED=false
+ExecStart=${command(file, args)}
+${restart}${stop}
+UMask=0077
+`;
+  };
   const timer=(title:string,time:string)=>`${owner}[Unit]\nDescription=AGI黎明 ${title}\nPartOf=agi-dawn.target\n\n[Timer]\nOnCalendar=*-*-* ${time} Asia/Shanghai\nPersistent=true\n`;
   const units:Record<string,string>={
     'agi-dawn-api.service':service('API','apps/api/src/main.ts'),
     'agi-dawn-web.service':service('Web','apps/web/server.ts'),
-    'agi-dawn-worker.service':service('Worker','apps/worker/src/main.ts'),
-    'agi-dawn-backup.service':service('local backup','scripts/backup-reader.ts',['--local-only'],true),
-    'agi-dawn-observe.service':service('observation','scripts/reader-status.ts',['--write'],true),
+    'agi-dawn-worker.service':service('Worker','apps/worker/src/main.ts',[],'worker'),
+    'agi-dawn-backup.service':service('local backup','scripts/backup-reader.ts',['--local-only'],'oneshot'),
+    'agi-dawn-observe.service':service('observation','scripts/reader-status.ts',['--write'],'oneshot'),
     'agi-dawn-backup.timer':timer('daily local backup','04:10:00'),
     'agi-dawn-observe.timer':timer('daily observation','20:00:00'),
     'agi-dawn.target':`${owner}[Unit]\nDescription=AGI黎明 local reader\nWants=agi-dawn-api.service agi-dawn-web.service agi-dawn-worker.service agi-dawn-backup.timer agi-dawn-observe.timer\n\n[Install]\nWantedBy=default.target\n`,
