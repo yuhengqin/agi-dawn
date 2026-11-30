@@ -1,5 +1,7 @@
 # 架构
 
+当前的[依赖与状态所有权、治理进度和决策](architecture-governance.md)用于定位跨域改动及其验证入口。
+
 ```mermaid
 flowchart LR
   S[RSS / 网页 / JSON / X / 公众号 / 推送] --> C[采集、身份判重与正文提取]

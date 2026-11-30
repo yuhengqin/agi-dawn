@@ -19,7 +19,7 @@ worktree 隔离代码文件和暂存区，不自动隔离运行资源。启动�
 优先将 worktree 放在主仓库之外，避免主工作区的搜索、文件监听和备份重复处理其他任务的完整代码副本；项目 `.codex/` 用于配置、Hook 和角色定义。
 
 - Codex 自动管理的 worktree 沿用应用配置的位置，默认位于 `$CODEX_HOME/worktrees/`（通常为 `~/.codex/worktrees/`）；通过应用管理其创建，清理方式见 [worktree 清理](worktree-development.md#worktree-清理)。
-- 自行管理的 worktree 优先放在主仓库旁边，按项目和任务组织，例如 `../FacoritesGPT-worktrees/<任务名>/`。本约定不改变上文的分支、基线和任务隔离要求。
+- 自行管理的 worktree 优先放在主仓库旁边，按项目和任务组织，例如 `../AGIDawn-worktrees/<任务名>/`。
 - 需要在项目内部存放时，使用 `.worktrees/`，创建前确认已排除 Git 跟踪，并核对代码搜索、文件监听和备份工具的排除规则；不能仅凭 `.gitignore` 推断所有工具均已排除。
 - 已有 worktree 继续按所属任务复用，无需为符合目录偏好而迁移。确需迁移时，先核对未提交工作及应用中的任务关联，并遵守下文的[破坏性操作](#破坏性操作)要求。
 

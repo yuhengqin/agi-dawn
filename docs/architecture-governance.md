@@ -1,0 +1,58 @@
+# 架构治理
+
+调查起点为 `431ebcb`。业务契约和部署约束沿用[架构说明](architecture.md)与[部署说明](deploy.md)。下表用于定位改动所有者，路径相对于仓库根目录。
+
+## 依赖与状态所有权
+
+```mermaid
+flowchart TD
+    web[Web SSR 与浏览器] -->|HTTP| api[Fastify API]
+    api --> publication[publication 公开读取]
+    api --> admin[后台操作与认证]
+    admin --> publication
+    worker[worker 与 pg-boss] --> content[sources / content]
+    content --> projection[publication 投影写入]
+    content -->|同事务事件| hooks[backend/modules]
+    api --> assembly[site/modules/server]
+    worker --> assembly
+    assembly --> reader[reader 服务端扩展]
+    hooks -->|已装配的处理函数| reader
+    reader --> receipts[providers/receipts]
+    web --> webassembly[site/modules/web]
+    webassembly --> pages[reader 页面与文章工具]
+```
+
+| 概念与持久状态 | 权威位置 | 改动时核对 |
+| --- | --- | --- |
+| 来源、目录、品牌 | `industry/` 提供来源和主题初始项，运行时由 PG 中的来源、类别和主题目录负责，`site/site.ts` 提供展示配置 | seed 只补缺失，后台编辑受版本与审计保护 |
+| 来源身份、发布时间、原文与修订 | `backend/src/sources/` 获取候选，`content/materials.ts` 持久化，`content/extract.ts` 按预期修订写回 | 采集与 ingest 汇入同一入口，原文及来源保留 |
+| 人工决定、公开投影、全文和检索 | `editorial_overrides` 保存决定，`publication/publish.ts` 更新 publications、pool_search，`publication/` 在读取时应用可见性与许可 | API、SEO、资源、搜索、有效译文。搜索还支持存量纯文本 |
+| 标题摘要与正文翻译 | `modules/reader/translation/` 持有译文、资格和对应原文，`providers/receipts.ts` 记录预算与收费结果 | 新文章全文资格、存量元信息、旧请求结果、修订和 HTML 匹配 |
+| 私人状态、整篇笔记、划线、位置、视图 | `modules/reader/` 中相应服务与模块表，`contracts.ts` 描述 HTTP 载荷，`client.ts` 管理私人请求与失效代次 | adminHandler、CSRF、迟到结果、草稿、快照身份、乐观并发 |
+| 档案及备份 | `reader/archive/` 保存不可变表示与哈希文件，`backend/src/operations/backup.ts` 发布完整备份组 | 数据库和资源同组恢复，导出排除私人笔记 |
+| 任务、重试与观察 | `backend/src/jobs/` 与 worker 排程使用 pg-boss，`job_runs` 记录运行，`settings` 保存心跳等运维状态 | 付费结果未知时经回执恢复，告警读取实际任务和上传状态 |
+| 页面数据与视觉 | 公开查询与分页契约在 `packages/contracts/src/site.ts`，已提交筛选在 URL，`apps/web/app/app.css` 提供视觉变量，`lib/local-state.ts` 保存浏览器偏好 | 公开分页与书库游标各自保持历史导航，公开页通过 HTTP 取数 |
+| 运行配置和工具 | `packages/backend/src/config.ts` 和各进程入口读取环境，`.env.example` 列模板，根 package.json 定义 npm workspaces 和脚本，package-lock.json 锁定依赖解析 | API、worker、Web 的凭据和权限不同，测试使用独立库与假服务 |
+
+表中 `backend/src/` 指 `packages/backend/src/`。模块地址、服务端和 Web 的三个装配入口分别在 `site/modules/` 下。类型检查、静态架构检查、隔离 PostgreSQL 回归、Web 构建和桌面浏览器测试的入口见 [AGENTS.md](../AGENTS.md#运行与验证)。
+
+## 决策记录与进度
+
+| 批次 | 选择及理由 | 验证 |
+| --- | --- | --- |
+| 工作区基线 | 移除来自其他项目的 pnpm、Electron、端口与进程恢复说明，让 Git 规则、安装与服务各自引用其现有文档。复用 npm 锁文件和每工作区依赖入口 | 独立目录离线安装、类型检查和 Web 构建；文档链接与 diff 检查 |
+
+## 优化任务池
+
+| 范围 | 已定位的差异与下一项验收 |
+| --- | --- |
+| 运行时依赖 | `content/materials` 与 `publication/publish` 互相导入。追踪事务快照读取和全部调用方，消除真实循环，用可复算的图检查新增循环 |
+| 前端边界 | 架构测试的模块页面目录选择漏掉 reader 的 pages、components 和客户端助手；基线圆角检查在 app.css 有 5 处偏离。核实可达范围与视觉语义 |
+| 编辑决定 | reader 分类直接引用后台管理层。让持久人工字段写入、版本和审计有共同所有者，继续覆盖批量全回滚 |
+| 私人会话 | 后台 layout 与文章工具分别处理失效、焦点复检和 401。先核对迟到请求、主动退出与匿名分享的行为边界 |
+| 常用视图 | 保存组件与服务端重复省略默认排序、空条件与日期依据；保存条件和返回书库链接对游标的要求不同 |
+| 运行保障 | worker 在本机 unit 和 Compose 中收到不同的停止宽限期；备份轮转、状态报告对清单归属的判断不同 |
+| 测试环境 | preload 覆盖凭据目录，部分环境变量仍可继承。确认本地 stub 与禁用外部操作的初始状态 |
+| 待确认的语义 | 当前快照资源与旧文章纯文本搜索有不同的全文前提；历史译文标题清理为空时列表与搜索可能不同。需要先确定产品预期，再改变读取范围 |
+
+每批在同一行或对应决策中更新实际结果。历史验收文档保留原时点记录。
