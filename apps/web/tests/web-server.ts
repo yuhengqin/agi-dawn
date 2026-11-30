@@ -75,7 +75,11 @@ export async function startWebServer(api: Server, env: NodeJS.ProcessEnv = {}): 
   await once(api, "listening");
   let logs = "";
   const web = spawn(process.execPath, [fileURLToPath(new URL("../server.ts", import.meta.url))], {
-    env: { ...process.env, WEB_PORT: "0", SITE_URL: "http://127.0.0.1:0", TRUST_PROXY: "false", API_BASE_URL: `http://127.0.0.1:${(api.address() as AddressInfo).port}`, ...env },
+    env: {
+      PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, LANG: process.env.LANG, TZ: process.env.TZ,
+      WEB_HOST: "127.0.0.1", WEB_PORT: "0", SITE_URL: "http://127.0.0.1:0", TRUST_PROXY: "false",
+      API_BASE_URL: `http://127.0.0.1:${(api.address() as AddressInfo).port}`, ...env,
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
   const stop = async () => {

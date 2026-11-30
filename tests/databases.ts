@@ -3,13 +3,10 @@
 // template, a throwaway database ending in _test or _ci (setup.ts refuses anything else); it is
 // created if missing. As the runner's global setup this module brings the template up to date
 // (migrations) and removes the copies and scratch folders of the run; as a preload in each
-// file's process it copies the template and gives the file its own data and temporary folders.
+// file's process it copies the template. Shared setup supplies the data and temporary folders.
 // *.standalone.test.ts need no database copy; npm run test:standalone runs them without a database.
-import "./setup.ts";
+import { cleanTestDirectories } from "./setup.ts";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainThread } from "node:worker_threads";
 import postgres from "postgres";
@@ -50,14 +47,9 @@ export async function globalSetup() {
   await dropCopies(); // left by an interrupted run
 }
 
-// Each file's scratch folder is named after the runner, so a run removes only its own leftovers.
-const scratchPrefix = (runner: number) => `agidawn-test-${runner}-`;
-
 export async function globalTeardown() {
   await dropCopies();
-  for (const entry of readdirSync(tmpdir())) {
-    if (entry.startsWith(scratchPrefix(process.pid))) rmSync(path.join(tmpdir(), entry), { recursive: true, force: true }); // a crashed file's
-  }
+  cleanTestDirectories();
 }
 
 // Worker threads a file starts inherit the preload and its copy.
@@ -69,9 +61,4 @@ if (process.env.NODE_TEST_CONTEXT && isMainThread) {
     await onServer((db) => db`CREATE DATABASE ${db(copy)} TEMPLATE ${db(name)}`);
     process.env.DATABASE_URL = urlOf(copy);
   }
-  const scratch = mkdtempSync(path.join(tmpdir(), scratchPrefix(process.ppid)));
-  for (const dir of ["data", "tmp"]) mkdirSync(path.join(scratch, dir));
-  process.env.AGIDawn_DATA_DIR = path.join(scratch, "data");
-  process.env.TMPDIR = path.join(scratch, "tmp"); // os.tmpdir(): whatever the file creates goes with it
-  process.on("exit", () => rmSync(scratch, { recursive: true, force: true }));
 }

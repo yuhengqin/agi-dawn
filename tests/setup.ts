@@ -4,17 +4,53 @@
 // by the tests that need them, and the push valves stay off. npm test gives each database test file its own copy of
 // the database (databases.ts).
 import http from "node:http";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { isMainThread } from "node:worker_threads";
 
 const database = new URL(process.env.DATABASE_URL ?? "postgres://unset/unset").pathname.slice(1);
 if (!/_(test|ci)$/.test(database)) {
   throw new Error(`Invariant tests write rows: point DATABASE_URL at a throwaway database named *_test or *_ci (got "${database}")`);
 }
-process.env.AGIDawn_CREDENTIALS_DIR = "/nonexistent-test-credentials";
-process.env.SESSION_SECRET ??= "test-session-secret-0123456789";
-process.env.INDEXNOW_SUBMIT_ENABLED = "false";
-process.env.LOG_LEVEL ??= "error";
-// Paid providers are local stubs in these tests: calls and collection may run (the valves default off).
-process.env.COLLECT_ENABLED ??= "true";
+// The runner can remove leftovers from a test file that exits without running its cleanup.
+const scratchPrefix = (runner: number) => `agidawn-test-${runner}-`;
+export function cleanTestDirectories() {
+  for (const entry of readdirSync(tmpdir(), { withFileTypes: true })) {
+    if (entry.isDirectory() && entry.name.startsWith(scratchPrefix(process.pid))) {
+      rmSync(path.join(tmpdir(), entry.name), { recursive: true, force: true });
+    }
+  }
+}
+
+// Worker threads already inherit their test file's isolated database, data directory and stubs.
+if (isMainThread) {
+  // Include the template's commented optional assignments as well as its defaults.
+  const template = readFileSync(new URL("../.env.example", import.meta.url), "utf8");
+  const testInputs = new Set(["DATABASE_URL", "DATABASE_POOL_MAX", "CURL_CFFI_PYTHON"]);
+  for (const [, name] of template.matchAll(/^#?\s*([A-Za-z_]\w*)=/gm)) {
+    if (!testInputs.has(name!)) delete process.env[name!];
+  }
+  for (const name of Object.keys(process.env)) {
+    if (/^(?:(?:http|https|all|no)_proxy|node_use_env_proxy)$/i.test(name)) delete process.env[name];
+  }
+  // Compose supplies these listener settings separately from the environment file.
+  for (const name of ["API_HOST", "API_PORT", "WEB_HOST", "WEB_PORT"]) delete process.env[name];
+  Object.assign(process.env, {
+    NODE_ENV: "test",
+    AGIDawn_CREDENTIALS_DIR: "/nonexistent-test-credentials",
+    SESSION_SECRET: "test-session-secret-0123456789",
+    MODEL_CALLS_ENABLED: "false", FEISHU_INTERNAL_ENABLED: "false",
+    INDEXNOW_SUBMIT_ENABLED: "false", COLLECT_ENABLED: "false", LOG_LEVEL: "error",
+  });
+  if (process.env.NODE_TEST_CONTEXT) {
+    const scratch = mkdtempSync(path.join(tmpdir(), scratchPrefix(process.ppid)));
+    for (const dir of ["data", "tmp"]) mkdirSync(path.join(scratch, dir));
+    process.env.AGIDawn_DATA_DIR = path.join(scratch, "data");
+    process.env.TMPDIR = path.join(scratch, "tmp");
+    process.on("exit", () => rmSync(scratch, { recursive: true, force: true }));
+  }
+}
 
 /**
  * A local HTTP stub standing in for a paid provider; `answer` builds every response from the request

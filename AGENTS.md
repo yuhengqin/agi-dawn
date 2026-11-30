@@ -104,7 +104,7 @@ node scripts/smoke.ts --base http://localhost:3000
 
 - **数据库测试会写库。** `DATABASE_URL` 必须指向本地可丢弃的 `_test` 或 `_ci` 库，账号需要建库权限。runner 自动建库、迁移，并为各文件克隆数据库；开始与结束会清理同模板名的克隆库。独立测试命令不能并发共用同一个模板库。名称后缀检查不限制服务器，也不证明库内没有真实资料。
 - 单个数据库测试保留完整准备入口，例如 `DATABASE_URL=postgres://127.0.0.1:5432/reader_test node --test-global-setup=tests/databases.ts --import ./tests/databases.ts --test --test-timeout=120000 tests/publication.test.ts`。单个无数据库测试用 `node --import ./tests/standalone.ts --test tests/url.standalone.test.ts`。
-- 自动测试不加载真实 `.env`。运行前由调用方清除继承的真实服务凭据和出站代理，并关闭外部推送；现有测试入口不保证完成全部清理。采集/模型只连本地假服务。
+- 自动测试不加载真实 `.env`。后端测试预加载清除模板中的部署配置与常见代理变量，保留测试库连接、连接池大小和 curl_cffi 解释器；四个外部开关初始关闭。测试文件使用独立资源目录，按需显式启用本地假服务。Web 测试子进程使用回环地址和显式测试参数。调用方仍须提供隔离的数据库与工具环境，特别是启动 Node 前生效的参数和代理。
 - 真实来源验收命令为 `node --env-file=.env scripts/validate-reader-sources.ts --live`。它访问外网，并对当前配置库执行采集、正文提取和资源归档；运行前核对目标库与资源目录，确认这些写入已在授权范围内，不把它当作只读检查或自动测试入口。
 - web 测试先构建，自行启动假 API 与隔离 web，不需要真实 API/数据库；完整集合需要 Playwright Chromium、WebKit 及系统运行库。启动或更新站点后，待服务就绪再运行 smoke，`--base` 指向实际目标；smoke 本身不启动服务。
 - 迁移检查读取当前工作树；`--base HEAD` 用于未提交改动，检查分支整体时改为实际目标基准，不假定本地存在 `main`。

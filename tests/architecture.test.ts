@@ -158,7 +158,11 @@ test("every table and column is used by the code that reads and writes the datab
 
 // import.meta.env.DEV and the like are the web build's own flags, not environment variables.
 const ENV_READ = /\b(?:process\.env|(?<!import\.meta\.)env)\.([A-Za-z_][A-Za-z0-9_]*)|\b(?:process\.env|env)\[\s*["']([A-Za-z_][A-Za-z0-9_]*)["']\s*\]|\b(?:str|int|bool)\(\s*"([A-Za-z_][A-Za-z0-9_]*)"/g;
-const envReads = (files: Array<{ text: string }>) => new Set(files.flatMap(({ text }) => [...text.matchAll(ENV_READ)].map((m) => (m[1] ?? m[2] ?? m[3])!)));
+const credentialRead = /\bcredential\(\s*["'](?:auth|integrations|collectors)["']\s*,\s*["'](\w+)["']/g;
+const envReads = (files: Array<{ text: string }>) => new Set(files.flatMap(({ text }) => [
+  ...[...text.matchAll(ENV_READ)].map(m => (m[1] ?? m[2] ?? m[3])!),
+  ...[...text.matchAll(credentialRead)].map(m => m[1]!),
+]));
 test("environment reads keep complete mixed-case variable names", () => {
   const text = `
     process.env.Reader_RELEASE;
