@@ -1,10 +1,11 @@
 // A local operational report. It never reads notes or returns article bodies.
-import {mkdir,readFile,readdir,writeFile} from 'node:fs/promises';
+import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {sql,closeDb} from '@agidawn/backend/db';
 import {config} from '@agidawn/backend/config';
 import {beijingDate} from '@agidawn/contracts/time';
 import {currentSnapshot} from '../modules/reader/archive/snapshots.ts';
+import {localBackupGroups} from '@agidawn/backend/operations/backup-groups';
 
 const reason=(message:string|null)=>{const status=message?.match(/HTTP (\d{3})/);return status?'HTTP '+status[1]:message?.includes('网络')?'网络请求失败':message?.includes('可靠正文')?'未取得可靠正文':'其他（见后台内容诊断）';};
 export async function readerStatus(now=new Date(),startedAt=now){
@@ -31,13 +32,9 @@ export async function readerStatus(now=new Date(),startedAt=now){
   }
   const queues=await sql`SELECT name,state,count(*)::int AS count FROM pgboss.job WHERE state IN ('created','retry','active','failed') GROUP BY name,state ORDER BY name,state`;
   const elapsedHours=Math.max(0,(now.getTime()-startedAt.getTime())/3600_000);
-  let backup:{at:string;target:string;manifest:string}|null=null;
-  const backupDir=path.join(config.dataDir,'backups');
-  for(const file of await readdir(backupDir).catch((error:NodeJS.ErrnoException)=>{if(error.code==='ENOENT')return [];throw error;})){
-    if(!file.includes('-group-')||!file.endsWith('.json'))continue;
-    const value=JSON.parse(await readFile(path.join(backupDir,file),'utf8'));
-    if(value.complete===true&&Number.isFinite(Date.parse(value.at))&&(!backup||value.at>backup.at))backup={at:value.at,target:value.target,manifest:file};
-  }
+  const groups=await localBackupGroups(path.join(config.dataDir,'backups'),sql.options.database);
+  const latest=groups.sort((a,b)=>Date.parse(b.at)-Date.parse(a.at))[0];
+  const backup=latest?{at:latest.at,target:latest.target,manifest:latest.manifest}:null;
   return {checkedAt:now.toISOString(),observation:{startedAt:startedAt.toISOString(),elapsedHours:Math.round(elapsedHours*100)/100,windowElapsed:elapsedHours>=168},sources,fetches:{since:since.toISOString(),...fetches},assets:assets!,archives,queues,failures,failureSampleLimit:200,backup};
 }
 async function main(){

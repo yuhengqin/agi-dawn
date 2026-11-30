@@ -4,7 +4,7 @@
 import { execFile } from "node:child_process";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, readdir, rm, stat,readFile,writeFile,rename } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { beijingDate, beijingWeekday } from "@agidawn/contracts/time";
@@ -12,6 +12,7 @@ import { config } from "../config.ts";
 import { sql } from "../db.ts";
 import { screenshotsForwarded } from "./feedback.ts";
 import {serverModules} from "../modules.ts";
+import {backupGroupNames,localBackupGroups,type BackupManifest} from "./backup-groups.ts";
 
 const run = promisify(execFile);
 const KEEP_LOCAL = 3;
@@ -81,9 +82,9 @@ export async function runBackup(now = new Date(),options:{localOnly?:boolean}={}
   const dir = path.join(config.dataDir, "backups");
   await mkdir(dir, { recursive: true });
   const stamp = now.toISOString().replace(/\D/g, "")+"-"+randomUUID();
-  // Named after the database ("news_db" → news-db-…), so two databases backed up into one store stay apart.
-  const name = sql.options.database.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-  const dump = path.join(dir, `${name}-${stamp}.dump`);
+  const database = sql.options.database;
+  const names = backupGroupNames(database, stamp);
+  const dump = path.join(dir, names.dump);
   // execFile includes argv in failures. Give libpq credentials through its environment so neither
   // process listings nor a failed job's stored error contain them; keep other connection options.
   const connection = new URL(config.databaseUrl);
@@ -104,7 +105,7 @@ export async function runBackup(now = new Date(),options:{localOnly?:boolean}={}
   // Verify before shipping: the archive must list cleanly.
   await run("pg_restore", ["--list", dump], { maxBuffer: 64 * 1024 * 1024 });
   for(const module of serverModules())await module.backupVerify?.(config.dataDir);
-  const files = path.join(dir, `${name}-files-${stamp}.tar.gz`);
+  const files = path.join(dir, names.files);
   // An empty archive only when there is nothing to keep. A failure to read or pack existing files is
   // tried once more and otherwise reported: the database dump still ships, but the run fails.
   const kept: string[] = [];
@@ -134,7 +135,7 @@ export async function runBackup(now = new Date(),options:{localOnly?:boolean}={}
     }
   };
   for(const root of kept)await walk(root);
-  const list=path.join(dir,`${name}-${stamp}.files-list`);
+  const list=path.join(dir,path.basename(dump, ".dump") + ".files-list");
   await writeFile(list,frozen.length?frozen.join("\0")+"\0":"",{mode:0o600});
   try {
     const pack = () => run("tar", ["-czf", files, "-C", config.dataDir,"--null","--no-recursion","--files-from",list]);
@@ -163,18 +164,17 @@ export async function runBackup(now = new Date(),options:{localOnly?:boolean}={}
   let group:{manifest:string;dump:string;files:string}|undefined;
   const complete=!filesError&&!!(s||options.localOnly);
   if(complete){
-    const manifest=path.join(dir,`${name}-group-${stamp}.json`);
+    const manifest=path.join(dir,names.manifest);
     const artifacts=await Promise.all([dump,files].map(async file=>({file:path.basename(file),bytes:(await stat(file)).size,sha256:await fileSha256(file)})));
-    const bytes=Buffer.from(JSON.stringify({formatVersion:1,at:now.toISOString(),complete:true,target:s?"object-store":"local-only",database:sql.options.database,artifacts},null,2));
+    const record:BackupManifest={formatVersion:1,at:now.toISOString(),complete:true,target:s?"object-store":"local-only",database,artifacts};
+    const bytes=Buffer.from(JSON.stringify(record,null,2));
     const pending=manifest+".pending";await writeFile(pending,bytes,{mode:0o600});
     if(s)for(const prefix of prefixes){const key=prefix+"/"+path.basename(manifest);await upload(s,key,pending,hex(bytes),bytes.length);out.push({key,bytes:bytes.length,sha256:hex(bytes)});}
     await rename(pending,manifest);group={manifest,dump,files};
-    const groups=await Promise.all((await readdir(dir)).filter(file=>file.startsWith(name+"-group-")&&file.endsWith(".json")).map(async file=>({file,mtime:(await stat(path.join(dir,file))).mtimeMs})));
-    groups.sort((a,b)=>b.mtime-a.mtime||b.file.localeCompare(a.file));
-    for(const {file:old} of groups.slice(KEEP_LOCAL)){
-      const record=JSON.parse(await readFile(path.join(dir,old),"utf8"));
-      for(const artifact of record.artifacts){if(path.basename(artifact.file)!==artifact.file)throw new Error("invalid backup artifact path");await rm(path.join(dir,artifact.file),{force:true});}
-      await rm(path.join(dir,old),{force:true});
+    const groups=await localBackupGroups(dir,database);
+    groups.sort((a,b)=>b.mtime-a.mtime||b.manifest.localeCompare(a.manifest));
+    for(const old of groups.slice(KEEP_LOCAL)){
+      for(const file of [old.manifest,old.dump,old.files]) await rm(path.join(dir,file),{force:true});
     }
   }
   const summary = { at: now.toISOString(), uploaded: !!s && !filesError,complete,group,objects: out, ...(filesError ? { filesError } : {}) };

@@ -12,7 +12,9 @@ node --env-file=.env scripts/backup-reader.ts --local-only
 
 显式本地模式输出 `uploaded:false`、`target:local-only`。默认生产路径需要对象存储配置，不会把“未配置上传”当成功。对象存储凭据项见 `.env.example` 的 `DB_BACKUP_STORE_*`；本轮仅对假存储与本地模式验证，未向真实云端上传。
 
-每组含独立时间戳/UUID的dump、tar.gz和group.json。只有数据库导出、资源验证、冻结清单打包及所需上传全部成功才发布complete清单，清单最后写入/上传。ready文件先完整落盘后才入库；不做自动物理GC，备份期间新文件作为超集允许存在。当前保留最近三个本地完整组；生产对象存储的生命周期需另行配置。
+每组含独立时间戳/UUID的dump、tar.gz和group.json。只有数据库导出、资源验证、冻结清单打包及所需上传全部成功才发布complete清单，清单最后写入/上传。ready文件先完整落盘后才入库；不做自动物理GC，备份期间新文件作为超集允许存在。
+
+本地轮转按清单的实际写入时间保留本库最近三个完整组。轮转和状态报告都核对清单内的完整数据库名，以及同组 dump、tar.gz 的文件名、类型和字节数。发现破损清单或不完整组时跳过并保留现场；恢复前还须核对两个文件的 SHA256。生产对象存储的生命周期另行配置。
 
 1. 只选择 `complete:true` 的group.json，核对两个artifact的文件名、大小及SHA256，不能混用不同组。
 2. 创建另一个空库和空目录；用`pg_restore --exit-on-error --no-owner`恢复该dump，用`tar -xzf ... -C ...`解包同组资源。不能覆盖开发库或原站。

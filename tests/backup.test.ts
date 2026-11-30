@@ -15,8 +15,10 @@ import { promisify } from "node:util";
 import sharp from "sharp";
 import { config } from "@agidawn/backend/config";
 import { closeDb, sql } from "@agidawn/backend/db";
+import { getBoss, stopBoss } from "@agidawn/backend/jobs/queue";
 import { runBackup } from "@agidawn/backend/operations/backup";
 import { submitFeedback } from "@agidawn/backend/operations/feedback";
+import { readerStatus } from "../scripts/reader-status.ts";
 
 const run = promisify(execFile);
 const T = tag();
@@ -217,12 +219,31 @@ test("persistent packing failure still sends the database and reports incomplete
 
 test("local retention keeps three dump/archive pairs without deleting source attachments", async () => {
   await save("feedback-screenshots/retained.png");
+  // Another database's filename prefix can be identical after case folding.
+  const foreign = (await runBackup(new Date("2027-01-01T00:00:00Z"), { localOnly: true })).group!;
+  const other = JSON.parse(await readFile(foreign.manifest, "utf8"));
+  other.database = sql.options.database.toUpperCase();
+  assert.notEqual(other.database, sql.options.database);
+  await writeFile(foreign.manifest, JSON.stringify(other));
+  const damaged = (await runBackup(new Date("2028-01-01T00:00:00Z"), { localOnly: true })).group!;
+  await writeFile(damaged.files, "truncated");
+  const malformed = path.join(config.dataDir, "backups", stem + "-group-unreadable.json");
+  await writeFile(malformed, "{");
   for (const day of [1, 2, 3, 4]) await runBackup(new Date(`2026-11-0${day}T04:00:00Z`));
+  for (const file of [foreign.manifest, foreign.dump, foreign.files]) assert.ok((await readFile(file)).length);
+  await getBoss(); // The status report also reads queue counters.
+  try {
+    assert.equal((await readerStatus()).backup?.at, "2026-11-04T04:00:00.000Z");
+  } finally {
+    await stopBoss();
+  }
   const files=await readdir(path.join(config.dataDir,"backups"));
   const groups=files.filter(file=>file.endsWith('.json'));
-  assert.equal(groups.length,3);assert.equal(files.length,9);
+  assert.equal(groups.length,6);assert.equal(files.length,16);
+  assert.equal(await readFile(malformed, "utf8"), "{");
+  assert.equal(await readFile(damaged.files, "utf8"), "truncated");
   assert.ok(groups.every(file=>!file.includes('202611010400')));
-  for(const group of groups){const manifest=JSON.parse(await readFile(path.join(config.dataDir,'backups',group),'utf8'));for(const artifact of manifest.artifacts)assert.ok(files.includes(artifact.file));}
+  for(const group of groups.filter(name=>name!==path.basename(malformed))){const manifest=JSON.parse(await readFile(path.join(config.dataDir,'backups',group),'utf8'));for(const artifact of manifest.artifacts)assert.ok(files.includes(artifact.file));}
   assert.deepEqual(await readFile(path.join(config.dataDir, "feedback-screenshots/retained.png")), PNG);
 });
 
