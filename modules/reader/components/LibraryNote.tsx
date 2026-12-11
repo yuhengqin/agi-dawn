@@ -1,0 +1,48 @@
+import {lazy,Suspense,useEffect,useState} from "react";
+import {Link,useOutletContext} from "react-router";
+import {OwnerRequestError,ownerRequest} from "../client.ts";
+import type {LibraryMatch,ReaderNote,ReaderState} from "../contracts.ts";
+import {withLibrarySearch} from "../library-navigation.ts";
+import {fullDateTime} from "../../../apps/web/app/lib/format.ts";
+
+const NoteMarkdown=lazy(()=>import("./NoteMarkdown.tsx"));
+
+/** Inline expandable whole-article note view for the private library list. */
+export default function LibraryNote({articleId,snippet,updatedAt,returnSearch,hit}:{
+  articleId:string;
+  snippet:string;
+  updatedAt:string;
+  returnSearch:string;
+  hit?:LibraryMatch;
+}){
+  const [open,setOpen]=useState(false),[attempt,setAttempt]=useState(0);
+  const [note,setNote]=useState<ReaderNote|null>(null),[error,setError]=useState(false);
+  const {expireSession}=useOutletContext<{expireSession:()=>void}>();
+
+  useEffect(()=>{
+    if(!open)return;
+    const abort=new AbortController();
+    setNote(null);setError(false);
+    ownerRequest<{state:ReaderState;note:ReaderNote}>('/api/admin/reader/articles/'+articleId,'GET',undefined,{signal:abort.signal})
+      .then(value=>{if(!abort.signal.aborted)setNote(value.note);})
+      .catch(err=>{
+        if(abort.signal.aborted)return;
+        if(err instanceof OwnerRequestError&&err.status===401)expireSession();
+        else setError(true);
+      });
+    return ()=>abort.abort();
+  },[articleId,open,attempt,expireSession]);
+
+  return <div className="mt-3 text-sm leading-relaxed">
+    {!open&&<p className="break-words"><span className="font-medium">{hit?'整篇笔记（命中关键词）':'整篇笔记'}：</span>{hit?.snippet??snippet}</p>}
+    <p className="mt-1 text-ink-3">笔记保存：<time dateTime={updatedAt}>{fullDateTime(updatedAt)}</time></p>
+    <details className="mt-1" onToggle={event=>{const shown=event.currentTarget.open;setOpen(shown);if(!shown)setNote(null);}}>
+      <summary className="w-fit cursor-pointer py-1 text-sm font-medium text-accent">展开整篇笔记</summary>
+      {open&&(error?<p role="alert" className="mt-2 text-hot">整篇笔记载入失败。 <button type="button" className="text-accent underline" onClick={()=>setAttempt(n=>n+1)}>重试</button></p>
+        :!note?<p role="status" className="mt-2 text-ink-3">正在载入笔记…</p>
+        :note.text.trim()?<Suspense fallback={<p className="mt-2 text-ink-3">正在加载排版…</p>}><NoteMarkdown className="mt-2" text={note.text}/></Suspense>
+        :<p className="mt-2 text-ink-3">这篇笔记已清空。</p>)}
+    </details>
+    <Link className="mt-1 inline-block text-sm text-accent underline" to={withLibrarySearch("/admin/reader/articles/"+articleId,returnSearch)+"#note-editor"}>编辑笔记</Link>
+  </div>;
+}

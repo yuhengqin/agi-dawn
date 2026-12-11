@@ -6,6 +6,7 @@ import type {BulkClassificationPatch,BulkClassificationResult,BulkReaderStatePat
 import {withLibrarySearch} from "../library-navigation.ts";
 import {fullDateTime} from "../../../apps/web/app/lib/format.ts";
 import NoteBatchExport from './NoteBatchExport.tsx';
+import LibraryNote from './LibraryNote.tsx';
 import LibraryPassages from './LibraryPassages.tsx';
 
 const control="mt-1 block min-h-12 w-full min-w-0 rounded-control border border-line bg-surface px-3 text-base focus-visible:outline-2 focus-visible:outline-accent";
@@ -114,8 +115,8 @@ export default function LibraryOrganizer({items,filters,navigating,returnSearch,
       <div className="min-w-0 flex-1"><Link className="scroll-mt-24 break-words text-lg text-accent" to={withLibrarySearch("/admin/reader/articles/"+item.id,returnSearch)}>{item.title}</Link><p className="mt-1 text-sm text-ink-3">{item.source} · {statusLabels[item.state.status]} {item.state.starred?"· 已收藏":""} {item.withdrawn?"· 已下架":""}</p>
         {item.category!==undefined&&<p className="mt-1 break-words text-sm text-ink-3">分类：{item.category?(categoryNames.get(item.category)??item.category):"待分类"}
           {!!item.topicSlugs?.length&&<> · 主题：{item.topicSlugs.map(slug=>topicNames.get(slug)??slug).join("、")}</>}</p>}
-        {item.note&&<div className="mt-3 text-sm leading-relaxed"><p className="break-words"><span className="font-medium">{item.matches.some(match=>match.field==='note')?'整篇笔记（命中关键词）':'整篇笔记'}：</span>{item.matches.find(match=>match.field==='note')?.snippet??item.note.snippet}</p><p className="mt-1 text-ink-3">笔记保存：<time dateTime={item.note.updatedAt}>{fullDateTime(item.note.updatedAt)}</time></p></div>}
-        {item.note&&<Link className="text-sm text-accent underline" to={withLibrarySearch("/admin/reader/articles/"+item.id,returnSearch)+"#private-notes"}>打开整篇笔记</Link>}
+        {item.note&&<LibraryNote key={item.id+':'+item.note.updatedAt} articleId={item.id} snippet={item.note.snippet} updatedAt={item.note.updatedAt}
+          returnSearch={returnSearch} hit={item.matches.find(match=>match.field==='note')}/>}
         {item.annotationCount>0&&<><LibraryPassages key={item.id+':'+item.annotationCount+':'+item.annotationUpdatedAt} articleId={item.id} count={item.annotationCount} returnSearch={returnSearch}
           hits={item.matches.filter(match=>match.field==='annotation'||match.field==='excerpt')}/>
           {item.annotationUpdatedAt&&<p className="text-sm text-ink-3">划线更新：<time dateTime={item.annotationUpdatedAt}>{fullDateTime(item.annotationUpdatedAt)}</time></p>}</>}

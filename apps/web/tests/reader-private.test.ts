@@ -46,7 +46,7 @@ test('a selected passage can be annotated privately and shared with a reader at 
         const selection=getSelection()!;selection.removeAllRanges();selection.addRange(range);
       });
     };
-    await visit(page,url+'?q=重复');await expect(page.getByLabel('整篇笔记')).toBeVisible();
+    await visit(page,url+'?q=重复');await expect(page.getByRole('button',{name:'编辑笔记',exact:true})).toBeVisible();
     await select();
     const menu=page.getByRole('group',{name:'选中文字操作'});
     await expect(menu).toBeVisible();
@@ -153,9 +153,9 @@ test('initial owner loading merges focus rechecks and never replaces a newly edi
     }));
     const page=await browser.newPage();await visit(page,web.origin+'/items/initial-owner');await started;
     const checked=page.waitForResponse(response=>response.url().endsWith('/api/auth/session'));await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await(await checked).finished();await page.waitForTimeout(100);
-    releaseFirst();await page.getByLabel('整篇笔记').fill('Keep this newly edited draft');
+    releaseFirst();await page.getByRole('button',{name:'编辑笔记',exact:true}).click();await page.getByRole('textbox',{name:'整篇笔记',exact:true}).fill('Keep this newly edited draft');
     const late=reads>1?page.waitForResponse(response=>response.url().endsWith('/articles/initial-owner')):null;releaseSecond();if(late)await(await late).finished();await page.waitForLoadState('networkidle');
-    await expect(page.getByLabel('整篇笔记')).toHaveValue('Keep this newly edited draft');assert.equal(reads,1);
+    await expect(page.getByRole('textbox',{name:'整篇笔记',exact:true})).toHaveValue('Keep this newly edited draft');assert.equal(reads,1);
   }finally{releaseFirst();releaseSecond();await browser.close();await web?.stop();}
 });
 
@@ -172,10 +172,10 @@ test('late private saves cannot restore owner state after the quiet session prob
       if(url.pathname==='/api/admin/reader/articles/late-state')return {state,note};
       if(url.pathname==='/api/site/engagement')return {items:[]};
     }));
-    const context=await browser.newContext();await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);const page=await context.newPage();await visit(page,web.origin+'/items/late-state');await expect(page.getByLabel('整篇笔记')).toHaveValue(note.text);
-    await page.getByRole('button',{name:'收藏文章',exact:true}).click();await started;expired=true;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(page.getByLabel('整篇笔记')).toHaveCount(0);
+    const context=await browser.newContext();await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);const page=await context.newPage();await visit(page,web.origin+'/items/late-state');await expect(page.getByText(note.text,{exact:true})).toBeVisible();
+    await page.getByRole('button',{name:'收藏文章',exact:true}).click();await started;expired=true;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(page.getByText(note.text,{exact:true})).toHaveCount(0);
     const returned=page.waitForResponse(response=>response.url().endsWith('/late-state/state'));release();await(await returned).finished();await page.waitForLoadState('networkidle');
-    await expect(page.getByLabel('整篇笔记')).toHaveCount(0);assert(!(await page.content()).includes(note.text));
+    await expect(page.getByText(note.text,{exact:true})).toHaveCount(0);assert(!(await page.content()).includes(note.text));
   }finally{release();await browser.close();await web?.stop();}
 });
 
@@ -201,7 +201,7 @@ for(const engine of [chromium,webkit])test(`private reading navigation resumes s
         if(url.pathname==='/api/admin/reader/articles/resume-ui')return {article:{id:'resume-ui',title:snapshot.title,classificationVersion:0,category:null,topicSlugs:[]},note,state,currentSnapshot:snapshot};
       }
     }));
-    const context=await browser.newContext({viewport:{width:engine===webkit?390:1440,height:850},reducedMotion:'reduce'});await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);const first=await context.newPage();await visit(first,web.origin+'/admin/reader/articles/resume-ui');await expect(first.getByLabel('整篇笔记')).toHaveValue('Keep saved note');await expect(first.getByRole('button',{name:/继续阅读/})).toBeVisible();
+    const context=await browser.newContext({viewport:{width:engine===webkit?390:1440,height:850},reducedMotion:'reduce'});await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);const first=await context.newPage();await visit(first,web.origin+'/admin/reader/articles/resume-ui');await expect(first.getByText('Keep saved note',{exact:true})).toBeVisible();await expect(first.getByRole('button',{name:/继续阅读/})).toBeVisible();
     if(engine===webkit)await first.getByLabel('展开文章目录',{exact:true}).click();
     const nav=first.locator('nav[aria-label="'+(engine===webkit?'折叠文章目录':'文章目录')+'"]');await nav.getByRole('link',{name:outline[1]!.text,exact:true}).click();await expect(nav.getByRole('link',{name:outline[1]!.text,exact:true,includeHidden:true})).toHaveAttribute('aria-current','location');
     await expect.poll(()=>position?.anchor).toBe('sec-2');assert(position!.offset<0.005,'closing the resume offer must not move the selected section past its start');await expect(nav.getByRole('link',{name:outline[1]!.text,exact:true,includeHidden:true})).toHaveAttribute('aria-current','location');assert.equal(otherWrites,0);const saved={...position!},atVersion=puts;
@@ -209,12 +209,12 @@ for(const engine of [chromium,webkit])test(`private reading navigation resumes s
     await second.getByRole('button',{name:/继续阅读/}).click();
     const distance=()=>second.locator('#sec-2').evaluate(el=>el.getBoundingClientRect().top-parseFloat(getComputedStyle(el).scrollMarginTop));await expect.poll(distance).toBeLessThan(4);assert.equal(puts,atVersion,'restoring is read-only');
     await second.evaluate(()=>{const p=document.querySelector('#sec-1 + p') as HTMLElement;p.style.paddingTop='700px';});await expect.poll(distance).toBeLessThan(4);await expect.poll(distance).toBeGreaterThan(-4);
-    await second.setViewportSize({width:390,height:740});await expect.poll(distance).toBeLessThan(4);await expect.poll(distance).toBeGreaterThan(-4);assert.equal(puts,atVersion);assert.equal(position!.version,saved.version);assert.equal(otherWrites,0);await expect(second.getByLabel('整篇笔记')).toHaveValue('Keep saved note');
+    await second.setViewportSize({width:390,height:740});await expect.poll(distance).toBeLessThan(4);await expect.poll(distance).toBeGreaterThan(-4);assert.equal(puts,atVersion);assert.equal(position!.version,saved.version);assert.equal(otherWrites,0);await expect(second.getByText('Keep saved note',{exact:true})).toBeVisible();
     await second.mouse.move(180,500);await second.mouse.wheel(0,360);await expect.poll(()=>puts).toBe(atVersion+1);const beforeDisplay={...position!},displayVersion=puts;
-    await first.getByLabel('整篇笔记').fill('Display changes keep this unsaved draft');await first.getByText('阅读设置',{exact:true}).click();await first.getByRole('slider',{name:'正文字号',exact:true}).fill('20');await first.getByRole('group',{name:'正文行距',exact:true}).getByRole('radio',{name:'宽松',exact:true}).check();
+    await first.getByRole('button',{name:'编辑笔记',exact:true}).click();await first.getByRole('textbox',{name:'整篇笔记',exact:true}).fill('Display changes keep this unsaved draft');await first.getByRole('button',{name:'关闭',exact:true}).click();await first.getByText('阅读设置',{exact:true}).click();await first.getByRole('slider',{name:'正文字号',exact:true}).fill('20');await first.getByRole('group',{name:'正文行距',exact:true}).getByRole('radio',{name:'宽松',exact:true}).check();
     await expect.poll(()=>second.locator('#reader-body .prose').evaluate(el=>parseFloat(getComputedStyle(el).fontSize))).toBe(20);
     const offset=()=>second.evaluate(anchor=>{const root=document.getElementById('reader-body')!,heading=document.getElementById(anchor!)!,next=heading.parentElement!.querySelector('#sec-3')!;const line=scrollY+parseFloat(getComputedStyle(root).scrollMarginTop),start=heading.getBoundingClientRect().top+scrollY,end=next.getBoundingClientRect().top+scrollY;return (line-start)/(end-start);},beforeDisplay.anchor);
-    assert.equal(beforeDisplay.anchor,'sec-2');await expect.poll(offset).toBeGreaterThan(beforeDisplay.offset-0.005);await expect.poll(offset).toBeLessThan(beforeDisplay.offset+0.005);await second.waitForTimeout(1100);assert.equal(puts,displayVersion,'appearance-only reflow never writes reading position');assert.equal(position!.version,beforeDisplay.version);await expect(first.getByLabel('整篇笔记')).toHaveValue('Display changes keep this unsaved draft');
+    assert.equal(beforeDisplay.anchor,'sec-2');await expect.poll(offset).toBeGreaterThan(beforeDisplay.offset-0.005);await expect.poll(offset).toBeLessThan(beforeDisplay.offset+0.005);await second.waitForTimeout(1100);assert.equal(puts,displayVersion,'appearance-only reflow never writes reading position');assert.equal(position!.version,beforeDisplay.version);await first.getByRole('button',{name:'打开整篇笔记（未保存）',exact:true}).click();await expect(first.getByRole('textbox',{name:'整篇笔记',exact:true})).toHaveValue('Display changes keep this unsaved draft');
     const history=await context.newPage();await visit(history,web.origin+'/admin/reader/snapshots/resume-snapshot');await expect.poll(()=>history.locator('#reader-body .prose').evaluate(el=>parseFloat(getComputedStyle(el).fontSize))).toBe(20);assert.equal(puts,displayVersion);
     await history.getByText('阅读设置',{exact:true}).click();await history.getByRole('group',{name:'正文宽度',exact:true}).getByRole('radio',{name:'窄',exact:true}).check();
     for(const path of ['/admin/reader/articles/resume-ui','/admin/reader/snapshots/resume-snapshot'])for(const width of [800,900,1440]){await history.setViewportSize({width,height:850});await visit(history,web.origin+path);const measure=await history.locator('#reader-body .prose').evaluate(el=>el.getBoundingClientRect().width);assert(measure<=641,`${path} at ${width}: narrow body ${measure} exceeds its reading measure`);assert(await history.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));}
@@ -267,10 +267,12 @@ test('Markdown download exports the saved server note, keeps drafts and reports 
       }
     }));
     const context=await browser.newContext({acceptDownloads:true});await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);const page=await context.newPage();await visit(page,web.origin+'/items/export-ui');
-    await page.getByLabel('整篇笔记').fill('Unsaved private draft');await expect(page.getByText('仅导出已保存笔记，当前草稿不会写入文件。',{exact:true})).toBeVisible();
-    const downloading=page.waitForEvent('download');await page.getByRole('button',{name:'导出整篇笔记 Markdown',exact:true}).click();const download=await downloading;assert.equal(download.suggestedFilename(),'reading-note-export-ui.md');const stream=await download.createReadStream();assert(stream);let content='';for await(const part of stream)content+=part;assert(content.includes('Latest saved note'));assert(!content.includes('Unsaved private draft'));await expect(page.getByLabel('整篇笔记')).toHaveValue('Unsaved private draft');assert.equal(writes,0);
-    fail=503;await page.getByRole('button',{name:'导出整篇笔记 Markdown',exact:true}).click();await expect(page.getByRole('alert')).toContainText('导出暂时失败');await expect(page).toHaveURL(/\/items\/export-ui$/);await expect(page.getByLabel('整篇笔记')).toHaveValue('Unsaved private draft');
-    fail=401;await page.getByRole('button',{name:'导出整篇笔记 Markdown',exact:true}).click();await expect(page.getByLabel('整篇笔记')).toHaveCount(0);assert(!(await page.content()).includes('Unsaved private draft'));assert.equal(writes,0);
+    await page.getByRole('button',{name:'编辑笔记',exact:true}).click();
+    const noteWin=page.getByRole('dialog',{name:'整篇笔记',exact:true});
+    await noteWin.getByLabel('整篇笔记').fill('Unsaved private draft');await expect(noteWin.getByText('仅导出已保存笔记，当前草稿不会写入文件。',{exact:true})).toBeVisible();
+    const downloading=page.waitForEvent('download');await noteWin.getByRole('button',{name:'导出整篇笔记 Markdown',exact:true}).click();const download=await downloading;assert.equal(download.suggestedFilename(),'reading-note-export-ui.md');const stream=await download.createReadStream();assert(stream);let content='';for await(const part of stream)content+=part;assert(content.includes('Latest saved note'));assert(!content.includes('Unsaved private draft'));await expect(noteWin.getByLabel('整篇笔记')).toHaveValue('Unsaved private draft');assert.equal(writes,0);
+    fail=503;await noteWin.getByRole('button',{name:'导出整篇笔记 Markdown',exact:true}).click();await expect(noteWin.getByRole('alert')).toContainText('导出暂时失败');await expect(page).toHaveURL(/\/items\/export-ui$/);await expect(noteWin.getByLabel('整篇笔记')).toHaveValue('Unsaved private draft');
+    fail=401;await noteWin.getByRole('button',{name:'导出整篇笔记 Markdown',exact:true}).click();await expect(page.getByLabel('整篇笔记')).toHaveCount(0);assert(!(await page.content()).includes('Unsaved private draft'));assert.equal(writes,0);
   }finally{await browser.close();await web?.stop();}
 });
 
@@ -288,9 +290,9 @@ test('a late successful note export is discarded after session verification clea
         return {note:{articleId:'late-export',text:'Saved private note',version:1,updatedAt:null},state:{articleId:'late-export',starred:false,status:'to-read',version:0,updatedAt:null}};
       }
     }));
-    const context=await browser.newContext({acceptDownloads:true});await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);const page=await context.newPage();page.on('download',()=>downloads++);await visit(page,web.origin+'/items/late-export');await expect(page.getByLabel('整篇笔记')).toHaveValue('Saved private note');
+    const context=await browser.newContext({acceptDownloads:true});await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);const page=await context.newPage();page.on('download',()=>downloads++);await visit(page,web.origin+'/items/late-export');await expect(page.getByText('Saved private note',{exact:true})).toBeVisible();
     await page.getByRole('button',{name:'导出整篇笔记 Markdown',exact:true}).click();await begun;
-    expired=true;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(page.getByLabel('整篇笔记')).toHaveCount(0);
+    expired=true;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(page.getByText('Saved private note',{exact:true})).toHaveCount(0);
     const returned=page.waitForResponse(response=>response.url().endsWith('/note.md'));release!();const response=await returned;assert.equal(response.status(),200);await response.finished();await page.waitForTimeout(500);assert.equal(downloads,0,'a response from the expired private session must never create a download');assert(!(await page.content()).includes('Saved private note'));
   }finally{release?.();await browser.close();await web?.stop();}
 });
@@ -325,19 +327,24 @@ test("private notes keep a conflicting draft and disappear when the session ends
     await context.addCookies([{name:"testowner",value:"1",url:web.origin}]);
     const first=await context.newPage(),second=await context.newPage();
     await visit(first,web.origin+"/items/private-ui");await visit(second,web.origin+"/items/private-ui");
-    await expect(first.getByLabel("整篇笔记")).toHaveValue("server note");
-    await first.getByLabel("整篇笔记").fill("first saved");
-    await first.getByRole("button",{name:"保存笔记",exact:true}).click();
-    await expect(first.getByText("笔记已保存", {exact:true})).toBeVisible();
-    await second.getByLabel("整篇笔记").fill("second unsaved draft");
-    await second.getByRole("button",{name:"保存笔记",exact:true}).click();
-    await expect(second.getByRole("alert")).toContainText("冲突");
-    await expect(second.getByLabel("整篇笔记")).toHaveValue("second unsaved draft");
-    await second.getByRole("button",{name:"载入服务端版本",exact:true}).click();
-    await expect(second.getByText("first saved",{exact:true})).toBeVisible();
-    await expect(second.getByLabel("整篇笔记")).toHaveValue("second unsaved draft");
+    await expect(first.getByText("server note",{exact:true})).toBeVisible();
+    await first.getByRole("button",{name:"编辑笔记",exact:true}).click();
+    const firstWin=first.getByRole("dialog",{name:"整篇笔记",exact:true});
+    await expect(firstWin.getByLabel("整篇笔记")).toHaveValue("server note");
+    await firstWin.getByLabel("整篇笔记").fill("first saved");
+    await firstWin.getByRole("button",{name:"保存笔记",exact:true}).click();
+    await expect(firstWin.getByText("笔记已保存", {exact:true})).toBeVisible();
+    await second.getByRole("button",{name:"编辑笔记",exact:true}).click();
+    const secondWin=second.getByRole("dialog",{name:"整篇笔记",exact:true});
+    await secondWin.getByLabel("整篇笔记").fill("second unsaved draft");
+    await secondWin.getByRole("button",{name:"保存笔记",exact:true}).click();
+    await expect(secondWin.getByRole("alert")).toContainText("冲突");
+    await expect(secondWin.getByLabel("整篇笔记")).toHaveValue("second unsaved draft");
+    await secondWin.getByRole("button",{name:"载入服务端版本",exact:true}).click();
+    await expect(secondWin.getByText("first saved",{exact:true})).toBeVisible();
+    await expect(secondWin.getByLabel("整篇笔记")).toHaveValue("second unsaved draft");
     await context.clearCookies();await second.evaluate(()=>window.dispatchEvent(new Event("focus")));
-    await expect(second.getByLabel("整篇笔记")).toHaveCount(0);
+    await expect(secondWin).toHaveCount(0);
     assert.ok(!(await second.content()).includes("second unsaved draft"));
   } finally {await browser.close();await web?.stop();}
 });
@@ -367,12 +374,15 @@ test('private reading keeps body and notes together, protects drafts and restore
     await visit(page,web.origin+'/admin/reader/articles/daily-ui');
     await expect(page.getByText('Private body in the reading page.',{exact:true})).toBeVisible();
     await expect(page.getByRole('button',{name:'重试缺失图片'})).toHaveCount(0);
-    await page.getByLabel('整篇笔记').fill('Unfinished draft');
-    await expect(page.getByText('笔记尚未保存',{exact:true})).toBeVisible();
+    await page.getByRole('button',{name:'编辑笔记',exact:true}).click();
+    const noteWin=page.getByRole('dialog',{name:'整篇笔记',exact:true});
+    await noteWin.getByLabel('整篇笔记').fill('Unfinished draft');
+    await expect(noteWin.getByText('笔记尚未保存',{exact:true})).toBeVisible();
     const cancelled=page.waitForEvent('dialog').then(dialog=>dialog.dismiss());
     await page.getByRole('link',{name:'私人书库',exact:true}).first().click();await cancelled;
-    await expect(page.getByLabel('整篇笔记')).toHaveValue('Unfinished draft');
-    await page.getByRole('button',{name:'保存笔记',exact:true}).click();await expect(page.getByText('笔记已保存',{exact:true})).toBeVisible();
+    await expect(noteWin.getByLabel('整篇笔记')).toHaveValue('Unfinished draft');
+    await noteWin.getByRole('button',{name:'保存笔记',exact:true}).click();await expect(noteWin.getByText('笔记已保存',{exact:true})).toBeVisible();
+    await noteWin.getByRole('button',{name:'关闭',exact:true}).click();
     await visit(page,web.origin+'/admin/reader?q=memory&starred=true&status=reading&cursor=daily-return');
     await page.getByRole('link',{name:'Daily reading',exact:true}).click();await expect.poll(()=>new URL(page.url()).pathname).toBe('/admin/reader/articles/daily-ui');
     const back=page.locator('section.private-reading-page').getByRole('link',{name:'私人书库',exact:true}).first();await expect(back).toBeVisible();await back.click();await expect.poll(()=>new URL(page.url()).pathname).toBe('/admin/reader');
@@ -391,7 +401,12 @@ test('private reading keeps body and notes together, protects drafts and restore
     await expect(page.getByRole('searchbox',{name:'关键词',exact:true})).toHaveValue('');await expect(page.getByRole('combobox',{name:'阅读状态',exact:true})).toBeVisible();await page.reload();await expect(page.getByRole('combobox',{name:'阅读状态',exact:true})).toBeHidden();
     for(const route of ['/admin/reader/articles/daily-ui','/admin/reader/snapshots/daily-snapshot']){
       await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);await visit(page,web.origin+route);
-      await expect(page.getByText('Private body in the reading page.',{exact:true})).toBeVisible();await page.getByLabel('整篇笔记').fill('Private session draft');
+      await expect(page.getByText('Private body in the reading page.',{exact:true})).toBeVisible();
+      await page.getByRole('button',{name:'编辑笔记',exact:true}).click();
+      const draftWin=page.getByRole('dialog',{name:'整篇笔记',exact:true});
+      await draftWin.getByLabel('整篇笔记').fill('Private session draft');
+      await draftWin.getByRole('button',{name:'关闭',exact:true}).click();
+      await expect(page.getByText('笔记尚未保存',{exact:true})).toBeVisible();
       const source=page.getByRole('button',{name:'查看大图：Private diagram',exact:true}),viewer=page.getByRole('dialog');
       await source.click();await viewer.getByRole('button',{name:'原尺寸',exact:true}).click();await page.keyboard.press('Escape');await expect(viewer).toHaveCount(0);await expect(source).toBeFocused();
       await source.click();await viewer.getByRole('button',{name:'原尺寸',exact:true}).click();
@@ -608,12 +623,13 @@ test('private article topic choices save, survive reload and remain editable aft
     await page.getByRole('button',{name:'保存分类与主题',exact:true}).click();await expect(page.getByText('分类与主题已保存',{exact:true})).toBeVisible();
     assert.deepEqual(writes[0],{expectedVersion:0,category:'agents',topicSlugs:['skills']});
     await visit(page,page.url());await expect(page.getByRole('checkbox',{name:'Skills 与扩展',exact:true})).toBeChecked();
-    await page.getByLabel('整篇笔记').fill('Keep note draft');
+    await page.getByRole('button',{name:'编辑笔记',exact:true}).click();
+    await page.getByRole('textbox',{name:'整篇笔记',exact:true}).fill('Keep note draft');
     await page.getByRole('checkbox',{name:'MCP 与工具调用',exact:true}).check();conflict=true;article={...article,classificationVersion:2,topicSlugs:['mcp']};
     await page.getByRole('button',{name:'保存分类与主题',exact:true}).click();await expect(page.getByRole('alert')).toContainText('冲突');
     await expect(page.getByRole('checkbox',{name:'Skills 与扩展',exact:true})).toBeChecked();await expect(page.getByRole('checkbox',{name:'MCP 与工具调用',exact:true})).toBeChecked();
     await page.getByRole('button',{name:'重新载入分类与主题',exact:true}).click();
-    await expect(page.getByRole('checkbox',{name:'Skills 与扩展',exact:true})).not.toBeChecked();await expect(page.getByLabel('整篇笔记')).toHaveValue('Keep note draft');
+    await expect(page.getByRole('checkbox',{name:'Skills 与扩展',exact:true})).not.toBeChecked();await expect(page.getByRole('textbox',{name:'整篇笔记',exact:true})).toHaveValue('Keep note draft');
     conflict=false;await page.getByRole('checkbox',{name:'MCP 与工具调用',exact:true}).uncheck();await page.getByRole('button',{name:'保存分类与主题',exact:true}).click();
     await expect(page.getByText('分类与主题已保存',{exact:true})).toBeVisible();assert.deepEqual(writes.at(-1)!.topicSlugs,[]);assert.equal(writes.at(-1)!.expectedVersion,2);
     await context.clearCookies();await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(page).toHaveURL(/\/admin\/login/);await expect(page.getByRole('checkbox')).toHaveCount(0);
@@ -1070,5 +1086,235 @@ test('topic refresh failure after a successful save preserves every draft and ca
     await add.getByRole('button',{name:'新增主题',exact:true}).click();await expect.poll(()=>failures).toBe(2);await expect(page.getByRole('button',{name:'重试刷新主题列表',exact:true})).toBeVisible();await expect(second.getByRole('textbox',{name:'主题说明',exact:true})).toHaveValue('Other row unsaved draft');
     await page.getByRole('button',{name:'重试刷新主题列表',exact:true}).click();await expect(page.getByRole('region',{name:'New topic draft',exact:true})).toBeVisible();assert.deepEqual(writes,['PATCH','POST']);
     await context.clearCookies();await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(page).toHaveURL(/\/admin\/login/);await expect(second).toHaveCount(0);
+  }finally{await browser.close();await web?.stop();}
+});
+
+test('article notes render safe GFM Markdown by default and support edit, cancel confirmation and save back to read mode',async()=>{
+  const browser=await chromium.launch();let web:WebServer|undefined;
+  let note={
+    articleId:'md-note',
+    text:'# 主标题\n\n## 副标题\n\n**重点加粗** 与 ~~废弃~~\n\n- 列表一\n- 列表二\n\n[安全链接](https://example.com/a) ![图表](https://example.com/pic.png)\n\n<img src=x onerror=alert(1)>\n\n[危险](javascript:alert(1))\n\n| 列一 | 列二 |\n| --- | --- |\n| 1 | 2 |',
+    version:1,
+    updatedAt:null,
+  };
+  const state={articleId:'md-note',starred:false,status:'to-read',version:0,updatedAt:null};
+  try{
+    web=await startWebServer(fakeApi(async(url,res,req)=>{
+      if(url.pathname==='/api/site/items/md-note')return itemDetail({id:'md-note',title:'Markdown Note Article'});
+      if(url.pathname==='/api/site/engagement')return {items:[]};
+      if(url.pathname.startsWith('/api/admin/')){
+        if(!req.headers.cookie?.includes('testowner=1')){res.statusCode=401;return {};}
+        if(url.pathname==='/api/admin/me')return {name:'Owner',csrf:'test-csrf'};
+        if(url.pathname==='/api/admin/reader/articles/md-note'&&req.method==='GET')return {state,note};
+        if(url.pathname==='/api/admin/reader/articles/md-note/note'&&req.method==='PUT'){
+          let body='';for await(const chunk of req)body+=chunk;
+          const patch=JSON.parse(body);
+          note={...note,text:patch.text,version:note.version+1};
+          return note;
+        }
+      }
+    }));
+    const context=await browser.newContext({viewport:{width:1280,height:800}});
+    await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);
+    const page=await context.newPage();
+    await visit(page,web.origin+'/items/md-note');
+    const bottomNote=page.getByLabel('站主私人阅读').locator('.reader-note');
+    await expect(bottomNote.locator('h3',{hasText:'主标题'})).toBeVisible();
+    await expect(bottomNote.locator('h4',{hasText:'副标题'})).toBeVisible();
+    await expect(bottomNote.locator('strong',{hasText:'重点加粗'})).toBeVisible();
+    await expect(bottomNote.locator('del',{hasText:'废弃'})).toBeVisible();
+    await expect(bottomNote.locator('li',{hasText:'列表一'})).toBeVisible();
+    await expect(bottomNote.locator('table')).toBeVisible();
+    await expect(bottomNote.locator('a[href="https://example.com/a"][target="_blank"][rel="noopener noreferrer"]')).toBeVisible();
+    await expect(bottomNote.locator('a[href="https://example.com/pic.png"]')).toHaveText('图片：图表');
+    assert.equal(await bottomNote.locator('img').count(),0);
+    assert.equal(await bottomNote.locator('a[href^="javascript:"]').count(),0);
+    await expect(bottomNote.locator('span',{hasText:'危险'})).toBeVisible();
+    await expect(page.getByRole('textbox',{name:'整篇笔记',exact:true})).toHaveCount(0);
+
+    await page.getByRole('button',{name:'编辑笔记',exact:true}).click();
+    const win=page.getByRole('dialog',{name:'整篇笔记',exact:true});
+    const editor=win.getByRole('textbox',{name:'整篇笔记',exact:true});
+    await expect(editor).toHaveValue(note.text);
+    await editor.fill('# 临时草稿');
+    page.once('dialog',d=>d.dismiss());
+    await win.getByRole('button',{name:'取消编辑',exact:true}).click();
+    await expect(editor).toHaveValue('# 临时草稿');
+    page.once('dialog',d=>d.accept());
+    await win.getByRole('button',{name:'取消编辑',exact:true}).click();
+    await expect(editor).toHaveCount(0);
+    await expect(win.locator('.reader-note h3',{hasText:'主标题'})).toBeVisible();
+
+    await win.getByRole('button',{name:'编辑笔记',exact:true}).click();
+    await editor.fill('# 更新标题\n\n新段落');
+    await win.getByRole('button',{name:'保存笔记',exact:true}).click();
+    await expect(editor).toHaveCount(0);
+    await expect(win.locator('.reader-note h3',{hasText:'更新标题'})).toBeVisible();
+    await expect(bottomNote.locator('h3',{hasText:'更新标题'})).toBeVisible();
+  }finally{await browser.close();await web?.stop();}
+});
+
+test('floating note window can move, resize, maximize, minimize, persist geometry without content, allow passage selection and clear on expiry',async()=>{
+  const browser=await chromium.launch();let web:WebServer|undefined;
+  const note={articleId:'float-ui',text:'# 浮窗笔记\n\nSaved float note',version:1,updatedAt:null};
+  const state={articleId:'float-ui',starred:false,status:'to-read',version:0,updatedAt:null};
+  const bodyHtml='<p>这是可以选中划线的第一段文字，用于确认浮窗不会遮挡正文操作。</p>'+'<p>补充阅读段落。</p>'.repeat(10);
+  try{
+    web=await startWebServer(fakeApi(async(url,res,req)=>{
+      if(url.pathname==='/api/site/items/float-ui')return itemDetail({id:'float-ui',title:'Floating Note Article',bodyHtml});
+      if(url.pathname==='/api/site/engagement')return {items:[]};
+      if(url.pathname.startsWith('/api/admin/')){
+        if(!req.headers.cookie?.includes('testowner=1')){res.statusCode=401;return {};}
+        if(url.pathname==='/api/admin/me')return {name:'Owner',csrf:'test-csrf'};
+        if(url.pathname==='/api/admin/reader/articles/float-ui'&&req.method==='GET')return {state,note};
+        if(url.pathname==='/api/admin/reader/articles/float-ui/annotations'&&req.method==='GET')return {items:[],currentBodyKey:'v1'};
+      }
+    }));
+    const context=await browser.newContext({viewport:{width:1280,height:800}});
+    await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);
+    const page=await context.newPage();
+    await visit(page,web.origin+'/items/float-ui');
+    await page.getByRole('button',{name:'打开整篇笔记',exact:true}).click();
+    const win=page.getByRole('dialog',{name:'整篇笔记',exact:true});
+    await expect(win).toHaveAttribute('data-mode','normal');
+    await expect(win.locator('.reader-note h3',{hasText:'浮窗笔记'})).toBeVisible();
+
+    const beforeMove=(await win.boundingBox())!;
+    const header=win.locator('.note-window-header');
+    const hb=(await header.boundingBox())!;
+    await page.mouse.move(hb.x+40,hb.y+hb.height/2);
+    await page.mouse.down();
+    await page.mouse.move(hb.x+40-120,hb.y+hb.height/2-60,{steps:4});
+    await page.mouse.up();
+    const afterMove=(await win.boundingBox())!;
+    assert(afterMove.x<beforeMove.x-80,'window should move left');
+    assert(afterMove.y<beforeMove.y-30,'window should move up');
+
+    const se=win.locator('.note-resize[data-resize="se"]');
+    const sb=(await se.boundingBox())!;
+    await page.mouse.move(sb.x+sb.width/2,sb.y+sb.height/2);
+    await page.mouse.down();
+    await page.mouse.move(sb.x+sb.width/2+70,sb.y+sb.height/2+50,{steps:4});
+    await page.mouse.up();
+    const afterResize=(await win.boundingBox())!;
+    assert(afterResize.width>afterMove.width+50,'window should grow wider');
+    assert(afterResize.height>afterMove.height+30,'window should grow taller');
+
+    await win.getByRole('button',{name:'最大化',exact:true}).click();
+    await expect(win).toHaveAttribute('data-mode','maximized');
+    const maxBox=(await win.boundingBox())!;
+    assert(maxBox.width>=1240&&maxBox.height>=760,'maximized window fills viewport');
+    await win.getByRole('button',{name:'还原',exact:true}).click();
+    await expect(win).toHaveAttribute('data-mode','normal');
+    const restoredBox=(await win.boundingBox())!;
+    assert(Math.abs(restoredBox.width-afterResize.width)<=2);
+
+    await win.getByRole('button',{name:'编辑',exact:true}).click();
+    const editor=win.getByRole('textbox',{name:'整篇笔记',exact:true});
+    await editor.fill('Floating window unsaved draft');
+    await win.getByRole('button',{name:'最小化',exact:true}).click();
+    await expect(win).toHaveAttribute('data-mode','minimized');
+    await expect(win.getByText('未保存',{exact:true})).toBeVisible();
+    await expect(editor).toHaveCount(0);
+    await win.getByRole('button',{name:'还原',exact:true}).click();
+    await expect(win).toHaveAttribute('data-mode','normal');
+    await expect(editor).toHaveValue('Floating window unsaved draft');
+
+    await win.getByRole('button',{name:'关闭',exact:true}).click();
+    await expect(win).toHaveCount(0);
+    await expect(page.getByText('笔记尚未保存',{exact:true})).toBeVisible();
+    await page.getByRole('button',{name:'打开整篇笔记（未保存）',exact:true}).click();
+    await expect(editor).toHaveValue('Floating window unsaved draft');
+
+    const stored=await page.evaluate(()=>window.localStorage.getItem('agidawn:reader-note-window'));
+    assert(stored,'window geometry should be stored');
+    assert(!stored.includes('Floating window unsaved draft'));
+    assert(!stored.includes('Saved float note'));
+    const parsed=JSON.parse(stored) as {x:number;y:number;width:number;height:number};
+    assert(Math.abs(parsed.width-afterResize.width)<=2&&Math.abs(parsed.height-afterResize.height)<=2);
+
+    const paragraph=page.getByRole('region',{name:'文章正文'}).locator('p').first();
+    await paragraph.evaluate(el=>{
+      const range=new Range();range.setStart(el.firstChild!,2);range.setEnd(el.firstChild!,10);
+      const sel=getSelection()!;sel.removeAllRanges();sel.addRange(range);
+    });
+    await expect(page.getByRole('group',{name:'选中文字操作'})).toBeVisible();
+
+    page.once('dialog',d=>d.accept());
+    await page.reload();
+    await page.getByRole('button',{name:'打开整篇笔记',exact:true}).click();
+    const persistedBox=(await win.boundingBox())!;
+    assert(Math.abs(persistedBox.x-afterResize.x)<=2&&Math.abs(persistedBox.y-afterResize.y)<=2);
+    assert(Math.abs(persistedBox.width-afterResize.width)<=2&&Math.abs(persistedBox.height-afterResize.height)<=2);
+
+    await context.clearCookies();
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await expect(win).toHaveCount(0);
+    assert(!(await page.content()).includes('Saved float note'));
+  }finally{await browser.close();await web?.stop();}
+});
+
+test('private library expands formatted whole notes inline, handles 401 expiry and opens editor via #note-editor',async()=>{
+  const browser=await chromium.launch();let web:WebServer|undefined,expireDetail=false;
+  const noteText='# 书库展开标题\n\n**加粗结论**\n\n- 要点 A';
+  try{
+    web=await startWebServer(fakeApi(async(url,res,req)=>{
+      if(url.pathname==='/api/site/categories')return {items:[{id:'uncategorized',name:'待分类'}]};
+      if(url.pathname==='/api/site/topics')return {topics:[]};
+      if(!url.pathname.startsWith('/api/admin/'))return;
+      if(expireDetail||!req.headers.cookie?.includes('testowner=1')){res.statusCode=401;return {};}
+      if(url.pathname==='/api/admin/me')return {name:'Owner',csrf:'test-csrf'};
+      if(url.pathname==='/api/admin/reader/views')return {items:[]};
+      if(url.pathname==='/api/admin/reader/library'){
+        return {
+          items:[{
+            id:'lib-note',title:'Library note article',source:'Source',withdrawn:false,category:null,topicSlugs:[],
+            classificationVersion:0,state:{articleId:'lib-note',starred:false,status:'reading',version:1,updatedAt:null},
+            note:{snippet:'书库展开标题 加粗结论',updatedAt:'2026-10-29T01:02:03Z'},
+            annotationCount:0,annotationUpdatedAt:null,matches:[],
+          }],
+          nextCursor:null,
+          filters:{sources:[{id:'source',name:'Source'}],categories:[{id:'uncategorized',name:'待分类'}],topics:[]},
+        };
+      }
+      if(url.pathname==='/api/admin/reader/articles/lib-note/snapshots')return {items:[]};
+      if(url.pathname==='/api/admin/reader/articles/lib-note'){
+        if(expireDetail){res.statusCode=401;return {};}
+        return {
+          article:{id:'lib-note',title:'Library note article',classificationVersion:0,category:null,topicSlugs:[]},
+          state:{articleId:'lib-note',starred:false,status:'reading',version:1,updatedAt:null},
+          note:{articleId:'lib-note',text:noteText,version:1,updatedAt:'2026-10-29T01:02:03Z'},
+          currentSnapshot:null,
+        };
+      }
+    }));
+    const context=await browser.newContext({viewport:{width:1280,height:800}});
+    await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);
+    const page=await context.newPage();
+    await visit(page,web.origin+'/admin/reader');
+    await expect(page.getByText('整篇笔记：书库展开标题 加粗结论',{exact:true})).toBeVisible();
+
+    const summary=page.locator('summary',{hasText:'展开整篇笔记'});
+    await summary.click();
+    await expect(page.locator('.reader-note h3',{hasText:'书库展开标题'})).toBeVisible();
+    await expect(page.locator('.reader-note strong',{hasText:'加粗结论'})).toBeVisible();
+    await expect(page.getByText('整篇笔记：书库展开标题 加粗结论',{exact:true})).toHaveCount(0);
+
+    await summary.click();
+    await expect(page.getByText('整篇笔记：书库展开标题 加粗结论',{exact:true})).toBeVisible();
+
+    await page.getByRole('link',{name:'编辑笔记',exact:true}).click();
+    await expect(page).toHaveURL(/\/admin\/reader\/articles\/lib-note#note-editor$/);
+    const win=page.getByRole('dialog',{name:'整篇笔记',exact:true});
+    const editor=win.getByRole('textbox',{name:'整篇笔记',exact:true});
+    await expect(editor).toHaveValue(noteText);
+    await expect(editor).toBeFocused();
+
+    await visit(page,web.origin+'/admin/reader');
+    await expect(page.getByRole('heading',{name:'私人书库',exact:true})).toBeVisible();
+    expireDetail=true;
+    await page.locator('summary',{hasText:'展开整篇笔记'}).click();
+    await expect(page).toHaveURL(/\/admin\/login/);
+    await expect(page.getByText('Library note article',{exact:true})).toHaveCount(0);
   }finally{await browser.close();await web?.stop();}
 });
