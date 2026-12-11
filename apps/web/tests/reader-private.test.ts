@@ -1174,7 +1174,16 @@ test('floating note window can move, resize, maximize, minimize, persist geometr
     await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);
     const page=await context.newPage();
     await visit(page,web.origin+'/items/float-ui');
-    await page.getByRole('button',{name:'打开整篇笔记',exact:true}).click();
+    await page.getByLabel('阅读设置',{exact:true}).click();
+    await page.getByRole('group',{name:'正文宽度'}).getByRole('radio',{name:'宽',exact:true}).check();
+    await page.keyboard.press('Escape');
+    const openNote=page.getByRole('button',{name:'打开整篇笔记',exact:true});
+    const bodyRight=await page.getByRole('region',{name:'文章正文'}).evaluate(el=>el.getBoundingClientRect().right);
+    for(const shortcut of [openNote,page.getByRole('button',{name:/本文划线与笔记/})]){
+      await expect(shortcut).toBeInViewport();
+      assert((await shortcut.boundingBox())!.x>=bodyRight,'note tools should stay outside the reading column');
+    }
+    await openNote.click();
     const win=page.getByRole('dialog',{name:'整篇笔记',exact:true});
     await expect(win).toHaveAttribute('data-mode','normal');
     await expect(win.locator('.reader-note h3',{hasText:'浮窗笔记'})).toBeVisible();

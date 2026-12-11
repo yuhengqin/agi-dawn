@@ -73,8 +73,6 @@
 .passage-compare h3 { font-size: 13px; color: var(--ink-3); }
 .passage-card, .passage-qr { display: block; margin-inline: auto; max-height: 53dvh; max-width: 100%; width: auto; object-fit: contain; }
 .passage-qr { width: 210px; image-rendering: pixelated; }
-.public-article-reading .floating-tools { align-items: flex-end; }
-.floating-tools .passage-shortcut { width: auto; gap: 6px; padding-inline: 12px; font-size: 13px; }
 .passage-feedback { position: fixed; inset: auto 0 24px; z-index: 60; text-align: center; pointer-events: none; }
 .passage-feedback span { display: inline-block; padding: 8px 16px; border-radius: var(--radius-control); background: var(--ink); color: var(--bg); box-shadow: var(--shadow-pop); font-size: 14px; }
 .passage-entries { display: grid; gap: 12px; font-size: 14px; }

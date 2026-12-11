@@ -82,6 +82,7 @@ function ItemReading({item}:{item:ReaderItemDetail&{bodyKey:string|null}}){const
             if(listReturn&&typeof listReturn.idx==='number'&&typeof currentIdx==='number'&&currentIdx>listReturn.idx){event.preventDefault();void navigate(listReturn.idx-currentIdx);}
           }}><IconArrowLeft size={15}/><span>返回列表</span></Link>
           {categoryName&&<span className="article-category-badge">{categoryName}</span>}
+          {item.topics.length>0&&<nav aria-label="所属主题" className="article-topics">{item.topics.map(topic=><Link key={topic.slug} data-search-content to={`/?${new URLSearchParams({topic:topic.slug})}`}>{topic.name}</Link>)}</nav>}
         </div>
         <h1 tabIndex={-1} className="article-title" data-search-content>{metadata?.title??item.title}</h1>
         <div className="article-meta"><div className="article-byline">
@@ -94,7 +95,6 @@ function ItemReading({item}:{item:ReaderItemDetail&{bodyKey:string|null}}){const
           </div>
         </div>
           <a href={item.links.original} target="_blank" rel="noreferrer" className="article-tool-link article-original-link text-accent">打开原文<IconExternal size={16}/></a>
-          {item.topics.length>0&&<nav aria-label="所属主题" className="article-topics">{item.topics.map(topic=><Link key={topic.slug} data-search-content to={`/?${new URLSearchParams({topic:topic.slug})}`}>{topic.name}</Link>)}</nav>}
         </div>
         {item.intro&&<p className="article-intro" data-search-content>{item.intro}</p>}
       </header>

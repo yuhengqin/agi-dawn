@@ -321,6 +321,36 @@ test("anonymous engagement accepts the SSH-forwarded origin and rejects cross-or
   }finally{await app.close();}
 });
 
+test('a second HTTPS origin for anonymous engagement requires the exact configured origin and original host',async()=>{
+  const {buildApp}=await import("../apps/api/src/app.ts"),{config}=await import("@agidawn/backend/config");
+  const app=await buildApp(),previous=config.engagementExtraOrigin,host='reader.example.org',origin='https://'+host;
+  try{
+    await sql`INSERT INTO sources(id,name,kind) VALUES('engagement-extra','HTTPS engagement','rss')`;
+    const {articleId:id}=await upsertMaterial({sourceId:'engagement-extra',title:'HTTPS engagement',url:'https://example.com/extra',bodyStatus:'pending',via:'fetch'});
+    const init=()=>app.inject({url:'/api/site/engagement?ids='+id,headers:{host}});
+    const write=(cookie:string,headers:Record<string,string>={},method:'POST'|'PUT'|'DELETE'='POST')=>app.inject({
+      url:'/api/site/items/'+id+(method==='POST'?'/view':'/like'),method,payload:{},
+      headers:{host,origin,cookie,'content-type':'application/json','sec-fetch-site':'same-origin',...headers},
+    });
+    assert.equal((await write(String((await init()).headers['set-cookie']).split(';')[0]!)).statusCode,403);
+    config.engagementExtraOrigin=origin;
+    const initial=await init(),cookie=String(initial.headers['set-cookie']).split(';')[0]!;
+    assert.ok(String(initial.headers['set-cookie']).includes('; Secure'));
+    const rejectedHeaders:Record<string,string>[]=[
+      {origin:'http://'+host},{origin:origin+':8443',host:host+':8443'},
+      {origin:origin+'.other.example',host:host+'.other.example'},
+      {host:'localhost:4040','x-forwarded-host':host,'x-forwarded-proto':'https'},
+      {'sec-fetch-site':'cross-site'},
+    ];
+    for(const headers of rejectedHeaders)assert.equal((await write(cookie,headers)).statusCode,403);
+    assert.equal((await write(cookie)).json().views,1);
+    assert.equal((await write(cookie,{},'PUT')).json().liked,true);
+    assert.equal((await write(cookie,{},'DELETE')).json().liked,false);
+    const site=new URL(config.siteUrl);
+    assert.equal((await write(cookie,{host:site.host,origin:site.origin})).statusCode,200);
+  }finally{config.engagementExtraOrigin=previous;await app.close();}
+});
+
 test('public search preserves 128-char keywords in snippets and centers multi-word hits past clamped summary lines',async()=>{
   const {installModules,serverModules}=await import('@agidawn/backend/modules'),{default:reader}=await import('../modules/reader/server.ts');
   const {matchRanges}=await import('@agidawn/contracts/search');

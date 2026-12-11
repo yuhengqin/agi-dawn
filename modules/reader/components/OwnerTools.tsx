@@ -123,8 +123,9 @@ export default function OwnerTools({articleId,libraryReturnSearch="",passages,cl
   const hasSavedNote=saved.note.text.trim().length>0;
   return <>{selectionTools}
     {passages?.actionHost&&createPortal(
-      <button type="button" className="floating-tool-button note-shortcut" aria-label={dirty?"打开整篇笔记（未保存）":"打开整篇笔记"} aria-haspopup="dialog" onClick={()=>openWindow(undefined,true)}>
-        <IconDoc size={17}/><span>整篇笔记</span>
+      <button type="button" className="floating-tool-button" title={dirty?"整篇笔记（未保存）":"整篇笔记"}
+        aria-label={dirty?"打开整篇笔记（未保存）":"打开整篇笔记"} aria-haspopup="dialog" onClick={()=>openWindow(undefined,true)}>
+        <IconDoc size={20}/>
       </button>,
       passages.actionHost,
     )}

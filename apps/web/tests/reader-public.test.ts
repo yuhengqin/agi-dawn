@@ -1520,6 +1520,32 @@ for(const engine of [chromium,webkit])test(`anonymous likes persist with failure
   }finally{releaseView?.();await browser.close();await web?.stop();}
 });
 
+test('a failed view stays in the article header and can be retried independently of likes',async()=>{
+  const article=itemDetail({id:'retry-view',title:'阅读统计重试',engagement:{views:3,likes:0}});
+  let views=0,liked=false;
+  const stats=()=>({id:article.id,views:3,likes:liked?1:0,liked});
+  const web=await startWebServer(fakeApi((url,res)=>{
+    if(url.pathname==='/api/site/items/'+article.id)return article;
+    if(url.pathname==='/api/site/engagement')return {items:[stats()]};
+    if(url.pathname.endsWith('/like')){liked=true;return stats();}
+    if(url.pathname.endsWith('/view')){
+      if(++views===1){res.statusCode=503;return {};}
+      return {...stats(),views:4};
+    }
+  }));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage();await visit(page,web.origin+'/items/'+article.id);
+    const header=page.locator('article header'),retry=header.getByRole('button',{name:'重试更新阅读数'});
+    await expect(retry).toBeVisible();await expect(header.getByText('阅读 3',{exact:true})).toBeVisible();
+    await header.getByRole('button',{name:'点赞',exact:true}).click();
+    await expect.poll(()=>liked).toBe(true);await expect(retry).toBeVisible();
+    await retry.press('Enter');await expect(header.getByText('阅读 4',{exact:true})).toBeVisible();
+    await expect(retry).toHaveCount(0);await expect(header.getByRole('button',{name:'取消点赞'})).toHaveText('1');
+    assert.equal(views,2);
+  }finally{await browser.close();await web.stop();}
+});
+
 test('simultaneous first tabs establish one anonymous browser identity',async()=>{
   const browser=await chromium.launch();let web:WebServer|undefined,minted=0,releaseFirst:(()=>void)|undefined;
   const article=feedItem({id:'two-tabs',title:'Two tabs'});

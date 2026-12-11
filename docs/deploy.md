@@ -291,6 +291,8 @@ node scripts/smoke.ts --base http://localhost:3000
 
 此分支是新站改造，`0100_reader_drop_*` 删除模型分析、翻译、评分、事件、报刊、精选推送、模型价格表及其专属列。历史迁移不改写，DDL不带CASCADE。**不能把这些迁移直接用于原运营库。** 本机原checkout与原数据保持独立；若要导入旧站数据，应另设计备份副本上的迁移，不属于当前升级路径。
 
-站内互动统计新增核心迁移 `0105_article_engagement.sql`，仅建表，不回填或删除已有数据。升级时完成备份后运行 `node --env-file=.env scripts/migrate.ts`，再运行 `npm run build -w @agidawn/web` 重建web并重启API/web；无需新增依赖或环境变量，依赖既有 `SESSION_SECRET` 与配置正确的 `SITE_URL`。SSH 本地端口转发可使用与 `SITE_URL` 相同协议、主机名的不同端口；互动写请求的 Origin 仍须与原始 Host（含端口）一致，不信任 `X-Forwarded-Host/Proto`。历史从统计启用后累计。文章详情进入前台时计一次，同一浏览器对同一篇文章30分钟内去重；计数不表示读完或独立人数。匿名点赞按同一浏览器同篇文章一票，可取消。公开收藏统计显示“—”，暂未开放；管理员私人收藏仍只对管理员可见。清除 Cookie 或更换浏览器无法把访问认作同一人。
+站内互动统计使用核心迁移 `0105_article_engagement.sql`，仅建表，不回填或删除已有数据。首次升级时完成备份后运行 `node --env-file=.env scripts/migrate.ts`，再运行 `npm run build -w @agidawn/web` 重建 web 并重启 API 和 web。需配置 `SESSION_SECRET` 与 `SITE_URL`。阅读数从启用统计后累计，文章详情进入前台时计一次，同一浏览器对同一篇文章 30 分钟内去重。该数字不表示读完或独立人数。匿名点赞按同一浏览器同篇文章一票，可取消。管理员私人收藏只对管理员可见。清除 Cookie 或更换浏览器无法把访问认作同一人。
+
+SSH 本地端口转发可使用与 `SITE_URL` 相同协议、主机名的不同端口。若还通过另一个已授权的 HTTPS 入口访问同一站点，可在 API 环境中设置 `ENGAGEMENT_EXTRA_ORIGIN=https://reader.example.org`，然后重启 API。只填一个浏览器来源，使用小写主机名，保留非默认端口，不含路径和末尾斜杠。该入口仅限阅读计数与匿名点赞，协议、主机和端口均须匹配，签发的匿名 Cookie 带 `Secure`。所有入口的写请求都要求 Origin 和原始 Host（含端口）一致，代理须保留 Host，不采信 `X-Forwarded-Host/Proto`。清空该变量并重启 API 即可关闭额外入口，无需迁移。此项不改变生成链接的地址、管理员权限或全文许可。
 
 更新前完成配套备份，停止worker，安装锁定依赖并迁移/构建，启动API/web/worker，再运行 smoke。失败时使用旧代码与其对应的完整备份组恢复到新库/目录；不要在已删列的新schema上直接运行旧版代码。生产服务不通过修改迁移账本回退。

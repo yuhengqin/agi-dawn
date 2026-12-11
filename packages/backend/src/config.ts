@@ -41,6 +41,7 @@ export const config = {
   apiPort: int("API_PORT", 3001),
   // Every generated absolute link uses this address, whatever Host a request arrives with.
   siteUrl: str("SITE_URL", SITE.defaultUrl).replace(/\/+$/, ""),
+  engagementExtraOrigin: env.ENGAGEMENT_EXTRA_ORIGIN || null,
   egressProxyUrl: env.EGRESS_PROXY_URL || null,
   curlPython: env.CURL_CFFI_PYTHON || path.join(REPO_ROOT, ".data/curl-cffi/bin/python"),
   allowPrivateNetworkFetch: bool("ALLOW_PRIVATE_NETWORK_FETCH", false),

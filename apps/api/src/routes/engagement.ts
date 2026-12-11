@@ -9,9 +9,10 @@ import {siteHandler} from "../http/site-handler.ts";
 function sameOrigin(req:FastifyRequest):boolean{
   try{
     const origin=new URL(req.headers.origin??''),site=new URL(config.siteUrl);
-    // SSH forwarding changes the browser's port; the web proxy preserves its original Host.
-    return req.headers.origin===origin.origin&&origin.protocol===site.protocol&&origin.hostname===site.hostname
-      &&origin.host===req.headers.host&&req.headers['sec-fetch-site']!=='cross-site';
+    if(req.headers.origin!==origin.origin||origin.host!==req.headers.host||req.headers['sec-fetch-site']==='cross-site')return false;
+    // Only the primary site supports port changes for SSH forwarding.
+    return (origin.protocol===site.protocol&&origin.hostname===site.hostname)
+      ||(origin.protocol==='https:'&&origin.origin===config.engagementExtraOrigin);
   }catch{return false;}
 }
 
@@ -21,7 +22,11 @@ export function registerEngagement(app:FastifyInstance){
     const query=looseQuery(req),ids=[...new Set((query.ids??'').split(','))];
     if(Object.keys(query).some(k=>k!=='ids')||ids.length>100||ids.some(id=>!/^[-\w]{1,80}$/.test(id)))throw new QueryError('invalid article ids');
     let token=parseCookies(req.headers.cookie)[VISITOR_COOKIE],visitor=visitorHash(token);
-    if(!visitor){token=newVisitor();visitor=visitorHash(token)!;reply.header('Set-Cookie',cookie(VISITOR_COOKIE,token,365*86400,new URL(config.siteUrl).protocol==='https:'));}
+    if(!visitor){
+      token=newVisitor();visitor=visitorHash(token)!;
+      const secure=new URL(config.siteUrl).protocol==='https:'||config.engagementExtraOrigin===`https://${req.headers.host}`;
+      reply.header('Set-Cookie',cookie(VISITOR_COOKIE,token,365*86400,secure));
+    }
     return {items:await loadEngagement(ids,visitor)};
   }));
   for(const [method,path,action] of [['POST','view','view'],['PUT','like','like'],['DELETE','like','unlike']] as const){

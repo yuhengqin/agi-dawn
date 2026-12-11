@@ -20,7 +20,6 @@
   background: transparent;
 }
 
-.floating-tools .note-shortcut { width: auto; gap: 6px; padding-inline: 12px; font-size: 13px; }
 .note-floating-trigger {
   position: fixed; right: 24px; bottom: 24px; z-index: 50;
   display: inline-flex; align-items: center; gap: 6px;

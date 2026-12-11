@@ -132,9 +132,9 @@ export default function PassageTools({body,actionHost,bodyKey,title,credit,base,
   useEffect(()=>{onDirtyChange(dirty);return ()=>onDirtyChange(false);},[dirty,onDirtyChange]);
   const disabled=busy||checking||loading;
   return <>
-    {owner&&!checking&&actionHost&&createPortal(<button type="button" className="floating-tool-button passage-shortcut"
+    {owner&&!checking&&actionHost&&createPortal(<button type="button" className="floating-tool-button" title="划线与笔记"
       aria-label={`本文划线与笔记（${visible.length}）`} aria-haspopup="dialog" onClick={()=>{clear();setPanel({kind:'list'});}}>
-      <IconMessage size={17}/><span>划线与笔记</span></button>,actionHost)}
+      <IconMessage size={20}/></button>,actionHost)}
     {owner&&!checking&&<div role="status" aria-live="polite" aria-atomic="true" className="passage-feedback">
       {feedback&&!panel&&<span>{feedback.text}</span>}</div>}
     {noteAnchors.map(({id,host})=>{
