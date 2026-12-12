@@ -7,6 +7,7 @@ export interface ReaderState {
   updatedAt: string | null;
   version: number;
 }
+export interface ReadArticles {read:string[]}
 export interface ReaderNote {
   articleId: string;
   text: string;

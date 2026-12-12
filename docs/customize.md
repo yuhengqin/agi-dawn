@@ -4,7 +4,7 @@
 
 `SITE.contactEmail` 控制 404 页的邮件联系入口，设为 `null` 时隐藏该行；更改后重新构建并重启 web。
 
-`ARTICLE_FOOTER.hideActionsForSources` 按稳定来源 ID 隐藏普通文章文末的来源、原文入口与点赞一行，当前为 `geoffrey-huntley`。页首信息、文末主题、继续阅读和私人阅读区保持；更改后重新构建并重启 web。
+`ARTICLE_FOOTER.hideActionsForSources` 按稳定来源 ID 隐藏普通文章文末的来源、原文入口与点赞一行，当前为 `geoffrey-huntley`。页首信息、文末主题、推荐阅读、引用和私人阅读区保持；更改后重新构建并重启 web。
 
 ## 界面配色
 

@@ -2,7 +2,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { READER_TOPIC_FILTERS,type ReaderListQuery,type ReaderTopicQuery } from "@agidawn/contracts/site";
 import { loadItemDetail } from "@agidawn/backend/publication/detail";
-import { discussions,referenceEvidence } from "@agidawn/backend/publication/references";
+import { discussions,linkPreview,referenceEvidence } from "@agidawn/backend/publication/references";
 import { loadReaderList, ReaderQueryError } from "@agidawn/backend/publication/pool";
 import { loadPublicSources } from "@agidawn/backend/publication/sources";
 import {listCategories} from "@agidawn/backend/publication/categories";
@@ -44,6 +44,11 @@ export function registerSite(app:FastifyInstance) {
     const {id,target}=req.params as {id:string;target:string};
     const evidence=[id,target].every(value=>/^[\w-]{1,80}$/.test(value))?await referenceEvidence(id,target):null;
     return evidence??sendProblem(req,reply,{status:404,code:"not_found",detail:"reference not found"});
+  }));
+  app.get("/api/site/items/:id/preview/:key",siteHandler(async(req,reply)=>{
+    const {id,key}=req.params as {id:string;key:string};
+    const result=/^[\w-]{1,80}$/.test(id)&&/^[a-f0-9]{64}$/.test(key)?await linkPreview(id,key):null;
+    return result??sendProblem(req,reply,{status:404,code:"not_found",detail:"linked article not found"});
   }));
   app.get("/api/site/items/:id/discussions",siteHandler(async(req,reply)=>{
     const {id}=req.params as {id:string};

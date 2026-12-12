@@ -3,7 +3,7 @@ import {Link,useLocation,useNavigationType} from 'react-router';
 import type {Discussion,ReaderItemDetail,ReferenceArticle,ReferenceContext,ReferenceEvidence} from '@agidawn/contracts/site';
 import {IconChevronDown} from '../../components/icons';
 import {readerDate} from '../../lib/format';
-import {RelatedArticles} from './RelatedArticles';
+import {RelatedArticles,Timeline} from './RelatedArticles';
 
 type Group='outgoing'|'incoming'|'discussions';
 type ListReturn={to:string;idx?:number}|null;
@@ -31,7 +31,7 @@ function useEvidence<T>(url:string|null){
 
 export function CitationLocation({item,body}:{item:ReaderItemDetail;body:RefObject<HTMLDivElement|null>}){
   const location=useLocation(),navigation=useNavigationType();
-  const restoring=navigation==='POP'&&typeof window!=='undefined'&&!!window.history.state?.articleReturn;
+  const restoring=navigation==='POP'&&typeof window!=='undefined'&&!!(window.history.state?.articleReturn||window.history.state?.recommendationReturn);
   const match=/^#cite-([\w-]{1,80})\.([a-f0-9]{64})$/.exec(location.hash);
   const target=restoring?undefined:match?.[1],key=match?.[2];
   const {data,status,pending}=useEvidence<ReferenceEvidence>(target?path(item.id,target):null);
@@ -85,11 +85,11 @@ function Credit({article}:{article:ReferenceArticle}){
   </div>;
 }
 
-function Contexts({from,to,state}:{from:string;to:string;state:unknown}){
+function Contexts({from,to,state,direction}:{from:string;to:string;state:unknown;direction?:string}){
   const {data,status}=useEvidence<ReferenceEvidence>(path(from,to));
   if(!data)return status;
   return <div className="article-quotes">
-    <p>原文摘录 · {data.contexts.length} 处</p>
+    <p>{direction&&direction+' · '}原文摘录 · {data.contexts.length} 处</p>
     {data.contexts.map((context,i)=><Quote key={context.key} {...{context,from,to,state}}
       label={data.contexts.length>1?'定位第 '+(i+1)+' 处引用':'定位引用处'}/>)}
   </div>;
@@ -119,7 +119,7 @@ function DiscussionRow({lead,id,state,open,onToggle}:{lead:Discussion;id:string;
 
 type ReturnPoint={group:Group;expanded:string|null;limit:number;href:string};
 
-export function ArticleConnections({item,listReturn}:{item:ReaderItemDetail;listReturn:ListReturn}){
+export function ArticleConnections({item,listReturn,read}:{item:ReaderItemDetail;listReturn:ListReturn;read:string[]|null|undefined}){
   const id=useId(),location=useLocation(),navigation=useNavigationType();
   const [group,setGroup]=useState<Group|null>(null),[expanded,setExpanded]=useState<string|null>(null);
   const [chronological,setChronological]=useState(false);
@@ -129,15 +129,18 @@ export function ArticleConnections({item,listReturn}:{item:ReaderItemDetail;list
   const state=listReturn?{returnToList:listReturn}:undefined;
   const refs=item.references;
   const {data,status}=useEvidence<{items:Discussion[]}>(group==='discussions'?'/api/site/items/'+item.id+'/discussions':null);
-  const recommendations=data?item.related.filter(row=>!data.items.some(lead=>row.id===lead.article.id)):item.related;
+  const outgoing=new Set(refs.outgoing.map(row=>row.id)),incoming=new Set(refs.incoming.map(row=>row.id));
+  const count=new Set([...outgoing,...incoming]).size;
+  const timelineCount=new Set([...outgoing,...incoming,...item.related.map(row=>row.id)]).size;
+  const citations=group==='outgoing'||group==='incoming';
   const rows=group&&group!=='discussions'?refs[group]:[];
   useEffect(()=>{
-    if(!refs)return;
+    if(navigation==='POP'&&history.state?.recommendationReturn){setGroup(null);return;}
     const point:ReturnPoint|undefined=navigation==='POP'?window.history.state?.articleReturn:undefined;
     const [requested,...suffix]=location.hash.slice(1).split('.');
     const articleId=point?point.expanded:suffix.length?suffix.join('.'):undefined;
     const open=point?.group??(requested==='incoming'||requested==='outgoing'||requested==='discussions'?requested:null);
-    if(!open){setGroup(null);return;}
+    if(!open){setGroup(null);setChronological(navigation==='POP'&&!!history.state?.timelineReturn);return;}
     const index=open==='discussions'?-1:refs[open].findIndex(row=>row.id===articleId);
     const missing=open!=='discussions'&&articleId!=null&&index<0;
     setUnavailable(missing);
@@ -155,30 +158,43 @@ export function ArticleConnections({item,listReturn}:{item:ReaderItemDetail;list
       link.focus({preventScroll:true});link.scrollIntoView({block:'center',behavior:'instant'});return true;
     };
     const observer=new MutationObserver(()=>{if(restore()||root.querySelector('[role=alert]'))observer.disconnect();});
-    if(!restore())observer.observe(root,{childList:true,subtree:true});
+    if(!restore())observer.observe(root,{childList:true,subtree:true,attributes:true,attributeFilter:['aria-expanded']});
     const cancel=()=>observer.disconnect();
     window.addEventListener('pointerdown',cancel);window.addEventListener('keydown',cancel);
     return ()=>{cancel();window.removeEventListener('pointerdown',cancel);window.removeEventListener('keydown',cancel);};
   },[location.key,location.hash,navigation,refs]);
-  return <>
-    {refs&&<section ref={section} className="article-connections" aria-label="文章联系" tabIndex={-1}
-      onClickCapture={event=>{
-        const link=event.target instanceof Element&&event.target.closest('a');
-        if(!link||!group||event.button||event.ctrlKey||event.shiftKey||event.altKey||event.metaKey)return;
-        const point={group,expanded,limit,href:link.getAttribute('href')};
-        history.replaceState({...history.state,articleReturn:point},'');
-      }}>
+  function show(name:Group|null){
+    setUnavailable(false);setChronological(false);setGroup(name);setLimit(6);
+    setExpanded(!name||name==='discussions'?null:refs[name][0]?.id??null);
+  }
+  return <div className="article-connections">
+    {!!item.related.length&&<RelatedArticles {...{item,listReturn,read}} quotes={other=><>
+      {outgoing.has(other)&&<Contexts from={item.id} to={other} state={state} direction={labels.outgoing}/>}
+      {incoming.has(other)&&<Contexts from={other} to={item.id} state={state} direction={labels.incoming}/>}
+    </>}/>}
+    <section ref={section} aria-label="文章联系" tabIndex={-1} onClickCapture={event=>{
+      const link=event.target instanceof Element&&event.target.closest('a');
+      if(!link||event.button||event.ctrlKey||event.shiftKey||event.altKey||event.metaKey)return;
+      const point=group?{group,expanded,limit,href:link.getAttribute('href')}:null;
+      history.replaceState({...history.state,articleReturn:point,timelineReturn:chronological,recommendationReturn:null},'');
+    }}>
       <div className="article-connection-controls">
-        {(['outgoing','incoming','discussions'] as const).map(name=><button key={name} type="button" data-group={name}
-          aria-expanded={group===name} aria-controls={id} onClick={()=>{
-            setUnavailable(false);setChronological(false);setGroup(group===name?null:name);setLimit(6);
-            setExpanded(name==='discussions'?null:refs[name][0]?.id??null);
-          }}>
-          {labels[name]}{name!=='discussions'&&<span>{refs[name].length}<span className="sr-only"> 篇</span></span>}
-          <IconChevronDown size={14}/>
-        </button>)}
+        {(!!count||citations)&&<button type="button" aria-expanded={citations} aria-controls={id}
+          onClick={()=>show(citations?null:outgoing.size?'outgoing':'incoming')}>
+          {citations?'收起引用':'查看全部引用'}（{count} 篇）<IconChevronDown size={14}/>
+        </button>}
+        <button type="button" data-group="discussions" aria-expanded={group==='discussions'} aria-controls={id}
+          onClick={()=>show(group==='discussions'?null:'discussions')}>相关讨论<IconChevronDown size={14}/></button>
+        {timelineCount>0&&<button type="button" aria-expanded={chronological} aria-controls={id}
+          onClick={()=>{setGroup(null);setChronological(!chronological);}}>按时间查看<IconChevronDown size={14}/></button>}
       </div>
-      <div id={id} hidden={!group}>
+      <div id={id} hidden={!group&&!chronological}>
+        {citations&&<div className="article-directions">
+          {(['outgoing','incoming'] as const).map(name=><button key={name} type="button" data-group={name}
+            aria-pressed={group===name} onClick={()=>show(name)}>{labels[name]} {refs[name].length} 篇</button>)}
+          <span>互引文章在总数中只计一次</span>
+        </div>}
+        {chronological&&<Timeline item={item} listReturn={listReturn}/>}
         {group==='discussions'?<>
           <p>按时间从新到旧，最多列出 10 篇有共同引用或明确提及本文标题的文章。</p>
           {status}
@@ -193,7 +209,7 @@ export function ArticleConnections({item,listReturn}:{item:ReaderItemDetail;list
             :!rows.length&&<p>{group==='outgoing'?'当前可读原文中没有指向其他站内文章的链接。':'暂未找到链接到本文的公开原文。'}</p>}
           <ol>{rows.slice(0,limit).map(article=>{
             const open=expanded===article.id;
-            const mutual=refs[group==='outgoing'?'incoming':'outgoing'].some(entry=>entry.id===article.id);
+            const mutual=outgoing.has(article.id)&&incoming.has(article.id);
             return <li key={article.id}>
               <div className="article-reference-row">
                 <div>
@@ -214,8 +230,6 @@ export function ArticleConnections({item,listReturn}:{item:ReaderItemDetail;list
           }}>显示更多（余 {rows.length-limit} 篇）</button>}
         </>}
       </div>
-    </section>}
-    <RelatedArticles item={{...item,related:recommendations}} listReturn={listReturn} chronological={chronological}
-      onToggle={()=>{setGroup(null);setChronological(value=>!value);}}/>
-  </>;
+    </section>
+  </div>;
 }

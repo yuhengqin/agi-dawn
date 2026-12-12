@@ -1,18 +1,18 @@
 import {lazy,Suspense,useEffect,useLayoutEffect,useRef,useState} from "react";
 import {createPortal} from "react-dom";
-import type {ArticlePassages} from '@agidawn/web/modules';
+import type {ArticlePassages,RecommendationStatus} from '@agidawn/web/modules';
 import {Link,useBlocker,useLocation} from "react-router";
 import {IconDoc} from "../../../apps/web/app/components/icons.tsx";
 import {onDownloadDeparture} from "./download-departure.ts";
 import {OwnerRequestError,hasOwnerSession,OWNER_SESSION_ENDED,ownerRequest,ownerDownload} from "../client.ts";
-import type {ReaderState,ReaderNote,PersonalReading} from "../contracts.ts";
+import type {ReaderState,ReaderNote,PersonalReading,ReadArticles} from "../contracts.ts";
 import {withLibrarySearch} from "../library-navigation.ts";
 import NoteWindow,{type NoteWindowMode} from "./NoteWindow.tsx";
 import "./notes.css";
 const button="min-h-11 rounded-control border border-line px-4 text-sm hover:bg-bg-sunk disabled:opacity-50";
 const PassageTools=lazy(()=>import('./PassageTools.tsx'));
 const NoteMarkdown=lazy(()=>import('./NoteMarkdown.tsx'));
-export default function OwnerTools({articleId,initial,libraryReturnSearch="",passages,classificationDirty=false}:{articleId:string;initial?:PersonalReading;libraryReturnSearch?:string;passages?:ArticlePassages;classificationDirty?:boolean}) {
+export default function OwnerTools({articleId,initial,libraryReturnSearch="",passages,recommendations,classificationDirty=false}:{articleId:string;initial?:PersonalReading;libraryReturnSearch?:string;passages?:ArticlePassages;recommendations?:RecommendationStatus;classificationDirty?:boolean}) {
   const [saved,setSaved]=useState<{state:ReaderState;note:ReaderNote}|null>(null),[draft,setDraft]=useState(""),[message,setMessage]=useState(""),[error,setError]=useState("");
   const [checking,setChecking]=useState(true),[busy,setBusy]=useState(false),[serverNote,setServerNote]=useState<string|null>(null);
   const [passageDirty,setPassageDirty]=useState(false);
@@ -60,6 +60,18 @@ export default function OwnerTools({articleId,initial,libraryReturnSearch="",pas
     window.addEventListener("focus",verify);window.addEventListener("pageshow",verify);document.addEventListener("visibilitychange",verify);
     return()=>{active=false;abort.abort();window.removeEventListener(OWNER_SESSION_ENDED,expired);window.removeEventListener("focus",verify);window.removeEventListener("pageshow",verify);document.removeEventListener("visibilitychange",verify);};
   },[base]);
+  const ids=recommendations?.ids,updateRead=recommendations?.update,authenticated=!!saved;
+  useLayoutEffect(()=>{
+    if(!ids||!updateRead)return;
+    if(checking||!authenticated){updateRead(checking?undefined:null);return;}
+    const abort=new AbortController();
+    const ended=()=>{abort.abort();updateRead(null);};
+    window.addEventListener(OWNER_SESSION_ENDED,ended);
+    void ownerRequest<ReadArticles>('/api/admin/reader/read-status?'+new URLSearchParams({ids}),'GET',undefined,{signal:abort.signal})
+      .then(result=>{if(!abort.signal.aborted)updateRead(result.read);})
+      .catch(()=>{if(!abort.signal.aborted)updateRead(null);});
+    return ()=>{abort.abort();window.removeEventListener(OWNER_SESSION_ENDED,ended);};
+  },[ids,updateRead,checking,authenticated]);
   useEffect(()=>{
     if(!saved||checking)return;
     if(location.hash==="#note-editor"&&hashHandled.current!==articleId+":"+location.key){

@@ -216,35 +216,39 @@ test('article like controls share pending requests and recover together after a 
   }finally{release();await browser.close();await web?.stop();}
 });
 
-test('continued reading explains each link and puts the current article in a keyboard-accessible chronology',async()=>{
+function recommendation(id:string,title:string,rankGroup=1){
+  return {id,title,source:'阅读来源',publishedAt:'2026-10-05T00:00:00Z',discoveredAt:'2026-10-06T00:00:00Z',readingMinutes:4,rankGroup};
+}
+
+test('recommendations show only title and reading metadata with a separate chronology',async()=>{
   const item=itemDetail({id:'current',title:'当前文章',publishedAt:'2026-10-04T04:00:00Z',related:[
-    {...feedItem({id:'later',title:'后续讨论',publishedAt:'2026-10-05T00:00:00Z'}),relation:{kind:'source'}},
-    {...feedItem({id:'prior',title:'更早的研究',publishedAt:'2026-10-01T00:00:00Z'}),relation:{kind:'tag',label:'工程'}},
-    {...feedItem({id:'other',title:'相关实验',publishedAt:null,discoveredAt:'2026-10-06T00:00:00Z'}),relation:{kind:'topic',label:'模型评测'}},
+    recommendation('later','后续讨论'),
+    {...recommendation('prior','更早的研究'),publishedAt:'2026-10-01T00:00:00Z'},
+    {...recommendation('other','相关实验'),publishedAt:null},
   ]});
   const web=await startWebServer(fakeApi(url=>url.pathname==='/api/site/items/current'?item:undefined));
   const browser=await chromium.launch();
   try{
     const page=await browser.newPage({viewport:{width:1360,height:820}});
     await visit(page,web.origin+'/items/current');
-    const region=page.getByRole('region',{name:'继续阅读'}),rows=region.getByRole('listitem');
-    await expect(rows).toHaveCount(3);
-    await expect(region.getByRole('link',{name:'后续讨论'})).toHaveAccessibleDescription(/同一来源/);
-    await expect(region.getByRole('link',{name:'更早的研究'})).toHaveAccessibleDescription(/共同标签 · 工程/);
-    await expect(region.getByRole('link',{name:'相关实验'})).toHaveAccessibleDescription(/共同主题 · 模型评测.*收录于/);
-    const toggle=region.getByRole('button',{name:'按时间查看'});
-    await toggle.focus();await page.keyboard.press('Enter');
+    const region=page.getByRole('region',{name:'推荐阅读'});
+    await expect(region.getByRole('listitem')).toHaveCount(3);
+    await expect(region).not.toContainText(/共同主题|同一来源|共同标签|固定摘要/);
+    await expect(region.getByRole('link',{name:'相关实验'})).toHaveAccessibleDescription(/阅读来源.*收录于.*约 4 分钟/);
+    const toggle=page.getByRole('button',{name:'按时间查看'});
+    await toggle.press('Enter');
+    const rows=page.getByRole('region',{name:'关联时间线'}).getByRole('listitem');
     await expect(rows).toHaveCount(4);
     await expect(rows.nth(0)).toContainText('更早的研究');await expect(rows.nth(1)).toContainText('正在阅读');
     await expect(rows.nth(2)).toContainText('后续讨论');await expect(rows.nth(3)).toContainText('收录于');
-    await toggle.click();await expect(rows.first()).toContainText('后续讨论');
+    await toggle.click();await expect(rows).toHaveCount(0);
   }finally{await browser.close();await web.stop();}
 });
 
 test('desktop reading improvements expose search evidence, immediate presets and an article footer',async()=>{
   const browser=await chromium.launch();let web:WebServer|undefined;
   const item=feedItem({id:'experience',title:'Agent cost guide',readingMinutes:4,matches:[{field:'body',language:'translation',snippet:'The cost of each task is visible here.'}],bodyState:{status:'partial',bodyRevision:1,refreshPending:false,issues:[{kind:'missing-figure',message:'部分图表未保存，请查看原文。'}]}});
-  const article=itemDetail({...item,body:{html:'<h2 id="sec-1">Section</h2><p>Readable article.</p>',outline:[{id:'sec-1',text:'Section',level:2}],language:'translation',contentLanguage:'zh',complete:true,readingMinutes:4},intro:null,related:[feedItem({id:'related',title:'Another useful article'})]});
+  const article=itemDetail({...item,body:{html:'<h2 id="sec-1">Section</h2><p>Readable article.</p>',outline:[{id:'sec-1',text:'Section',level:2}],language:'translation',contentLanguage:'zh',complete:true,readingMinutes:4},intro:null,related:[recommendation('related','Another useful article')]});
   try{
     web=await startWebServer(fakeApi(url=>{
       if(url.pathname==='/api/site/articles')return readerPage([item],url);
@@ -279,7 +283,7 @@ test('desktop reading improvements expose search evidence, immediate presets and
 test('Geoffrey Huntley articles omit repeated footer actions while keeping the header and further reading',async()=>{
   const browser=await chromium.launch();let web:WebServer|undefined;
   const article=itemDetail({id:'huntley-footer',title:'Huntley article',source:{id:'geoffrey-huntley',name:'Geoffrey Huntley'},author:'Geoffrey Huntley',
-    topics:[{slug:'mcp',name:'MCP'}],related:[feedItem({id:'related',title:'Another useful article'})]});
+    topics:[{slug:'mcp',name:'MCP'}],related:[recommendation('related','Another useful article')]});
   try{
     web=await startWebServer(fakeApi(url=>{
       if(url.pathname==='/api/site/items/huntley-footer')return article;
@@ -2460,7 +2464,7 @@ test('desktop reading polish covers Go highlighting, no-body summary UX, search 
     id:'go-article',title:'Using Claude with Go',metadataTranslation:{title:'用 Claude 写 Go',summary:'Claude 协助 Go 调试。'},category:'coding',
     translation:{bodyHtml:`<p>第一处 Claude 与 <a href="https://example.org/ref">参考</a>。</p><pre><code class="language-go">package main\nfunc main() { println("Claude") }\n</code></pre><figure><img src="${picture}" alt="Go diagram" width="1600" height="900"><figcaption>图 1 架构图</figcaption></figure>`,outline:[],complete:true},
     matches:[{field:'title',language:'translation',snippet:'用 Claude 写 Go'},{field:'title',language:'original',snippet:'Using Claude with Go'},{field:'body',language:'translation',snippet:'第一处 Claude'}],
-    related:[feedItem({id:'rel-1',title:'Related Go post',readingMinutes:6})],
+    related:[{...recommendation('rel-1','Related Go post'),readingMinutes:6}],
   });
   const summaryOnly=itemDetail({
     id:'summary-only',title:'Summary only item',summary:'仅有摘要。',intro:'仅有摘要。',bodyHtml:null,readingMinutes:null,
@@ -2572,7 +2576,7 @@ test('re-fix regressions: return-to-list across related reads, continuous wheel 
     id:'article-a',title:'Claude Guide',metadataTranslation:{title:'用 Claude 构建系统',summary:'中文摘要未提及另一语言。'},
     outline:Array.from({length:40},(_,i)=>({id:`sec-${i}`,text:`Section ${i}`,level:2})),
     translation:{bodyHtml:longBody,outline:Array.from({length:40},(_,i)=>({id:`sec-${i}`,text:`Section ${i}`,level:2})),complete:true},
-    related:[feedItem({id:'article-b',title:'Article B'})],
+    related:[recommendation('article-b','Article B')],
   });
   const articleB=itemDetail({id:'article-b',title:'Article B',bodyHtml:'<p>Article B content.</p>'});
   const mathArticle=itemDetail({id:'math-article',title:'Math Article',bodyHtml:'<p>Formula: <span data-reader-math="katex"><span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="mord">x</span></span></span></span></span></p>'});
@@ -2832,12 +2836,13 @@ test('article references are lazy, reversible and resolve individual original li
     await visit(page,web.origin+'/items/second');
     const section=page.getByRole('region',{name:'文章联系'});
     const incoming=section.getByRole('button',{name:/引用本文.*1/});
-    await expect(incoming).toBeVisible();assert.equal(calls,0);
-    const timeline=page.getByRole('region',{name:'继续阅读'}),toggle=timeline.getByRole('button',{name:'按时间查看'});
+    await expect(incoming).toHaveCount(0);assert.equal(calls,0);
+    const timeline=page.getByRole('region',{name:'关联时间线'}),toggle=section.getByRole('button',{name:'按时间查看'});
     await toggle.click();
     await expect(timeline.getByRole('listitem')).toHaveCount(3);
     await expect(timeline.getByRole('link',{name:first.title})).toHaveAccessibleDescription(/相互引用/);
     await toggle.click();
+    await section.getByRole('button',{name:/查看全部引用.*2/}).click();
     await incoming.focus();await page.keyboard.press('Enter');
     await section.getByRole('button',{name:'重试'}).click();
     await expect(section).toContainText('相互引用');
@@ -2857,7 +2862,7 @@ test('article references are lazy, reversible and resolve individual original li
     await expect(section).toContainText('谈到被引文章的方法。');
     await visit(page,web.origin+'/items/first');
     await page.getByRole('button',{name:'逐段对照'}).click();
-    await section.getByRole('button',{name:/本文引用/}).click();
+    await section.getByRole('button',{name:/查看全部引用/}).click();
     await jump.click();await expect(link).toBeFocused();await expect(link).toBeInViewport();
     await expect(body.getByText('Compare two here.')).toBeVisible();
     await page.goBack();await expect(jump).toBeInViewport();
@@ -2896,7 +2901,230 @@ test('a missing reference in a group deep link never opens or requests a differe
     await visit(page,web.origin+'/items/current#incoming');
     await expect(group.getByRole('blockquote')).toHaveText('This is a link.');
     assert.deepEqual(requests,['/api/site/items/existing/references/current']);
-    await group.getByRole('button',{name:/引用本文/}).click();
-    await expect(page.getByRole('button',{name:'按时间查看'})).toHaveCount(0);
+    await group.getByRole('button',{name:/收起引用.*1/}).click();
+    await expect(group.getByRole('button',{name:'按时间查看'})).toBeVisible();
+  }finally{await browser.close();await web.stop();}
+});
+
+test('recommendation limits, inline citations and the expanded return position work independently of complete references',async()=>{
+  const rows=Array.from({length:13},(_,i)=>recommendation('dest'+i,'目标文章 '+i,Math.floor(i/3)));
+  const web=await startWebServer(fakeApi(url=>{
+    const id=url.pathname.split('/')[4]!;
+    if(url.pathname.endsWith('/references/dest6'))return {contexts:[{key:'a'.repeat(64),anchor:'visible link',before:'See ',after:'.',fragment:''}]};
+    if(url.pathname.includes('/references/'))return;
+    if(url.pathname.startsWith('/api/site/items/dest'))return itemDetail({id,title:'下一篇'});
+    if(url.pathname.startsWith('/api/site/items/count'))return itemDetail({id,title:'数量测试',bodyHtml:'<p>Long reading test.</p>'.repeat(50),
+      related:rows.slice(0,Number(id.slice(5))),references:{positions:{},outgoing:rows,incoming:rows.slice(0,1)}});
+  }));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage({viewport:{width:1280,height:720},reducedMotion:'reduce'});
+    const group=page.getByRole('region',{name:'推荐阅读'}),items=group.getByRole('listitem');
+    const extra=group.getByRole('button',{name:/更多推荐/});
+    for(const n of [0,1,4,5,6,9,10,13]){
+      await visit(page,web.origin+'/items/count'+n);
+      await expect(group).toHaveCount(n?1:0);
+      await expect(page.getByRole('button',{name:/查看全部引用.*13/})).toBeVisible();
+      await expect(items).toHaveCount(Math.min(n,5));
+      await expect(extra).toHaveCount(n>5?1:0);
+      if(n<=5)continue;
+      await expect(extra).toHaveText('更多推荐（'+(Math.min(n,10)-5)+'）');
+      await extra.press('Enter');
+      await expect(items).toHaveCount(Math.min(n,10));
+      await expect(items.nth(5).getByRole('link')).toBeFocused();
+      if(n===13)break;
+      const collapse=group.getByRole('button',{name:'收起推荐'});
+      await collapse.press('Enter');await expect(items).toHaveCount(5);await expect(extra).toBeFocused();
+    }
+    const seventh=items.nth(6);
+    await seventh.getByRole('button',{name:/查看引文/}).click();
+    await expect(seventh.getByRole('blockquote')).toHaveText('See visible link.');
+    const next=seventh.getByRole('link',{name:'目标文章 6'});
+    await next.evaluate(link=>link.scrollIntoView({block:'center'}));
+    const before=await next.evaluate(link=>link.getBoundingClientRect().top);
+    await next.press('Enter');await expect(page).toHaveURL(/items\/dest6$/);await page.goBack();
+    await expect(items).toHaveCount(10);await expect(next).toBeFocused();
+    await expect(seventh.getByRole('blockquote')).toHaveText('See visible link.');
+    await expect.poll(()=>next.evaluate(link=>link.getBoundingClientRect().top).then(y=>Math.abs(y-before))).toBeLessThan(8);
+    await page.getByRole('button',{name:/查看全部引用/}).click();
+    const full=page.getByRole('region',{name:'文章联系'});
+    await full.getByRole('button',{name:/显示更多/}).click();await full.getByRole('button',{name:/显示更多/}).click();
+    await expect(full.getByRole('listitem')).toHaveCount(13);
+    await full.getByRole('button',{name:'按时间查看'}).click();
+    await expect(page.getByRole('region',{name:'关联时间线'}).getByRole('listitem')).toHaveCount(14);
+  }finally{await browser.close();await web.stop();}
+});
+
+test('recommendation read markers only reorder close neighbours before interaction and clear on session expiry',async()=>{
+  const rows=['已读首篇','其他研究','更弱的关联','未记录状态'].map((title,i)=>recommendation('private'+i,title,i<2?1:2));
+  let requests=0,release=()=>{},pending=Promise.resolve(),active=true;
+  const web=await startWebServer(fakeApi(async(url,res,req)=>{
+    if(url.pathname.startsWith('/api/site/items/'))return itemDetail({id:'test',title:'阅读标记',related:rows,bodyHtml:'<p>Test paragraph.</p>'.repeat(40)});
+    if(!url.pathname.startsWith('/api/admin/'))return;
+    if(!active||!req.headers.cookie?.includes('testowner=1')){res.statusCode=401;return {};}
+    if(url.pathname==='/api/admin/me')return {name:'Owner',csrf:'fixture'};
+    if(url.pathname==='/api/admin/reader/articles/test')return {state:{starred:false,status:'to-read',version:0},note:{text:'',version:0}};
+    if(url.pathname.endsWith('/annotations'))return {items:[]};
+    if(url.pathname==='/api/admin/reader/read-status'){
+      requests++;await pending;return {read:['private0']};
+    }
+  }));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage({viewport:{width:1350,height:780}});
+    const group=page.getByRole('region',{name:'推荐阅读'}),items=group.getByRole('listitem');
+    const marks=group.getByText('已读',{exact:true});
+    await visit(page,web.origin+'/items/test');
+    await expect(items.first()).toContainText(rows[0]!.title);await expect(marks).toHaveCount(0);assert.equal(requests,0);
+    await page.context().addCookies([{name:'testowner',value:'1',url:web.origin}]);
+    await page.reload();await expect(marks).toHaveCount(1);
+    await expect(items.first()).toContainText(rows[1]!.title);
+    await expect(items.nth(1)).toContainText(rows[0]!.title);await expect(items.nth(1).getByText('已读',{exact:true})).toBeVisible();
+    await expect(items.nth(2)).toContainText(rows[2]!.title);
+    const count=requests;
+    pending=new Promise<void>(resolve=>{release=resolve;});await page.reload();
+    await expect.poll(()=>requests).toBeGreaterThan(count);
+    await items.first().getByRole('link').focus();release();await expect(marks).toHaveCount(1);
+    await expect(items.first()).toContainText(rows[0]!.title);
+    const before=requests;
+    pending=new Promise<void>(resolve=>{release=resolve;});
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await expect.poll(()=>requests).toBeGreaterThan(before);
+    active=false;await page.evaluate(()=>window.dispatchEvent(new Event('admin-session-ended')));
+    release();await expect(marks).toHaveCount(0);await expect(page.getByRole('region',{name:'站主私人阅读'})).toHaveCount(0);
+    await page.waitForTimeout(150);await expect(marks).toHaveCount(0);
+  }finally{release();await browser.close();await web.stop();}
+});
+
+test('recommendation return waits for slow private status before focusing the eighth item without storing the private order',async()=>{
+  const rows=Array.from({length:10},(_,i)=>recommendation('entry'+i,'私测 '+i,Math.floor(i/3)));
+  const web=await startWebServer(fakeApi(async(url)=>{
+    if(url.pathname==='/api/site/items/owner')return itemDetail({id:'owner',title:'测试文章',bodyHtml:'<p>Reading.</p>'.repeat(42),related:rows});
+    if(url.pathname.startsWith('/api/site/items/entry'))return itemDetail({id:url.pathname.split('/').at(-1)!,title:'下一篇'});
+    if(url.pathname==='/api/admin/me')return {name:'Owner',csrf:'fixture'};
+    if(url.pathname.endsWith('/annotations'))return {items:[]};
+    if(url.pathname.startsWith('/api/admin/reader/articles/'))return {state:{starred:false,status:'to-read',version:0},note:{text:'',version:0}};
+    if(url.pathname==='/api/admin/reader/read-status'){
+      await new Promise(resolve=>setTimeout(resolve,300));
+      return {read:['entry0','entry6']};
+    }
+  }));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage({viewport:{width:1350,height:700},reducedMotion:'reduce'});
+    await page.context().addCookies([{name:'testowner',value:'1',url:web.origin}]);
+    const region=page.getByRole('region',{name:'推荐阅读'}),items=region.getByRole('listitem');
+    await visit(page,web.origin+'/items/owner');
+    await expect(items.first()).toContainText('私测 1');
+    await region.getByRole('button',{name:/更多推荐/}).click();
+    const links=region.getByRole('link'),eighth=links.nth(7);
+    await expect(eighth).toHaveText(/私测 8/);
+    await eighth.evaluate(el=>el.scrollIntoView({block:'center'}));
+    const top=await eighth.evaluate(el=>el.getBoundingClientRect().top);
+    const order=await links.allTextContents();
+    await eighth.click();await expect(page).toHaveURL(web.origin+'/items/entry8');
+    await page.goBack();await expect(items).toHaveCount(10);
+    await expect(region.getByText('已读',{exact:true})).toHaveCount(2);
+    assert.deepEqual(await links.allTextContents(),order);
+    await expect(eighth).toBeFocused();
+    await expect.poll(()=>eighth.evaluate(el=>el.getBoundingClientRect().top).then(v=>Math.abs(v-top))).toBeLessThan(8);
+    assert.doesNotMatch(await page.evaluate(()=>JSON.stringify(history.state)),/entry0|entry6|私测/);
+  }finally{await browser.close();await web.stop();}
+});
+
+test('linked previews preserve publisher clicks, real Tab navigation, selection and current evidence',async()=>{
+  const one=recommendation('one','第一份资料'),two=recommendation('two','第二份资料');
+  const firstKey='a'.repeat(64),secondKey='b'.repeat(64),outside='https://publisher.example/';
+  const item=itemDetail({id:'source',title:'原文章',references:{outgoing:[one,two],incoming:[],positions:{[firstKey]:1,[secondKey]:2}},
+    bodyHtml:'<p><a href="#above">前一个链接</a></p>'+'<p>长段落。</p>'.repeat(32)+
+      '<p>请核对 <a href="'+outside+'one" target="_blank" rel="noreferrer">第一处</a> 和 <a href="'+outside+'two">第二处</a>。<a href="#below">后一个链接</a></p>'+
+      '<p>长段落。</p>'.repeat(30)});
+  let missing=false,slow=false,timeout=false,requests=0;
+  const web=await startWebServer(fakeApi(async(url,res)=>{
+    if(url.pathname==='/api/site/items/source')return item;
+    if(url.pathname.startsWith('/api/site/items/source/preview/')){
+      requests++;
+      if(missing){res.statusCode=404;return {};}
+      if(timeout)await new Promise<void>(resolve=>res.once('close',resolve));
+      if(slow&&url.pathname.endsWith(firstKey))await new Promise(resolve=>setTimeout(resolve,900));
+      return url.pathname.endsWith(firstKey)?one:two;
+    }
+    if(url.pathname.endsWith('/references/one'))return {contexts:[{key:firstKey,anchor:'第一处',before:'请核对 ',after:'.',fragment:''}]};
+    if(url.pathname==='/api/site/items/one')return itemDetail({id:'one',title:'第一份资料'});
+  }));
+  const browser=await chromium.launch();
+  try{
+    const context=await browser.newContext({viewport:{width:1120,height:760},reducedMotion:'reduce'});
+    let outbound=0;
+    await context.route(outside+'**',route=>{outbound++;return route.fulfill({body:'publisher'});});
+    const page=await context.newPage();
+    const body=page.getByRole('region',{name:'文章正文'}),popup=page.getByRole('region',{name:'站内文章预览'});
+    const first=body.getByRole('link',{name:'第一处'}),second=body.getByRole('link',{name:'第二处'});
+    const inside=popup.getByRole('link',{name:'站内阅读'}),original=popup.getByRole('link',{name:'打开原文'});
+    await visit(page,web.origin+'/items/source');assert.equal(requests,0);
+    await body.getByRole('link',{name:'前一个链接'}).focus();await page.keyboard.press('Tab');
+    await expect(first).toBeFocused();await expect(popup).toContainText(one.title);await expect(popup).toBeInViewport({ratio:1});
+    await page.keyboard.press('Tab');await expect(inside).toBeFocused();
+    await page.keyboard.press('Tab');await expect(original).toBeFocused();await expect(original).toHaveAttribute('href',outside+'one');
+    await page.keyboard.press('Escape');await expect(popup).toHaveCount(0);await expect(first).toBeFocused();
+    await page.keyboard.press('Tab');await expect(second).toBeFocused();await expect(popup).toContainText(two.title);
+    await page.keyboard.press('Tab');await page.keyboard.press('Tab');await page.keyboard.press('Tab');
+    await expect(body.getByRole('link',{name:'后一个链接'})).toBeFocused();
+    await first.hover();await expect(popup).toContainText(one.title);await inside.hover();await page.waitForTimeout(350);await expect(popup).toBeVisible();
+    await page.mouse.wheel(0,150);await expect(popup).toHaveCount(0);
+    slow=true;const count=requests;
+    await first.hover();await expect.poll(()=>requests).toBeGreaterThan(count);
+    await second.hover();await expect(popup).toContainText(two.title);await page.waitForTimeout(800);await expect(popup).toContainText(two.title);
+    await body.locator('p').filter({hasText:'请核对'}).evaluate(el=>document.getSelection()!.selectAllChildren(el));
+    await expect(popup).toHaveCount(0);await expect(page.getByRole('group',{name:'选中文字操作'})).toBeVisible();
+    await page.evaluate(()=>document.getSelection()!.removeAllRanges());await page.mouse.move(0,0);
+    slow=false;timeout=true;
+    const aborted=page.waitForEvent('requestfailed',{predicate:req=>req.url().includes('/preview/'),timeout:8000});
+    await first.hover();await aborted;await expect(popup).toHaveCount(0);
+    await page.mouse.move(0,0);await page.waitForTimeout(220);
+    timeout=false;missing=true;const prior=requests;
+    await first.hover();await expect.poll(()=>requests).toBeGreaterThan(prior);
+    await expect(popup).toHaveCount(0);assert.equal(outbound,0);
+    const publisher=page.waitForEvent('popup');await first.click();
+    const external=await publisher;await external.waitForLoadState();assert.equal(external.url(),outside+'one');await external.close();
+    assert.equal(outbound,1);missing=false;
+    await visit(page,web.origin+'/items/source#cite-one.'+firstKey);await expect(first).toBeFocused();
+    await page.keyboard.press('Shift+Tab');await page.keyboard.press('Tab');
+    await expect(popup).toContainText(one.title);await inside.click();await expect(page).toHaveURL(web.origin+'/items/one');
+  }finally{await browser.close();await web.stop();}
+});
+
+test('linked previews stay beside the hovered line of a wrapped anchor at both viewport edges',async()=>{
+  const key='d'.repeat(64),destination=recommendation('target','分行链接的站内目标');
+  const item=itemDetail({id:'wrap',title:'分行测试',references:{incoming:[],outgoing:[destination],positions:{[key]:0}},
+    bodyHtml:'<p>Long article.</p>'.repeat(26)+
+      '<p style="width:560px"><span style="display:inline-block;width:492px"></span><a href="https://example.org/target">Ralph Wiggum</a></p>'+
+      '<p>Long article.</p>'.repeat(24)});
+  const web=await startWebServer(fakeApi(url=>{
+    if(url.pathname.endsWith('/preview/'+key))return destination;
+    if(url.pathname==='/api/site/items/wrap')return item;
+  }));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage({viewport:{width:1170,height:790},reducedMotion:'reduce'});
+    await visit(page,web.origin+'/items/wrap');
+    const link=page.getByRole('link',{name:'Ralph Wiggum'}),preview=page.getByRole('region',{name:'站内文章预览'});
+    for(const index of [0,1]){
+      const point=await link.evaluate((el,n)=>{
+        const line=el.getClientRects()[n]!;
+        window.scrollBy({top:line.top-(n===0?100:innerHeight-68),behavior:'instant'});
+        const rect=el.getClientRects()[n]!;
+        return {x:rect.left+rect.width/2,y:rect.top+rect.height/2};
+      },index);
+      await page.waitForTimeout(100);await page.mouse.move(point.x,point.y);
+      await expect(preview).toBeInViewport({ratio:1});
+      const box=await preview.boundingBox();assert(box);
+      assert.ok(box.x<=point.x&&box.x+box.width>=point.x);
+      assert.ok(index===0?box.y>point.y:box.y+box.height<point.y);
+      const inside=preview.getByRole('link',{name:'站内阅读'}),target=await inside.boundingBox();assert(target);
+      await page.mouse.move(target.x+target.width/2,target.y+target.height/2,{steps:22});
+      await page.waitForTimeout(220);await expect(inside).toBeVisible();
+      await page.keyboard.press('Escape');await expect(preview).toHaveCount(0);
+    }
   }finally{await browser.close();await web.stop();}
 });

@@ -51,36 +51,80 @@ const incomplete=sql`(reading.link_index IS NULL OR reading.link_index->>'revisi
   OR jsonb_typeof(reading.link_index->'targets') IS DISTINCT FROM 'array'
   OR (NOT (reading.link_index ? 'bodyRevision') AND jsonb_array_length(reading.link_index->'targets')>=512))`;
 
-async function referrers(key:string,id:string){
-  // Select by the reverse index first. Only missing, truncated legacy or invalid projections
-  // require parsing another article. Never send its HTML as part of the detail response.
-  // xmin is only a shortcut for unchanged negatives. Direct edits and restores can
-  // invalidate this shortcut, so always recheck the full input hash for candidates.
-  const target=sql.json([sha256(key)]);
-  const rows=await sql<(Original&{inspect:boolean})[]>`WITH candidates AS MATERIALIZED (
+type Citing=Original&{targets:string[];prose:string[]};
+async function referrers(fingerprints:string[],id:string){
+  if(!fingerprints.length)return [];
+  // xmin only skips unchanged negatives. Verify all positive candidates against the
+  // full input hash, and parse original HTML only for missing or obsolete indexes.
+  const inspect=sql`(${incomplete} OR jsonb_typeof(reading.link_index->'prose') IS DISTINCT FROM 'array')`;
+  const rows=await sql<Citing[]>`WITH candidates AS MATERIALIZED (
     SELECT p.article_id ${READER_FROM} LEFT JOIN publication_reading r ON r.article_id=p.article_id
       WHERE ${readerVisible} AND ${readable} AND p.article_id<>${id} AND (
-        r.link_index->'targets' @> ${target}::jsonb
+        r.link_index->'targets' ?| ${fingerprints}::text[]
         OR r.link_index->>'revision' IS DISTINCT FROM r.input_hash OR r.link_index IS NULL
         OR r.link_index->>'bodyRevision' IS DISTINCT FROM a.body_revision::text
         OR r.link_index->>'rowVersion' IS DISTINCT FROM a.xmin::text)
   )
-  SELECT ${metadata},a.body_revision,a.author,a.body_issues,${incomplete} AS inspect,
-    CASE WHEN ${incomplete} THEN a.body_html END AS html
+  SELECT ${metadata},a.body_revision,a.author,a.body_issues,
+    reading.link_index->'targets' AS targets,reading.link_index->'prose' AS prose,
+    CASE WHEN ${inspect} THEN a.body_html END AS html
     ${READER_FROM} JOIN candidates c ON p.article_id=c.article_id ${readerTranslationJoin()} ${readingJoin}
     WHERE ${readerVisible} AND ${readable}
-      AND (${incomplete} OR reading.link_index->'targets' @> ${target}::jsonb)
+      AND (${incomplete} OR reading.link_index->'targets' ?| ${fingerprints}::text[])
     ORDER BY p.sort_at DESC,p.article_id`;
-  return rows.filter(row=>!row.inspect||parse(row).keys.includes(key));
+  for(const row of rows){
+    if(row.html===null)continue;
+    const parsed=parse(row);
+    row.targets=parsed.keys.map(key=>sha256(key));
+    row.prose=[...parsed.proseKeys()].map(key=>sha256(key));
+  }
+  return rows;
 }
 
 export async function articleReferences(article:Pick<Original,'id'|'url'|'identity_key'|'body_revision'>,
-  html:string,rendered:string):Promise<ArticleReferences>{
+  html:string,rendered:string){
   const parsed=articleLinks(html,article.url,article.body_revision),key=identity(article);
-  const [outgoing,incoming]=await Promise.all([destinations(parsed.keys,article.id),key?referrers(key,article.id):[]]);
+  const outgoing=await destinations(parsed.keys,article.id);
+  const prose=parsed.proseKeys(),own=key?sha256(key):null;
+  const sharedTargets=new Map(outgoing.map(row=>[sha256(identity(row)!),prose.has(identity(row)!)]));
+  const citing=await referrers([...sharedTargets.keys(),...(own?[own]:[])],article.id);
+  const incoming=citing.filter(row=>own&&row.targets.includes(own));
   const describeArticle=await describe([...outgoing,...incoming]);
-  return {outgoing:outgoing.map(describeArticle),incoming:incoming.map(describeArticle),
+  const references:ArticleReferences={outgoing:outgoing.map(describeArticle),incoming:incoming.map(describeArticle),
     positions:outgoing.length?parsed.positions(rendered,new Set(outgoing.map(row=>identity(row)!))):{}};
+
+  // Strongest first. A bookmark alone is weaker than an inline reference in prose.
+  // A shared card with no surrounding discussion is too weak on its own.
+  const ranks=new Map<string,number>();
+  for(const row of outgoing)ranks.set(row.id,prose.has(identity(row)!)?0:2);
+  for(const row of citing){
+    const direct=own&&row.targets.includes(own);
+    const common=row.targets.filter(target=>sharedTargets.has(target));
+    const both=common.some(target=>sharedTargets.get(target)&&row.prose.includes(target));
+    const discussed=common.some(target=>sharedTargets.get(target)||row.prose.includes(target));
+    if(ranks.get(row.id)===0||direct&&row.prose.includes(own!))ranks.set(row.id,0);
+    else if(direct&&ranks.has(row.id)||both||common.length>=2&&discussed)ranks.set(row.id,1);
+    else if(direct)ranks.set(row.id,2);
+    else if(discussed&&!ranks.has(row.id))ranks.set(row.id,3);
+  }
+  return {references,ranks};
+}
+
+/** A preview is a live check of one original occurrence and its public destination.
+ * Never accept an arbitrary URL and never fetch the publisher. */
+export async function linkPreview(id:string,key:string):Promise<ReferenceArticle|null>{
+  const [row]=await sql<Original[]>`SELECT ${metadata},${original} ${READER_FROM}
+    WHERE ${readerVisible} AND ${readable} AND p.article_id=${id}`;
+  if(!row?.html)return null;
+  const keys=parse(row).targetsAt(key);
+  if(!keys)return null;
+  const matches=await destinations(keys,id);
+  for(const target of keys){
+    const exact=matches.filter(entry=>identity(entry)===target);
+    if(exact.length>1)return null;
+    if(exact.length)return (await describe(exact))(exact[0]!);
+  }
+  return null;
 }
 
 /** Both endpoints are resolved in the same visibility snapshot, including on deep-link verification. */

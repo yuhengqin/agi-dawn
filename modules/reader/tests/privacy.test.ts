@@ -823,3 +823,21 @@ test('private article reading selects the exact current representation while pub
   await sql`UPDATE articles SET author='New unrecorded metadata' WHERE id=${articleId}`;
   assert.equal((await app.inject({url:route,headers:{cookie:`${SESSION_COOKIE}=${token}`}})).json().currentSnapshot,null,'never substitute an older unmatched snapshot');
 });
+
+test('recommendation read marks disclose only completed visible articles to the owner',async()=>{
+  const source=tag(),headers=await ownerHeaders();
+  await sql`INSERT INTO sources(id,name,kind,site_fulltext) VALUES(${source},'Status tests','rss',true)`;
+  const save=async(title:string)=>(await upsertMaterial({sourceId:source,title,url:'https://example.org/'+tag(),via:'fetch'})).articleId;
+  const a=await save('Read'),b=await save('In progress'),c=await save('Missing state'),d=await save('Removed');
+  await sql`INSERT INTO reader_state(article_id,status) VALUES (${a},'read'),(${b},'reading'),(${d},'read')`;
+  await setVisibility(d,{visibility:'withdrawn',version:0,reason:'removed'},'test');
+  const base='/api/admin/reader/read-status?ids=',url=base+[a,b,c,d].join(',');
+  assert.equal((await app.inject(url)).statusCode,401);
+  const res=await app.inject({url,headers});
+  assert.equal(res.statusCode,200);assert.equal(res.headers['cache-control'],'no-store');
+  assert.deepEqual(res.json(),{read:[a]});
+  for(const ids of ['',Array(11).fill(a).join(','),a+',','bad!']){
+    assert.equal((await app.inject({url:base+ids,headers})).statusCode,400);
+  }
+  assert.deepEqual((await app.inject({url:'/api/site/items/'+a,headers})).json(),(await app.inject('/api/site/items/'+a)).json());
+});

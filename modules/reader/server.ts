@@ -1,5 +1,5 @@
 import { defineServerModule } from "@agidawn/backend/modules";
-import { patchState, saveBulkState, readLibrary, readState, requireArticle } from "./state.ts";
+import { patchState, saveBulkState, readArticles,readLibrary, readState, requireArticle } from "./state.ts";
 import { readNote, writeNote } from "./notes.ts";
 import { createAnnotation, deleteAnnotation, listAnnotations, updateAnnotation } from "./annotations.ts";
 import { archiveQueue, captureSnapshot } from "./archive/capture.ts";
@@ -59,6 +59,11 @@ export default defineServerModule({
     archiveRoutes(app, context);
     const id = (req: { params: unknown }) => (req.params as { id: string }).id;
     const questions = "/api/admin/reader/questions";
+    app.get("/api/admin/reader/read-status",adminHandler(async (req,reply,_admin,sessionActive)=>{
+      const result=await readArticles(req.query);
+      if(!await sessionActive())return reply.code(401).send({detail:"登录已失效，请重新登录。"});
+      return result;
+    }));
     app.get("/api/admin/reader/research", adminHandler(async req => researchHome(req.query)));
     const localResearch=(run:(input:unknown,signal:AbortSignal)=>Promise<unknown>)=>adminHandler(async (req,reply,_admin,sessionActive) => {
       const abort=new AbortController();

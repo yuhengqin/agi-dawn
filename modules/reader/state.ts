@@ -3,6 +3,8 @@ import { sql,type Db } from "@agidawn/backend/db";
 import { audit, Conflict } from "@agidawn/backend/audit";
 import type { ReaderState,ReaderStatePatch,BulkReaderStateResult,ReaderLibrary,ReaderViewQuery,LibraryFilters } from "./contracts.ts";
 import {listCategories} from "@agidawn/backend/publication/categories";
+import {READER_FROM,readerVisible} from "@agidawn/backend/publication/access";
+import type {ReadArticles} from "./contracts.ts";
 import {listTopics} from "@agidawn/backend/publication/topics";
 import {encodeCursor,decodeCursor,queryBinding} from "@agidawn/backend/lib/cursor";
 import {keywordError,searchWords} from "@agidawn/contracts/search";
@@ -19,6 +21,15 @@ export async function requireArticle(id: string) {
 export async function readState(articleId: string, db:Db=sql): Promise<ReaderState> {
   const [row] = await db`SELECT * FROM reader_state WHERE article_id = ${articleId}`;
   return { articleId, starred: row?.starred ?? false, status: row?.status ?? "to-read", updatedAt: row?.updated_at?.toISOString() ?? null, version: row?.version ?? 0 };
+}
+
+const readQuery=z.object({ids:z.string().max(809).regex(/^[\w-]{1,80}(?:,[\w-]{1,80}){0,9}$/)}).strict();
+export async function readArticles(query:unknown):Promise<ReadArticles>{
+  const ids=readQuery.parse(query).ids.split(',');
+  const rows=await sql<{id:string}[]>`SELECT p.article_id AS id ${READER_FROM}
+    JOIN reader_state rs ON rs.article_id=p.article_id
+    WHERE ${readerVisible} AND rs.status='read' AND p.article_id=ANY(${ids}::text[])`;
+  return {read:rows.map(row=>row.id)};
 }
 
 const patchSchema = z.object({ expectedVersion: z.number().int().nonnegative(), starred: z.boolean().optional(),

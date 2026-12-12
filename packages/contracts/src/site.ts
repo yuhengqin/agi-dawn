@@ -33,10 +33,13 @@ export interface ReaderArticleBody {
   contentLanguage:'zh'|null;
   complete:boolean;readingMinutes:number|null;
 }
-export type ReaderRelation={kind:'source'}|{kind:'topic'|'tag';label:string};
-export interface RelatedArticle extends ReaderItemSummary {relation?:ReaderRelation}
 export interface ReferenceArticle {
   id:string;title:string;source:string;publishedAt:string|null;discoveredAt:string;
+}
+export interface RelatedArticle extends ReferenceArticle {
+  readingMinutes:number|null;
+  /** Only neighbours within the same group can trade places for a signed-in reader. */
+  rankGroup:number;
 }
 export interface ArticleReferences {
   outgoing:ReferenceArticle[];incoming:ReferenceArticle[];

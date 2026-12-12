@@ -15,6 +15,7 @@ import {ArticleSearch} from "../features/item/ArticleSearch";
 import {ArticleTools} from "../features/item/ArticleTools";
 import {FigureNotice} from "../features/item/FigureNotice";
 import {ArticleConnections,CitationLocation} from "../features/item/ArticleReferences";
+import {LinkedArticlePreview} from "../features/item/LinkedArticlePreview";
 import {ArticleOutline,ArticleProgress,MobileArticleOutline,useArticleReading} from '../features/item/ArticleReading';
 import {EngagementProvider,ArticleEngagementBar} from "../features/item/ArticleEngagement";
 import {readerDate} from "../lib/format";
@@ -40,6 +41,7 @@ export default function Item(){const item=useLoaderData<typeof loader>();return 
 function ItemReading({item}:{item:ReaderItemDetail&{bodyKey:string|null}}){const [focus,setFocus]=useState(false),[outlineCollapsed,setOutlineCollapsed]=useState(false);
   const [expanded,setExpanded]=useState<Record<string,boolean>>({});
   const [actionHost,setActionHost]=useState<HTMLDivElement|null>(null);
+  const [read,setRead]=useState<string[]|null>();
   const location=useLocation(),navigate=useNavigate();
   const [clientReady,setClientReady]=useState(isHydrated);
   useEffect(()=>{if(!clientReady)setClientReady(true);},[clientReady]);
@@ -110,12 +112,14 @@ function ItemReading({item}:{item:ReaderItemDetail&{bodyKey:string|null}}){const
       {otherIssues.length>0&&<ul className="article-status list-disc pl-5">{otherIssues.map((issue,i)=><li key={i}>{issue.message}</li>)}</ul>}
       {translated&&!translated.complete&&<p className="article-status" role="status">译文尚不完整，未译段落保留原文；可打开原文对照。</p>}
       {html&&<div ref={reading.body} className="article-reading-body" role="region" aria-label="文章正文" tabIndex={-1} data-search-content><ArticleBody html={html}/></div>}
+      {html&&<LinkedArticlePreview item={item} body={reading.body} listReturn={listReturn}/>}
       {showFooter&&<footer role="contentinfo" aria-label="文章后续阅读" className="article-footer">
         {showFooterActions&&<div className="flex flex-wrap items-center gap-x-6 gap-y-2"><Link to={`/?${new URLSearchParams({sourceId:item.source.id})}`} aria-label={`查看更多 ${item.source.name} 文章`} className="text-sm text-ink-3 hover:text-accent hover:underline">{item.source.name}</Link><a href={item.links.original} target="_blank" rel="noreferrer" aria-label="文末打开原文" className="article-tool-link text-accent">打开原文<IconExternal size={16}/></a><ArticleEngagementBar item={item} labelPrefix="文末" showViews={false}/></div>}
         {item.topics.length>0&&<nav aria-label="文末主题" className="article-topics">{item.topics.map(topic=><Link key={topic.slug} to={`/?${new URLSearchParams({topic:topic.slug})}`}>{topic.name}</Link>)}</nav>}
-        <ArticleConnections item={item} listReturn={listReturn}/>
+        <ArticleConnections item={item} listReturn={listReturn} read={read}/>
       </footer>}
-      {webModules().map(module=>module.articleTools?<module.articleTools key={module.name} articleId={item.id} passages={item.bodyKey?{
+      {webModules().map(module=>module.articleTools?<module.articleTools key={module.name} articleId={item.id}
+        recommendations={{ids:item.related.map(row=>row.id).join(','),update:setRead}} passages={item.bodyKey?{
         body:reading.body,actionHost,bodyKey:item.bodyKey,title:metadata?.title??item.title,credit:[item.author,item.source.name].filter(Boolean).join(' · '),
       }:undefined}/>:null)}
     </article>

@@ -40,8 +40,8 @@ export async function loadItemDetail(id:string):Promise<{kind:"found";item:Reade
   const matching=(await listTopics()).filter(topic=>topic.tags.some(tag=>row.tags.includes(tag)));
   const topics=matching.map(({slug,name})=>({slug,name}));
   const [metadata]=await withReaderMetadata([summary]);
-  const references=await articleReferences(row,row.body_status==='ok'?sourceHtml:'',body?.html??'');
-  const related=await relatedArticles(row,[...references.outgoing,...references.incoming].map(entry=>entry.id),matching);
+  const {references,ranks}=await articleReferences(row,row.body_status==='ok'?sourceHtml:'',body?.html??'');
+  const related=await relatedArticles(row,ranks,matching);
   const original=body?{summary:metadata!.summary,html:cleanArticlePresentation(row.quality_html??'',{url:row.raw_url,publishedAt:row.raw_published_at?.toISOString(),author:row.author})}:undefined;
   return {kind:"found",item:{...metadata!,body,intro:articleIntro(metadata!.metadataTranslation?.summary??metadata!.summary,body?.html??null,original),topics,related,references}};
 }

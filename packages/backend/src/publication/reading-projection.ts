@@ -23,7 +23,8 @@ export async function refreshReading(tx: Tx, id: string) {
     ${READER_FROM} ${readerTranslationJoin()} ${readingJoin}
     WHERE p.article_id=${id} AND ${readerVisible} AND ${readerBodyAllowed}
       AND a.body_html IS NOT NULL AND (reading.article_id IS NULL OR reading.link_index->>'revision' IS DISTINCT FROM reading.input_hash
-        OR reading.link_index->>'rowVersion' IS DISTINCT FROM a.xmin::text)`;
+        OR reading.link_index->>'rowVersion' IS DISTINCT FROM a.xmin::text
+        OR jsonb_typeof(reading.link_index->'prose') IS DISTINCT FROM 'array')`;
   if (!row) return false;
   const html=cleanArticlePresentation(row.quality_html!,{url:row.url,publishedAt:row.published_at?.toISOString(),author:row.author,issues:row.body_issues});
   const links={...linkIndex(html,row.url,row.input_hash,row.body_revision),rowVersion:row.row_version};

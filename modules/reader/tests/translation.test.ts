@@ -430,8 +430,9 @@ test('English titles and summaries containing Chinese product names still transl
 test('reading time follows the current translation in the list, detail and related articles',async()=>{
   const sourceId='translation-timing-'+tag();
   await sql`INSERT INTO sources(id,name,kind,site_fulltext) VALUES(${sourceId},'Timing fixture','rss',true)`;
-  const {articleId}=await upsertMaterial({...input(),sourceId});
-  const {articleId:other}=await upsertMaterial({...input(),sourceId});
+  const original=input();
+  const {articleId}=await upsertMaterial({...original,sourceId});
+  const {articleId:other}=await upsertMaterial({...input('<p><a href="'+original.url+'">Study</a></p>'),sourceId});
   const translated='<p>'+'译文'.repeat(350)+'</p>';
   await sql`UPDATE reader_translations SET status='partial',body_html=${translated},complete=false WHERE article_id=${articleId}`;
   async function times(){

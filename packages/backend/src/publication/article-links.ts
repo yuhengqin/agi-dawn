@@ -121,7 +121,25 @@ export function articleLinks(html:string,base:string,revision:number|null){
       }
     }
   }
-  return {links:occurrences,keys:[...new Set(occurrences.flatMap(link=>link.keys))],context,positions,mention};
+  function proseKeys(){
+    const prose=new Set<string>();
+    const paragraphs=new Map<AnyNode,boolean>();
+    for(const link of occurrences){
+      const block=$(link.node).closest(paragraph).first();
+      if(!block.length||block.closest('figure,[data-reader-card]').length)continue;
+      const node=block[0]!;
+      if(!paragraphs.has(node)){
+        const copy=block.clone();
+        copy.find('a,pre,code,script,style,[hidden],[aria-hidden="true"]').remove();
+        const words=collapseWhitespace(copy.text());
+        paragraphs.set(node,(words.match(/[\p{L}\p{N}]/gu)?.length??0)>=32||(words.match(/\p{Script=Han}/gu)?.length??0)>=12);
+      }
+      if(paragraphs.get(node))for(const key of link.keys)prose.add(key);
+    }
+    return prose;
+  }
+  return {links:occurrences,keys:[...new Set(occurrences.flatMap(link=>link.keys))],context,positions,mention,proseKeys,
+    targetsAt:(key:string)=>links.find(link=>link.key===key)?.keys};
 }
 
 function excerpt(before:string,after:string){
@@ -130,6 +148,6 @@ function excerpt(before:string,after:string){
 }
 
 export function linkIndex(html:string,base:string,revision:string,bodyRevision:number|null){
-  const targets=articleLinks(html,base,bodyRevision).keys.map(key=>sha256(key));
-  return {revision,bodyRevision,targets};
+  const parsed=articleLinks(html,base,bodyRevision);
+  return {revision,bodyRevision,targets:parsed.keys.map(key=>sha256(key)),prose:[...parsed.proseKeys()].map(key=>sha256(key))};
 }
