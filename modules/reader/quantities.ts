@@ -9,16 +9,13 @@ function decimal(value:string,scale:number){
 }
 
 const rateScale:Record<string,number>={k:3,m:6,b:9,...powers};
-const tokenRate=/(?:\bper\b|\/|每)\s*(?:(\d+(?:\.\d+)?)\s*|one\s+|一)?(million|billion|thousand|[kmb]|十亿|千万|百万|十万|万|亿|千)?\s*个?\s*(?:(?:cached|缓存)\s*)?(?:(?:input|output|输入|输出)\s*)?(?:tokens?\b|词元|令牌|代币)/gu;
-// “输入 token 每千收费 …” and “每千输入 token 收费 …” quote the same denominator.
-const tokenFirst=/(?:tokens?\b|词元|令牌|代币)\s*(?:的?(?:价格|费用|费率|单价)(?:是|为)?)?\s*(每\s*(?:\d+(?:\.\d+)?\s*|一)?(?:十亿|千万|百万|十万|万|亿|千|[kmb])\s*个?)(?=\s*(?:收|价|费|需|[¥$€£\d,。]|$))/gu;
+const tokenRate=/(?:\bper\b|\/|每)\s*(?:(\d+(?:\.\d+)?)\s*)?(million|billion|thousand|[kmb]|十亿|千万|百万|十万|万|亿|千)?\s*个?\s*(?:(?:input|output|cached|输入|输出|缓存)\s*)?(?:tokens?\b|词元|令牌|代币)/gu;
 
 // Count the denominator separately so "per million tokens", "/ 1M tokens" and "每 100 万个 token"
 // have one comparable value, independent of how many digits appear in the text.
 export function quantities(text:string){
   const rates:string[]=[];
   const value=text.normalize('NFKC').toLowerCase().replace(/\s+/g,' ').replace(/(?<=\d),(?=\d{3}\b)/g,'')
-    .replace(tokenFirst,'$1 token ')
     .replace(tokenRate,(_,amount:string|undefined,unit:string|undefined)=>{
       rates.push(decimal(amount??'1',rateScale[unit??'']??0));
       return ' ';
@@ -36,20 +33,31 @@ export function quantities(text:string){
   return {figures,rates:rates.sort()};
 }
 
+// These additional wordings are for research only. Translation findings are part of the
+// paid review identity, so changing them here would invalidate saved reviews.
+const tokenFirst=/(?:tokens?\b|词元|令牌|代币)\s*(?:的?(?:价格|费用|费率|单价)(?:是|为)?)?\s*(每\s*(?:\d+(?:\.\d+)?\s*|一)?(?:十亿|千万|百万|十万|万|亿|千|[kmb])\s*个?)(?=\s*(?:收|价|费|需|[¥$€£\d,。]|$))/gu;
+
+export function researchQuantities(text:string){
+  return quantities(text.normalize('NFKC').toLowerCase()
+    .replace(tokenFirst,'$1 token ')
+    .replace(/(\bper\b|\/|每)\s*(?:one\b|一)\s*(?=million|billion|thousand|[kmb]|十亿|千万|百万|十万|万|亿|千)/gu,'$1 ')
+    .replace(/(?:\bcached\b|缓存)\s*(?=(?:input|output|输入|输出)\s*(?:tokens?\b|词元|令牌|代币))/gu,''));
+}
+
 // Only a single price and basis in the same clause can support a price claim. Retain
 // decimal points and thousands separators when splitting a bilingual price list.
 function priceClauses(text:string){
   const clauses=text.normalize('NFKC').toLowerCase().replace(/(?<=\d),(?=\d{3}\b)/g,'')
     .split(/[。;!?\n]|\.(?!\d)/u);
   return clauses.flatMap(sentence=>{
-    const {rates,figures}=quantities(sentence);
+    const {rates,figures}=researchQuantities(sentence);
     // A comma can separate a single denominator from its price ("每百万输入 token，收费 3 美元").
     const count=figures.filter(f=>f.money).length;
     const sharedBasis=rates.length>0&&count>0&&rates.length!==count;
     const parts=rates.length>1||count>1
       ?sentence.split(/[,、]|\b(?:and|while|but|whereas|versus)\b|以及|而/u):[sentence];
     return parts.flatMap(part=>{
-      const values=parts.length===1?{rates,figures}:quantities(part);
+      const values=parts.length===1?{rates,figures}:researchQuantities(part);
       const prices=values.figures.filter(f=>f.money);
       if(!prices.length&&!values.rates.length)return [];
       const input=/\binputs?\b|输入/.test(part),output=/\boutputs?\b|输出/.test(part);

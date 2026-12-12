@@ -105,6 +105,7 @@ test('token prices must bind direction, currency, cost and denominator in the sa
     ['The fee is $3 per million tokens.','每百万 token 收费 3 美元。'],
     ['每百万输入 token 3 美元，每百万输出 token 9 美元。','每一百万输入词元收取 3 美元。'],
     ['输出 token 每千 9 美元，输入 token 每百万 3 美元。','Output costs USD 9 per 1000 tokens.'],
+    ['$3 per one million cached input tokens.','每一百万缓存输入 token 的费用是 3 美元。'],
   ] as const)assert.ok(check(quote,answer),quote);
   for(const [quote,answer] of [
     ['Input costs $3 per million tokens and output costs $9 per million tokens.','每百万输入词元收费 9 美元。'],

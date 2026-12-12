@@ -318,6 +318,8 @@ test('pre-count v2 receipts preserve both drafts and reviews before and after to
       '7e6a86910474b77701e7af38c60b10c573a0c466670bc68467f6aebbd37a7706','4fb46f0497b90c3bc76d84373b2442e29a7413b9eee34165b50a70da4cee0fe6'],
     ['legacy-token','We charge for input tokens.','输入 token 要计费。','按输入 token 计费。',
       'fd501b4d55ce58a852dd18e53b7253627ca4e110881035d09ad4acdc13149720','ddfcd4b51ab30332a69d4b3d2c0ba2dc56d9430bfb57c392ed1ed7f619051dd1'],
+    ['legacy-price','Input costs $3 per million tokens.','输入 token 每百万收费 3 美元。','每百万输入 token 收取 3 美元。',
+      '13f7142f2d23c33872f930d998fd16533f949e53152dedc7dbc39576aeb978d0','bd6d4cb909e3a3ca3d6819496cd98fd65093d5e036910e4369db864e9ccf5bc7'],
   ] as const;
   const base=process.env.LLM_BASE_URL;
   process.env.LLM_BASE_URL='http://127.0.0.1:1/v1';
@@ -338,15 +340,16 @@ test('pre-count v2 receipts preserve both drafts and reviews before and after to
         ids.push(row!.id);
       }
     }
+    const blocked=[ids[0]!,ids[3]!,ids[5]!];
     for(const status of ['pending','unknown']){
-      await sql`UPDATE receipts SET status=${status} WHERE id IN (${ids[0]!},${ids[3]!})`;
+      await sql`UPDATE receipts SET status=${status} WHERE id IN ${sql(blocked)}`;
       assert.equal((await translatePending()).done,0);
-      await sql`UPDATE receipts SET status='received' WHERE id IN (${ids[0]!},${ids[3]!})`;
+      await sql`UPDATE receipts SET status='received' WHERE id IN ${sql(blocked)}`;
     }
-    assert.equal((await translatePending()).done,2);
+    assert.equal((await translatePending()).done,samples.length);
     for(const [id,,,review] of samples)assert.equal((await detail(id)).body.html,'<p>'+review+'</p>');
     const rows=await sql`SELECT status,attempts FROM receipts WHERE id IN ${sql(ids)}`;
-    assert.ok(rows.length===4&&rows.every(r=>r.status==='completed'&&r.attempts===1));
+    assert.ok(rows.length===ids.length&&rows.every(r=>r.status==='completed'&&r.attempts===1));
   }finally{
     await sql`UPDATE budgets SET per_minute=1000 WHERE service='llm'`;
     process.env.LLM_BASE_URL=base;delete process.env.LLM_REVIEW_MODEL;
