@@ -4,7 +4,7 @@ import {shutdownSignal} from '@agidawn/backend/lib/shutdown';
 import {refreshReading} from "@agidawn/backend/publication/reading-projection";
 import {canReadArticleBody} from '@agidawn/backend/publication/access';
 import {completeReceipt,rejectReceivedResponse,ModelOutputError,failureKind} from '@agidawn/backend/providers/receipts';
-import {requestTranslation} from './model.ts';
+import {requestTranslation,StaleTranslation} from './model.ts';
 import {isChineseBody,translateHtml} from './body.ts';
 
 /** Only this creation event grants eligibility; republishing old articles cannot opt them in. */
@@ -39,9 +39,20 @@ export async function translatePending(started=Date.now(),durationMs=240_000){
     }
     try{
       let model:string|null=null;
-      const result=await translateHtml(source,async(parts,retry)=>{const answer=await requestTranslation(articleId,revision,parts,retry);model=answer.model;return answer;});
+      const review=!!process.env.LLM_REVIEW_MODEL?.trim();
+      if(!review&&(await sql`SELECT 1 FROM receipts WHERE service='llm' AND purpose='review_body'
+        AND subject=${'article:'+articleId+'@'+revision} AND status IN ('pending','received','unknown') LIMIT 1`).length)continue;
+      const result=await translateHtml(source,async(parts,retry,context)=>{
+        const answer=await requestTranslation(articleId,revision,parts,retry,'translate_body',context);
+        model=answer.model;
+        return answer;
+      },undefined,review?async(parts,drafts,context)=>{
+        return requestTranslation(articleId,revision,parts,undefined,'review_body',context,drafts);
+      }:undefined);
       if(!result.segments&&result.receiptIds.length){
-        for(const id of new Set(result.receiptIds))await rejectReceivedResponse(id,'translation lost protected content');
+        // A bad review does not invalidate the paid first draft.
+        const invalid=result.reviewIds.length?result.reviewIds:result.receiptIds;
+        for(const id of new Set(invalid))await rejectReceivedResponse(id,'translation lost protected content');
         throw new ModelOutputError('No usable translated segments');
       }
       await sql.begin(async tx=>{
@@ -56,6 +67,7 @@ export async function translatePending(started=Date.now(),durationMs=240_000){
       });
       done++;
     }catch(error){
+      if(error instanceof StaleTranslation)continue;
       const kind=failureKind(error);
       if(shutdownSignal.signal.aborted||['off','budget','busy','outage'].includes(kind))break;
       if(kind==='unknown')continue;

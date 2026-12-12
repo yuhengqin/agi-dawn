@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import * as cheerio from 'cheerio';
 import {translateHtml} from '../translation/body.ts';
+import {factualIssue} from '../translation/quality.ts';
+import samples from './fixtures/translation-regressions.json' with {type:'json'};
 
 test('copied English prose remains available but is not reported as complete Chinese translation',async()=>{
   const html='<p>This paragraph explains the production system and its operational constraints in detail.</p>';let calls=0;
@@ -120,4 +122,62 @@ test('publisher names, people and project names are not rejected as untranslated
   const html='<p>The Register · Thomas Claburn</p><h2>underclass</h2><h2>preflight</h2>';
   const result=await translateHtml(html,async parts=>({t:parts,receiptId:1}));
   assert.equal(result.complete,true);assert.match(result.html,/The Register/);
+});
+
+test('changed costs, percentages and added markup are corrected individually, valid localized amounts pass',async()=>{
+  const source=['It costs $3 per million tokens.','Errors fell by 8.5%.','A total of 1.5 million records.',
+    'Read <em>the instructions</em>.','The data cover 1,000 examples.','Read this file.'];
+  const drafts=['每百万 token 费用为 30 美元。','错误减少了 85%。','总计 150 万条记录。','阅读说明。','数据覆盖 1000 个样本。','阅读此文件。<img src="https://untrusted.invalid/file">'];
+  let calls=0;
+  const result=await translateHtml(source.map(text=>'<p>'+text+'</p>').join(''),async(parts,retry)=>{
+    calls++;
+    if(!retry)return {t:drafts,receiptId:1};
+    assert.deepEqual(parts,[source[0],source[1],source[3],source[5]]);
+    assert.match(retry.retryReasons[0]!,/数字|数值/);assert.match(retry.retryReasons[1]!,/数字|数值/);
+    assert.match(retry.retryReasons[2]!,/标签/);
+    return {t:['每百万 token 费用为 3 美元。','错误减少了 8.5%。','阅读<em>操作说明</em>。','阅读此文件。'],receiptId:2};
+  });
+  assert.equal(calls,2);assert.equal(result.complete,true);
+  assert.doesNotMatch(result.html,/untrusted|30 美元|85%/);
+  assert.match(result.html,/150 万/);
+});
+
+test('factual checks accept translated units and the edited reference corpus while catching specific past mistakes',()=>{
+  for(const sample of samples)assert.equal(factualIssue(sample.source,sample.reference),undefined,sample.id);
+  for(const sample of samples.filter(item=>['tab-completion','weight-availability'].includes(item.id)))
+    assert.ok(factualIssue(sample.source,sample.observed),sample.id);
+  assert.equal(factualIssue('USD 1.5 million, 8.2 percent','150 万美元，8.2%'),undefined);
+  assert.equal(factualIssue('An increase of 3 percentage points.','增长 3 个百分点。'),undefined);
+  assert.ok(factualIssue('Price $200','售价 200 欧元'));
+  assert.ok(factualIssue('The price is unchanged.','价格维持在 100 美元。'));
+  assert.ok(factualIssue('Limit 400 tokens.','限制 40 个 token。'));
+});
+
+test('long articles share a bounded outline, surrounding prose and relevant terminology without protected payloads',async()=>{
+  const html='<h2>Context engineering</h2><p>Use prompt caching and <code>private-code-sample</code>.</p>'+
+    '<p>'+('A useful example. '.repeat(190))+'</p><h2>Next example</h2><p>Keep the context window small.</p>';
+  const seen:unknown[]=[];
+  const result=await translateHtml(html,async(parts,_retry,context)=>{
+    seen.push(context);
+    return {t:parts.map(part=>part.includes('⟦0⟧')?'使用提示词缓存与 ⟦0⟧。':'这是翻译好的示例内容。'),receiptId:seen.length};
+  });
+  assert.equal(result.complete,true);assert.ok(seen.length>1);
+  for(const item of seen){
+    const text=JSON.stringify(item);assert.match(text,/Context engineering/);assert.match(text,/Next example/);
+    assert.match(text,/提示词缓存/);assert.doesNotMatch(text,/private-code-sample|⟦0⟧/);assert.ok(text.length<2200);
+  }
+  assert.match(JSON.stringify(seen.at(-1)),/useful example/);
+});
+
+test('an independent review gets only validated drafts and cannot introduce new facts or erase protected text',async()=>{
+  const html='<p>It costs $9.</p><p>Read <code>tool</code>.</p><p>A valid sentence.</p>';
+  const result=await translateHtml(html,async()=>({t:['费用为 9 美元。','阅读 ⟦0⟧。','有效句子。'],receiptId:11}),undefined,
+    async(source,drafts)=>{
+      assert.deepEqual(source,['It costs $9.','Read ⟦0⟧.','A valid sentence.']);
+      assert.deepEqual(drafts,['费用为 9 美元。','阅读 ⟦0⟧。','有效句子。']);
+      return {t:['费用为 90 美元。','阅读工具。','一句完整的话。'],receiptId:12};
+    });
+  assert.equal(result.complete,false);assert.deepEqual(result.receiptIds,[11,12]);
+  assert.match(result.html,/It costs \$9/);assert.match(result.html,/<code>tool<\/code>/);
+  assert.match(result.html,/一句完整的话/);assert.doesNotMatch(result.html,/90 美元/);
 });

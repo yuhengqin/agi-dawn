@@ -7,6 +7,7 @@ import {shutdownSignal} from '@agidawn/backend/lib/shutdown';
 import {completeReceipt,rejectReceivedResponse,ModelOutputError,ReceiptUnknownError,failureKind} from '@agidawn/backend/providers/receipts';
 import type {ReaderMetadataTranslation} from '@agidawn/contracts/site';
 import {requestTranslation} from './model.ts';
+import {factualIssue} from './quality.ts';
 
 type MetadataInput={id:string;title:string;summary:string|null};
 export async function publicationMetadata(items:readonly MetadataInput[]){
@@ -44,8 +45,11 @@ export async function translateMetadataPending(started=Date.now(),durationMs=240
       (!isChineseText(value)||/\p{Letter}/u.test(value.replace(/\p{Script=Han}/gu,'')))?[index]:[]);
     try{
       const answer=indexes.length?await requestTranslation(id,0,indexes.map(index=>values[index]!),undefined,'translate_metadata'):null;
-      if(answer&&(!answer.t||answer.t.some((value,at)=>!value.trim()||metadataAddsMarkup(values[indexes[at]!]!,value)))){
-        await rejectReceivedResponse(answer.receiptId,'translation returned empty metadata or added markup');
+      if(answer&&(!answer.t||answer.t.some((value,at)=>{
+        const source=values[indexes[at]!]!;
+        return !value.trim()||metadataAddsMarkup(source,value)||factualIssue(source,value);
+      }))){
+        await rejectReceivedResponse(answer.receiptId,'translation returned empty metadata, added markup or a factual mismatch');
         throw new ModelOutputError('Translation returned unusable metadata',answer.receiptId);
       }
       for(const [at,index] of indexes.entries())values[index]=answer!.t![at]!.trim();

@@ -17,13 +17,17 @@ import {translatePending} from '../translation/index.ts';
 import {translateMetadataPending} from '../translation/metadata.ts';
 
 let hold:ReturnType<typeof gate>|null=null,asked=gate(),invalidAnswers=false,onAnswer:(()=>void)|null=null,addedMarkup=false,lastPrompt='';
-let lastInput:{segments:string[];retryReasons?:string[]};
+let lastInput:{segments:string[];retryReasons?:string[];drafts?:string[];context?:{outline:string[];terms:Record<string,string>}};
 const provider=await stub((_hit,req)=>{
   const body=JSON.parse(req.body);
   lastPrompt=body.messages[0].content;
-  assert.equal(body.model,'translation-fixture');
   lastInput=JSON.parse(body.messages[1].content);
   const {segments}=lastInput;
+  if(body.model==='review-fixture'){
+    assert.match(lastPrompt,/独立校对/);assert.equal(lastInput.drafts?.length,segments.length);
+    return {id:'reviewed',choices:[{message:{content:JSON.stringify({t:lastInput.drafts!.map(text=>text.replace('中文译文：','校对后译文：'))})}}]};
+  }
+  assert.equal(body.model,'translation-fixture');
   asked.open();
   const reply=()=>{onAnswer?.();return {id:'translation-fixture',choices:[{message:{content:JSON.stringify({t:invalidAnswers?[]:segments.map(s=>s.includes('never keeps')?'丢失了链接。':addedMarkup?'<a id="L0">中文译文：</a>'+s:'中文译文：'+s)})}}]};};
   return hold?hold.promise.then(reply):reply();
@@ -184,6 +188,79 @@ test('a budget stop between batches resumes from saved answers without paying fo
   finally{await sql`UPDATE budgets SET per_minute=1000 WHERE service='llm'`;}
   const [saved]=await sql`SELECT id FROM receipts WHERE purpose='translate_body' AND subject=${'article:'+articleId+'@1'}`;
   await run();assert.ok((await detail(articleId)).body?.language === 'translation');assert.equal((await sql`SELECT attempts FROM receipts WHERE id=${saved!.id}`)[0]!.attempts,1);
+});
+
+test('pre-context receipts replay without new charges, even after changing the prompt format',async()=>{
+  const {articleId}=await upsertMaterial(input('<p>Previously accepted wording.</p>'));
+  const legacy=await requestTranslation(articleId,1,['Previously accepted wording.']);
+  const calls=provider.hits();
+  await run();
+  assert.equal(provider.hits(),calls);
+  assert.equal((await sql`SELECT status FROM receipts WHERE id=${legacy.receiptId}`)[0]?.status,'completed');
+  assert.match((await detail(articleId)).body.html,/中文译文/);
+});
+
+test('the optional independent review uses its own receipt, preserves shielding and observes unresolved bills',async()=>{
+  const {articleId}=await upsertMaterial(input('<h2>Prompt caching</h2><p>Use <code>protected_sample</code>.</p>'));
+  const subject='article:'+articleId+'@1';
+  const before=provider.hits();
+  process.env.LLM_REVIEW_MODEL='review-fixture';
+  try{
+    await run();assert.equal(provider.hits(),before+2);
+    assert.deepEqual(lastInput.context?.outline,['Prompt caching']);
+    assert.equal(lastInput.context?.terms['prompt caching'],'提示词缓存');
+    assert.doesNotMatch(JSON.stringify(lastInput),/protected_sample/);
+    assert.match((await detail(articleId)).body.html,/校对后译文/);
+    const rows=await sql`SELECT id,purpose,status,model,request FROM receipts WHERE subject=${subject} ORDER BY id`;
+    assert.deepEqual(rows.map(r=>[r.purpose,r.status,r.model]),[
+      ['translate_body','completed','translation-fixture'],['review_body','completed','review-fixture']]);
+    assert.doesNotMatch(JSON.stringify(rows),/Prompt caching|protected_sample|中文译文/);
+    await sql`UPDATE reader_translations SET status='pending',body_html=NULL WHERE article_id=${articleId}`;
+    await run();assert.equal(provider.hits(),before+2);
+    await sql`UPDATE reader_translations SET status='pending',body_html=NULL WHERE article_id=${articleId}`;
+    await sql`UPDATE receipts SET status='unknown' WHERE id=${rows[1]!.id}`;
+    process.env.LLM_REVIEW_MODEL='different-reviewer';
+    await run();assert.equal(provider.hits(),before+2);
+    delete process.env.LLM_REVIEW_MODEL;await run();
+    assert.equal((await sql`SELECT status FROM reader_translations WHERE article_id=${articleId}`)[0]?.status,'pending');
+    process.env.LLM_REVIEW_MODEL='review-fixture';
+    await sql.begin(tx=>releaseUnknownReceipt(tx,Number(rows[1]!.id),'confirmed local review release'));
+    await run();assert.equal(provider.hits(),before+3);
+    assert.match((await detail(articleId)).body.html,/校对后译文/);
+  }finally{delete process.env.LLM_REVIEW_MODEL;}
+});
+
+test('changing a model cannot bypass an unknown body charge',async()=>{
+  const {articleId}=await upsertMaterial(input('<p>Unresolved payment.</p>'));
+  await run();
+  const [row]=await sql`UPDATE receipts SET status='unknown' WHERE subject=${'article:'+articleId+'@1'} RETURNING id`;
+  await sql`UPDATE reader_translations SET status='pending',body_html=NULL WHERE article_id=${articleId}`;
+  const before=provider.hits();
+  process.env.LLM_MODEL='another-model';
+  try{await run();assert.equal(provider.hits(),before);}
+  finally{process.env.LLM_MODEL='translation-fixture';}
+  await sql.begin(tx=>releaseUnknownReceipt(tx,Number(row!.id),'confirmed local release'));
+  await run();assert.equal(provider.hits(),before+1);
+});
+
+test('revoking full text during the first request stops the independent review and keeps the first receipt',async()=>{
+  const {articleId}=await upsertMaterial(input('<p>Review only when permitted.</p>'));
+  const before=provider.hits();process.env.LLM_REVIEW_MODEL='review-fixture';
+  hold=gate();asked=gate();const work=run();
+  try{
+    await asked.promise;
+    await sql`UPDATE sources SET site_fulltext=false WHERE id=${source}`;
+    const release=hold;hold=null;release.open(undefined);
+    await work;assert.equal(provider.hits(),before+1);
+    assert.equal((await detail(articleId)).body,null);
+    assert.equal((await sql`SELECT status FROM reader_translations WHERE article_id=${articleId}`)[0]?.status,'pending');
+    await sql`UPDATE sources SET site_fulltext=true WHERE id=${source}`;
+    await run();assert.equal(provider.hits(),before+2);
+    assert.match((await detail(articleId)).body.html,/校对后译文/);
+  }finally{
+    hold?.open(undefined);hold=null;delete process.env.LLM_REVIEW_MODEL;
+    await sql`UPDATE sources SET site_fulltext=true WHERE id=${source}`;
+  }
 });
 
 test('model requests use the configured outbound proxy rather than attempting a direct connection',async()=>{
