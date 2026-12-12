@@ -4,7 +4,7 @@ import { gate, tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { closeDb, sql } from "@agidawn/backend/db";
-import { assertAccepted, failureKind, ProviderRejectedError, BudgetExceededError, logicalKeyFor, markStalePendingReceipts, paidRequest, providerStopKey, ReceiptUnknownError, rejectReceivedResponse } from "@agidawn/backend/providers/receipts";
+import { assertAccepted, completeReceipt, failureKind, ProviderRejectedError, BudgetExceededError, logicalKeyFor, markStalePendingReceipts, paidRequest, providerStopKey, ReceiptBusyError, ReceiptUnknownError, rejectReceivedResponse } from "@agidawn/backend/providers/receipts";
 import { autoReleaseUnknownReceipts } from "@agidawn/backend/operations/recover";
 
 const usage = { prompt_tokens: 80, completion_tokens: 20, total_tokens: 100 };
@@ -250,6 +250,53 @@ test("an unknown outcome is released automatically once, so a lost answer costs 
   assert.equal(await status(), "unknown", "a second loss waits for the admin");
   await assert.rejects(paidRequest(req, lost), ReceiptUnknownError);
   assert.equal(sent, 2);
+});
+
+test("a delayed result remains usable while its attempt is unknown and has not been released", async () => {
+  const req = { service: "delay-" + tag(), purpose: "test", identity: "unreleased request" };
+  const first = await paidRequest(req, async () => {
+    await sql`UPDATE receipts SET updated_at=now()-interval '11 minutes' WHERE service=${req.service}`;
+    assert.equal(await markStalePendingReceipts(), 1);
+    return { response: "recorded" };
+  });
+  assert.equal(first.response, "recorded");
+  assert.equal((await paidRequest(req, async () => assert.fail("no repeat"))).reused, true);
+});
+
+for (const late of ["success", "timeout", "refusal"]) test(`a late ${late} cannot replace the answer of a newer paid attempt`, async () => {
+  const req = { service: "late-" + tag(), purpose: "test", identity: "one logical request" };
+  const started = gate(), finish = gate();
+  const first = paidRequest(req, async () => {
+    started.open();
+    await finish.promise;
+    if (late === "timeout") throw new Error("timeout");
+    if (late === "refusal") throw new ProviderRejectedError(req.service + " HTTP 402: insufficient balance", 402, false);
+    return { response: "obsolete", requestId: "old", usage };
+  });
+  await started.promise;
+  try {
+    await sql`UPDATE receipts SET updated_at=now()-interval '11 minutes' WHERE service=${req.service}`;
+    assert.equal(await markStalePendingReceipts(), 1);
+    await sql`UPDATE receipts SET updated_at=now()-interval '31 minutes' WHERE service=${req.service}`;
+    assert.equal((await autoReleaseUnknownReceipts()).released, 1);
+    const next = await paidRequest(req, async () => ({ response: "current", requestId: "new" }));
+    await completeReceipt(sql, next.receiptId);
+  } finally {
+    finish.open();
+    await Promise.allSettled([first]);
+  }
+  const [row] = await sql`SELECT status,attempts,response,request_id FROM receipts WHERE service=${req.service}`;
+  assert.deepEqual({ ...row }, { status: "completed", attempts: 2, response: "current", request_id: "new" });
+  await assert.rejects(first, ReceiptBusyError);
+  const attempts = await sql`SELECT status,error,request_id,usage FROM receipt_attempts WHERE service=${req.service} ORDER BY attempt`;
+  assert.match(attempts[0]!.error, /自动放行/);
+  if (late === "success") {
+    assert.equal(attempts[0]!.request_id, "old");
+    assert.deepEqual(attempts[0]!.usage, usage);
+  }
+  assert.equal(attempts[1]!.status, "received");
+  assert.equal((await sql`SELECT 1 FROM settings WHERE key=${providerStopKey(req.service)}`).length, 0);
+  assert.equal((await paidRequest(req, async () => assert.fail("no third request"))).response, "current");
 });
 
 // The classification the alert layer already uses: a TPM/RPM throttle may pass; an account, spending or

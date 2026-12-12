@@ -69,7 +69,7 @@ export class ModelOutputError extends Error {
  * What a failed paid call says about the work that made it. Each caller keeps its own policy per kind:
  * - off: model calls are switched off or the model is not configured
  * - budget: the service's budget window is full (or set to 0); nothing was sent
- * - busy: the same request is in flight elsewhere; nothing was sent
+ * - busy: another attempt owns the request, either before sending or when a delayed call returns
  * - outage: the provider turned the request away for now (rate limit, server error, no connection), unbilled
  * - unknown: it may have been billed and is not sent again until released (operations/recover.ts)
  * - refused: the provider refused it; the same request would be refused again
@@ -412,7 +412,7 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
           request = coalesce(request, '{}'::jsonb) || ${tx.json((req.requestSummary ?? {}) as never)}
         WHERE id = ${existing.id} RETURNING attempts`;
       const attemptId = await startAttempt(tx, existing.id, r!.attempts, req);
-      return { kind: "call" as const, id: existing.id, attemptId };
+      return { kind: "call" as const, id: existing.id, attemptId, attempt: r!.attempts };
     }
     await checkBudget(tx, req.service, req.model);
     await beforeRequest?.(tx);
@@ -426,7 +426,7 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
                WHERE logical_key = ${req.fallbackFor}`;
     }
     const attemptId = await startAttempt(tx, row!.id, 1, req);
-    return { kind: "call" as const, id: row!.id, attemptId };
+    return { kind: "call" as const, id: row!.id, attemptId, attempt: 1 };
   });
 
   if (claimed.kind === "reuse") return { receiptId: claimed.row.id, response: claimed.row.response, requestSummary: claimed.row.request, reused: true };
@@ -447,7 +447,10 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
     throw new ReceiptUnknownError(claimed.row.id, `Receipt ${claimed.row.id} has an unknown outcome; it is released once automatically, then from the admin`);
   }
 
-  const { id: receiptId, attemptId } = claimed;
+  const { id: receiptId, attemptId, attempt } = claimed;
+  // A stalled process may resume after recovery has released the receipt or even bought another
+  // answer. Only the still outstanding attempt can change the logical request and the provider stop.
+  const outstanding = sql`id = ${receiptId} AND attempts = ${attempt} AND status IN ('pending','unknown')`;
   const started = performance.now();
   let outcome: CallOutcome;
   try {
@@ -459,18 +462,21 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
     const status = error instanceof ProviderRejectedError ? "failed" : "unknown";
     // "unknown": the request may have reached the provider (timeout, reset): do not re-send automatically.
     const message = (error instanceof ProviderRejectedError ? error.message : String(error)).slice(0, 2000);
-    await sql.begin(async (tx) => {
-      await tx`UPDATE receipts SET status = ${status}, error = ${message}, updated_at = now() WHERE id = ${receiptId}`;
+    const accepted = await sql.begin(async (tx) => {
+      const [current] = await tx`UPDATE receipts SET status = ${status}, error = ${message}, updated_at = now() WHERE ${outstanding} RETURNING id`;
+      if (!current) return false;
       await tx`UPDATE receipt_attempts SET status = ${status}, error = ${message}, latency_ms = ${Math.round(performance.now() - started)}, finished_at = now() WHERE id = ${attemptId}`;
       if (spendingRefused) await stopForRefusal(tx, providerStopKey(req.service, req.model));
+      return true;
     });
+    if (!accepted) throw new ReceiptBusyError(`Receipt ${receiptId} no longer awaits attempt ${attempt}`);
     // The first transport failure needs the same durable identity as a later unknown-result retry.
     if (status === "unknown") throw new ReceiptUnknownError(receiptId, message, { cause: error, attempted: true });
     throw error;
   }
 
-  await sql.begin(async (tx) => {
-    await tx`
+  const accepted = await sql.begin(async (tx) => {
+    const [current] = await tx`
       UPDATE receipts SET
         status = 'received',
         response = ${tx.json((outcome.response ?? null) as never)},
@@ -481,7 +487,8 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
         cost_basis = ${outcome.cost?.basis ?? null},
         received_at = now(),
         updated_at = now()
-      WHERE id = ${receiptId}`;
+      WHERE ${outstanding} RETURNING id`;
+    // Even a superseded answer can be billed. Preserve the earlier release note on its attempt.
     await tx`
       UPDATE receipt_attempts SET
         status = 'received', request_id = ${outcome.requestId ?? null}, usage = ${outcome.usage ? tx.json(outcome.usage as never) : null},
@@ -489,8 +496,10 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
         latency_ms = ${Math.round(performance.now() - started)}, finished_at = now()
       WHERE id = ${attemptId}`;
     // A real answer is the only proof that access is back; it releases a stop without waiting for it.
-    await clearStop(tx, providerStopKey(req.service, req.model));
+    if (current) await clearStop(tx, providerStopKey(req.service, req.model));
+    return !!current;
   });
+  if (!accepted) throw new ReceiptBusyError(`Receipt ${receiptId} no longer awaits attempt ${attempt}`);
   return { receiptId, response: outcome.response, requestSummary: req.requestSummary, reused: false };
 }
 
