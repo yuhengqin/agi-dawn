@@ -1,5 +1,5 @@
 import { SITE } from "@agidawn/site";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { Route } from "./+types/source";
 import { REPLACEABLE_SOURCE_KINDS, type AdminSource, type AdminSourceDetail, type AdminSourcePreview, type AdminSourceUpdate } from "@agidawn/contracts/admin";
@@ -54,6 +54,23 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
   const { draft, update: setDraft, conflict, reset, notice, failed } = useAdminDraft(reload, draftOf(s), fieldLabels, {
     kind: KIND_LABEL, participation_mode: MODE_LABEL, tier: TIER_LABEL,
   });
+  const settings = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // An edit to the server-rendered form may precede React's change handlers.
+    const edits: Partial<Draft> = {};
+    for (const key of Object.keys(draft) as Array<keyof Draft>) {
+      const field = settings.current?.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(`[name="${key}"]`);
+      if (!field) continue;
+      if (key === "site_fulltext" || key === "first_party") {
+        if (field instanceof HTMLInputElement && field.checked !== field.defaultChecked) edits[key] = field.checked;
+      } else if (key === "interval_minutes") {
+        if (field.value !== String(draft[key])) edits[key] = Number(field.value);
+      } else if (field.value !== draft[key]) {
+        edits[key] = field.value;
+      }
+    }
+    if (Object.keys(edits).length) setDraft({ ...draft, ...edits });
+  }, []);
   const configInput = useSourceConfig();
   const editablePreview = (REPLACEABLE_SOURCE_KINDS as readonly string[]).includes(draft.kind);
   const previewKey = JSON.stringify([s.id, draft.kind, draft.config, draft.participation_mode, editablePreview ? null : s.updated_at]);
@@ -155,41 +172,41 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
       )}
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
-        <div className="min-w-0 space-y-5">
+        <div ref={settings} className="min-w-0 space-y-5">
           <Card title="设置" right={<span>版本 {bj(s.updated_at, true)}</span>}>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="名称">
-                <Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+                <Input name="name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
               </Field>
               {(REPLACEABLE_SOURCE_KINDS as readonly string[]).includes(s.kind) && (
                 <Field label="采集方式" hint="调整后保留信源与历史内容；请填写对应的完整配置并预览">
-                  <Select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value })}>
+                  <Select name="kind" value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value })}>
                     {REPLACEABLE_SOURCE_KINDS.map(kind => <option key={kind} value={kind}>{KIND_LABEL[kind]}</option>)}
                   </Select>
                 </Field>
               )}
               <Field label="采集间隔（分钟）">
-                <Input type="number" min={1} max={1440} value={draft.interval_minutes} onChange={(e) => setDraft({ ...draft, interval_minutes: Number(e.target.value) })} />
+                <Input name="interval_minutes" type="number" min={1} max={1440} value={draft.interval_minutes} onChange={(e) => setDraft({ ...draft, interval_minutes: Number(e.target.value) })} />
               </Field>
               <Field label="参与方式" hint="只有文章来源会公开展示；其他模式保留为内部采集">
-                <Select value={draft.participation_mode} onChange={(e) => setDraft({ ...draft, participation_mode: e.target.value })}>
+                <Select name="participation_mode" value={draft.participation_mode} onChange={(e) => setDraft({ ...draft, participation_mode: e.target.value })}>
                   {Object.entries(MODE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                 </Select>
               </Field>
               <Field label="等级" hint="仅 T1 为一手信源">
-                <Select value={draft.tier} onChange={(e) => setDraft({ ...draft, tier: e.target.value })}>
+                <Select name="tier" value={draft.tier} onChange={(e) => setDraft({ ...draft, tier: e.target.value })}>
                   {Object.entries(TIER_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                 </Select>
               </Field>
               <Field label="标签（逗号分隔）">
-                <Input value={draft.tags} onChange={(e) => setDraft({ ...draft, tags: e.target.value })} />
+                <Input name="tags" value={draft.tags} onChange={(e) => setDraft({ ...draft, tags: e.target.value })} />
               </Field>
               <div className="flex flex-col justify-end gap-2 text-[13px] text-ink-2">
                 {([
                   ["site_fulltext", "站内可展示全文"],
                 ] as const).map(([k, label]) => (
                   <label key={k} className="inline-flex items-center gap-2">
-                    <input type="checkbox" className="size-4 accent-[var(--accent)]" checked={draft[k]} onChange={(e) => setDraft({ ...draft, [k]: e.target.checked })} />
+                    <input name={k} type="checkbox" className="size-4 accent-[var(--accent)]" checked={draft[k]} onChange={(e) => setDraft({ ...draft, [k]: e.target.checked })} />
                     {label}
                   </label>
                 ))}
@@ -197,7 +214,7 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
             </div>
             <div className="mt-4">
               <Field label="采集配置（JSON）">
-                <Textarea className="font-mono !text-[12px]" rows={Math.min(18, draft.config.split("\n").length + 1)} value={draft.config} onChange={(e) => { configInput.clear(); setDraft({ ...draft, config: e.target.value }); }} spellCheck={false} />
+                <Textarea name="config" className="font-mono !text-[12px]" rows={Math.min(18, draft.config.split("\n").length + 1)} value={draft.config} onChange={(e) => { configInput.clear(); setDraft({ ...draft, config: e.target.value }); }} spellCheck={false} />
               </Field>
               {configInput.notice}
             </div>

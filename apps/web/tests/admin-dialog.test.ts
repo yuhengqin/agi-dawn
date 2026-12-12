@@ -86,29 +86,40 @@ test("changing visibility keeps corrections, uses the new version and requires c
 for(const engine of [chromium,webkit])test(`source save keeps its reason across a failed conflict check (${engine.name()})`,async()=>{
   const source={id:"demo",kind:"rss",tags:[],name:"示例",health:"ok",config:{feedUrl:"https://example.org/a"},interval_minutes:15,tier:"T2",participation_mode:"editorial",enabled:true,updated_at:stamp};
   let failRead=false;
+  const writes: unknown[] = [];
   const web=await startWebServer(fakeApi(async(url,res,req)=>{
     if(url.pathname!=="/api/admin/sources/demo")return owner(url);
-    if(req.method==="PATCH"){await jsonBody(req);failRead=true;source.updated_at=nextStamp;res.statusCode=409;return {detail:"已变化"};}
+    if(req.method==="PATCH"){writes.push(await jsonBody(req));failRead=true;source.updated_at=nextStamp;res.statusCode=409;return {detail:"已变化"};}
     if(failRead){failRead=false;res.statusCode=503;return {};}
     return {source,items:[],runs:[],stats:{total:0,last7d:0},history:[]};
   }));
   const browser=await engine.launch();
+  let release=()=>{};
+  const scripts=new Promise<void>(resolve=>release=resolve);
   try{
-    const page=await browser.newPage();await visit(page,web.origin+"/admin/sources/demo");
+    const page=await browser.newPage();
+    await page.route("**/*.js",async route=>{await scripts;await route.continue();});
+    await page.goto(web.origin+"/admin/sources/demo",{waitUntil:"commit"});
     const name=page.getByLabel("名称",{exact:true}),save=page.getByRole("button",{name:"保存",exact:true});
     const dialog=page.getByRole("dialog"),reason=dialog.getByRole("textbox");
-    await name.fill("草稿名");await save.click();await reason.fill("核实名称");
+    await name.fill("草稿名");
+    await page.getByLabel("采集间隔（分钟）").fill("21");
+    await page.getByLabel("等级",{exact:false}).selectOption("T1");
+    release();
+    await expect(save).toBeEnabled();
+    await save.click();await reason.fill("核实名称");
     await dialog.getByRole("button",{name:"确认",exact:true}).click();
     const compare=page.getByRole("button",{name:"重新载入核对"});
     await expect(dialog.getByRole("button",{name:"确认",exact:true})).toBeEnabled();
     await page.keyboard.press("Escape");await compare.click();
+    assert.deepEqual(writes,[{patch:{name:"草稿名",interval_minutes:21,tier:"T1"},version:stamp,reason:"核实名称"}]);
     await expect(page.getByText(/核对失败/)).toBeVisible();await compare.click();
     await expect(compare).toHaveCount(0);await expect(name).toHaveValue("草稿名");
     await save.click();await expect(reason).toHaveValue("核实名称");await page.keyboard.press("Escape");
     await page.getByRole("button",{name:"暂停",exact:true}).click();await expect(reason).toHaveValue("");
     await page.keyboard.press("Escape");await name.fill("示例");await name.fill("另一项修改");
     await save.click();await expect(reason).toHaveValue("");
-  }finally{await browser.close();await web.stop();}
+  }finally{release();await browser.close();await web.stop();}
 });
 
 test("source preview follows the submitted settings and pausing never writes or clears the draft",async()=>{
