@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import type { Route } from "./+types/source";
 import { REPLACEABLE_SOURCE_KINDS, type AdminSource, type AdminSourceDetail, type AdminSourcePreview, type AdminSourceUpdate } from "@agidawn/contracts/admin";
 import { adminGet } from "../../lib/admin.server";
+import { takeTextareaDraft } from "../../lib/hydration";
 import { useAdminAction } from "../../features/admin/action";
 import { bj, duration, num } from "../../features/admin/format";
 import { HEALTH_LABEL, KIND_LABEL, MODE_LABEL, TIER_LABEL, VISIBILITY_LABEL, PROCESSING_LABEL, RUN_LABEL } from "../../features/admin/labels";
@@ -55,8 +56,11 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
     kind: KIND_LABEL, participation_mode: MODE_LABEL, tier: TIER_LABEL,
   });
   const settings = useRef<HTMLDivElement>(null);
+  const restored = useRef(false);
   useLayoutEffect(() => {
     // An edit to the server-rendered form may precede React's change handlers.
+    if (restored.current) return;
+    restored.current = true;
     const edits: Partial<Draft> = {};
     for (const key of Object.keys(draft) as Array<keyof Draft>) {
       const field = settings.current?.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(`[name="${key}"]`);
@@ -65,8 +69,9 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
         if (field instanceof HTMLInputElement && field.checked !== field.defaultChecked) edits[key] = field.checked;
       } else if (key === "interval_minutes") {
         if (field.value !== String(draft[key])) edits[key] = Number(field.value);
-      } else if (field.value !== draft[key]) {
-        edits[key] = field.value;
+      } else {
+        const value = field instanceof HTMLTextAreaElement ? takeTextareaDraft(field) : field.value;
+        if (value !== draft[key]) edits[key] = value;
       }
     }
     if (Object.keys(edits).length) setDraft({ ...draft, ...edits });
@@ -214,7 +219,7 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
             </div>
             <div className="mt-4">
               <Field label="采集配置（JSON）">
-                <Textarea name="config" className="font-mono !text-[12px]" rows={Math.min(18, draft.config.split("\n").length + 1)} value={draft.config} onChange={(e) => { configInput.clear(); setDraft({ ...draft, config: e.target.value }); }} spellCheck={false} />
+                <Textarea name="config" data-preserve-draft className="font-mono !text-[12px]" rows={Math.min(18, draft.config.split("\n").length + 1)} value={draft.config} onChange={(e) => { configInput.clear(); setDraft({ ...draft, config: e.target.value }); }} spellCheck={false} />
               </Field>
               {configInput.notice}
             </div>

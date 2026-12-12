@@ -122,6 +122,56 @@ for(const engine of [chromium,webkit])test(`source save keeps its reason across 
   }finally{release();await browser.close();await web.stop();}
 });
 
+for (const engine of [chromium, webkit]) for (const edit of ["config", "mixed", "invalid"]) {
+  test(`source JSON edited before hydration survives and submits only edited fields (${edit}, ${engine.name()})`, async () => {
+    const source = { id:"demo", kind:"rss", tags:[], name:"示例", health:"ok", config:{feedUrl:"https://example.org/a"},
+      interval_minutes:15, tier:"T2", participation_mode:"editorial", site_fulltext:false, enabled:true, updated_at:stamp };
+    const writes: unknown[] = [];
+    const web = await startWebServer(fakeApi(async (url,res,req) => {
+      if (url.pathname !== "/api/admin/sources/demo") return owner(url);
+      if (req.method === "PATCH") {
+        writes.push(await jsonBody(req));
+        res.statusCode = 409;
+        return {detail:"已变化"};
+      }
+      return {source, items:[], runs:[], stats:{total:0,last7d:0}, history:[]};
+    }));
+    const browser = await engine.launch();
+    let release = () => {};
+    const scripts = new Promise<void>(resolve => release = resolve);
+    try {
+      const page = await browser.newPage({viewport:{width:1366,height:860}});
+      await page.route("**/*.js", async route => { await scripts; await route.continue(); });
+      await page.goto(web.origin+"/admin/sources/demo", {waitUntil:"commit"});
+      const config = page.getByLabel("采集配置（JSON）"), save = page.getByRole("button",{name:"保存",exact:true});
+      const value = {feedUrl:"https://example.org/new"};
+      const draft = edit === "invalid" ? '{\n"feedUrl":,}' : JSON.stringify(value);
+      await config.fill(draft);
+      if (edit === "mixed") {
+        await page.getByLabel("标签（逗号分隔）").fill("news, source");
+        await page.getByLabel("站内可展示全文").check();
+      }
+      await expect(config).toHaveValue(draft);
+      release();
+      await expect(save).toBeEnabled();
+      await expect(config).toHaveValue(draft);
+      await save.click();
+      if (edit === "invalid") {
+        await expect(page.getByText(/配置不是合法 JSON/)).toContainText("第 2 行");
+        await expect(config).toHaveValue(draft);
+        assert.deepEqual(writes, []);
+        await config.fill(JSON.stringify(value));
+        await save.click();
+      }
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("textbox").fill("更新地址");
+      await dialog.getByRole("button",{name:"确认",exact:true}).click();
+      const patch = edit === "mixed" ? {config:value, tags:["news","source"], site_fulltext:true} : {config:value};
+      await expect.poll(() => writes).toEqual([{patch, version:stamp, reason:"更新地址"}]);
+    } finally { release(); await browser.close(); await web.stop(); }
+  });
+}
+
 test("source preview follows the submitted settings and pausing never writes or clears the draft",async()=>{
   let release!:()=>void;
   const held=new Promise<void>(resolve=>release=resolve),writes:unknown[]=[];
