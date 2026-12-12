@@ -1,14 +1,15 @@
 import * as cheerio from 'cheerio';
 import type {AnyNode,Element} from 'domhandler';
 import {sanitizeBody} from '@agidawn/backend/content/sanitize';
-import {articleContext,factualIssue,inlineStructure,type TranslationContext} from './quality.ts';
+import {articleContext,inlineStructure,type TranslationContext} from './quality.ts';
+import {inspectTranslation,type Finding} from './facts.ts';
 export {isChineseBody} from '@agidawn/backend/content/reading';
 
 export type BodyRetry={retryReasons:string[];attemptTag?:'retry'};
 type Reply=Promise<{t:string[]|null;receiptId:number}>;
 type Request=(parts:string[],retry:BodyRetry|undefined,context:TranslationContext)=>Reply;
 type Review=(parts:string[],drafts:string[],context:TranslationContext)=>Reply;
-type CheckedSegment={html:string;reason?:never}|{reason:string;html?:never};
+type CheckedSegment={html:string;reason?:never;checks:Finding[]}|{reason:string;html?:never;checks?:never};
 const blocks=new Set(['p','h1','h2','h3','h4','h5','h6','li','blockquote','figcaption','td','th','dt','dd','caption']);
 const container=/^(p|h[1-6]|li|blockquote|figcaption|td|th|dt|dd|caption|ul|ol|dl|table|thead|tbody|tfoot|tr|pre|figure|div)$/;
 const protectedElements='picture, video, img, code, math, svg, [data-reader-math="katex"]';
@@ -22,9 +23,13 @@ function shield(html:string){
   $('a').each((i,node)=>{links.push({...node.attribs});node.attribs={id:`L${i}`};});
   return {html:$.html(),tokens,links};
 }
-function restore(text:string,input:ReturnType<typeof shield>):CheckedSegment{
+function prose(html:string){
+  const $=cheerio.load(html,null,false);
+  $(protectedElements).remove();
+  return $.root().text().replace(/⟦\d+⟧/g,'').replace(/https?:\/\/[^\s<>]+/g,'').replace(/\s+/g,' ').trim();
+}
+function restore(text:string,input:ReturnType<typeof shield>,nearby=''):CheckedSegment{
   if(!text.trim())return {reason:'译文为空，请翻译此片段。'};
-  const prose=(html:string)=>{const $=cheerio.load(html,null,false);$(protectedElements).remove();return $.root().text().replace(/⟦\d+⟧/g,'').replace(/https?:\/\/[^\s<>]+/g,'').replace(/\s+/g,' ').trim();};
   const before=prose(input.html),after=prose(text);
   if(!/[{}\[\]]/.test(before)&&/[{}\[\]]/.test(after))return {reason:'译文正文出现原文没有的 JSON 分隔符，请移除多余符号。'};
   const words=(value:string)=>value.match(/[A-Za-z]+(?:['’-][A-Za-z]+)*/g)??[];
@@ -56,13 +61,14 @@ function restore(text:string,input:ReturnType<typeof shield>):CheckedSegment{
   }
   if(structure!==inlineStructure(cheerio.load(input.html,null,false)))
     return {reason:'译文改变了行内标签、属性或嵌套关系。请保留原标签，只翻译可读文字。'};
-  const issue=factualIssue(before,after);
-  if(issue)return {reason:issue};
-  return {html:$.html().replace(/⟦(\d+)⟧/g,(_,n:string)=>input.tokens[Number(n)]!)};
+  const checks=inspectTranslation(before,after,nearby);
+  const issue=checks.find(check=>check.level==='retry');
+  if(issue)return {reason:issue.reason};
+  return {html:$.html().replace(/⟦(\d+)⟧/g,(_,n:string)=>input.tokens[Number(n)]!),checks};
 }
 
 function proseSegments($:cheerio.CheerioAPI){
-  const all:Array<{html:string;heading?:boolean;write:(html:string)=>void}>=[];
+  const all:Array<{html:string;heading?:number;write:(html:string)=>void}>=[];
   // Direct text around nested lists/paragraphs is a segment too, without adding wrapper elements.
   const visit=(nodes:AnyNode[])=>{
     let inline:AnyNode[]=[];
@@ -77,7 +83,7 @@ function proseSegments($:cheerio.CheerioAPI){
       const element=node as Element;
       if(['pre','code','math','svg'].includes(element.name))continue;
       const child=element.children.some(n=>n.type==='tag'&&container.test((n as Element).name));
-      if(blocks.has(element.name)&&!child){if(/\p{L}/u.test($(element).text()))all.push({html:$(element).html()??'',heading:/^h[1-6]$/.test(element.name),write:text=>{$(element).html(text);}});}
+      if(blocks.has(element.name)&&!child){if(/\p{L}/u.test($(element).text()))all.push({html:$(element).html()??'',heading:/^h[1-6]$/.test(element.name)?Number(element.name[1]):undefined,write:text=>{$(element).html(text);}});}
       else visit(element.children);
     }
     flush();
@@ -107,9 +113,9 @@ export async function translateHtml(html:string,request:Request,previous?:{sourc
   type Segment={index:number;input:ReturnType<typeof shield>;result?:CheckedSegment;draft?:string};
   const parts:Segment[]=chosen.map((segment,index)=>{
     const input=shield(segment.html),html=cache.get(key(input));
-    return {input,index,result:html===undefined?undefined:{html}};
+    return {input,index,result:html===undefined?undefined:{html,checks:[]}};
   });
-  const context=articleContext(parts.map(part=>({html:part.input.html,heading:!!chosen[part.index]!.heading})));
+  const context=articleContext(parts.map(part=>({html:part.input.html,heading:chosen[part.index]!.heading})));
   const receiptIds:number[]=[],reviewIds:number[]=[];
   const wrongCount='上一批译文条数与原文不符。请按顺序为每个片段返回一条译文。';
   async function send(batch:Segment[],attemptTag?:'retry',split=false):Promise<void>{
@@ -122,11 +128,11 @@ export async function translateHtml(html:string,request:Request,previous?:{sourc
       });
       feedback={attemptTag,retryReasons};
     }
-    const {t,receiptId}=await request(batch.map(part=>part.input.html),feedback,context(batch[0]!.index,batch.at(-1)!.index));
+    const {t,receiptId}=await request(batch.map(part=>part.input.html),feedback,context.batch(batch.map(part=>part.index)));
     receiptIds.push(receiptId);
     if(t?.length===batch.length){
       batch.forEach((part,i)=>{
-        part.result=restore(t[i]!,part.input);
+        part.result=restore(t[i]!,part.input,context.nearby(part.index));
         if(part.result.html!==undefined)part.draft=t[i]!;
       });
     }else if(!split&&batch.length>1){
@@ -148,12 +154,15 @@ export async function translateHtml(html:string,request:Request,previous?:{sourc
   await batches(parts.filter(part=>!part.result),batch=>send(batch));
   await batches(parts.filter(part=>part.result?.reason),batch=>send(batch,'retry'));
   if(review)await batches(parts.filter(part=>part.draft!==undefined),async batch=>{
+    const scope=context.batch(batch.map(part=>part.index));
+    scope.checks=batch.flatMap((part,i)=>part.result?.checks?.map(check=>({segment:i+1,...check}))??[]).slice(0,8);
     const {t,receiptId}=await review(batch.map(part=>part.input.html),batch.map(part=>part.draft!),
-      context(batch[0]!.index,batch.at(-1)!.index));
+      scope);
     reviewIds.push(receiptId);receiptIds.push(receiptId);
-    batch.forEach((part,i)=>{part.result=t?.length===batch.length?restore(t[i]!,part.input):{reason:wrongCount};});
+    batch.forEach((part,i)=>{part.result=t?.length===batch.length?restore(t[i]!,part.input,context.nearby(part.index)):{reason:wrongCount};});
   });
   let segments=0;
   parts.forEach(({result},i)=>{if(result?.html!==undefined){chosen[i]!.write(result.html);segments++;}});
-  return {html:sanitizeBody($.html()),complete:segments===all.length&&all.length>0,segments,receiptIds,reviewIds};
+  const checks=parts.flatMap(({index,result})=>result?.checks?.map(({kind})=>({segment:index+1,kind}))??[]);
+  return {html:sanitizeBody($.html()),complete:segments===all.length&&all.length>0,segments,receiptIds,reviewIds,checks};
 }

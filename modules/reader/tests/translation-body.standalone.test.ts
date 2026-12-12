@@ -203,3 +203,66 @@ test('an independent review gets only validated drafts and cannot introduce new 
   assert.match(result.html,/It costs \$9/);assert.match(result.html,/<code>tool<\/code>/);
   assert.match(result.html,/一句完整的话/);assert.doesNotMatch(result.html,/90 美元/);
 });
+
+test('section context disambiguates a repeated term even on a sparse retry, without leaking protected material',async()=>{
+  const html='<h2>Event streams</h2><h3>Late events</h3><p>The watermark advances.</p>'+
+    '<p>Key Value Cache (KVC) is reused. <code>hiddenPayload</code></p>'+
+    '<h2>Image processing</h2><p>Add a watermark.</p><p>See <a href="https://hidden.invalid">KVC</a>.</p>';
+  let calls=0;
+  const result=await translateHtml(html,async(parts,retry,context)=>{
+    calls++;
+    const data=JSON.stringify(context);
+    assert.doesNotMatch(data,/hiddenPayload|hidden\.invalid|⟦0⟧/);
+    assert.match(data,/Key Value Cache/);
+    if(!retry)return {t:['事件流','迟到事件','','重复使用键值缓存（KVC）。⟦0⟧','图像处理','','参见 <a id="L0">KVC</a>。'],receiptId:1};
+    assert.deepEqual(parts,['The watermark advances.','Add a watermark.']);
+    const {sections,articleTerms}=JSON.parse(data);
+    assert.ok(articleTerms.some((term:string)=>term.includes('Key Value Cache (KVC)')));
+    assert.deepEqual(sections.map((s:{from:number})=>s.from),[1,2]);
+    assert.deepEqual(sections[0].path,['Event streams','Late events']);
+    assert.deepEqual(sections[1].path,['Image processing']);
+    assert.deepEqual(sections.map((section:{senses:{prefer:string}[]})=>section.senses.map(s=>s.prefer)),[['水位线'],['水印']]);
+    return {t:['水位线向前推进。','添加水印。'],receiptId:2};
+  });
+  assert.equal(result.complete,true);assert.equal(calls,2);
+});
+
+test('review evidence identifies suspect clauses without billing a retry for a heuristic or forcing a rewrite',async()=>{
+  const source=['The client calls the server.','Only if the cache is warm, we skip the read.','The model does not store prompts.'];
+  const drafts=['服务器调用客户端。','我们跳过读取。','模型会保存提示词。'];
+  const html=source.map(text=>'<p>'+text+'</p>').join('');
+  let calls=0;
+  const answer=async()=>({t:drafts,receiptId:++calls});
+  const initial=await translateHtml(html,answer);
+  assert.equal(calls,1);assert.equal(initial.complete,true);
+  assert.deepEqual(initial.checks.map(check=>check.kind),['subject','condition','negation']);
+  const reviewed=await translateHtml(html,answer,undefined,async(parts,received,context)=>{
+    assert.deepEqual(parts,source);assert.deepEqual(received,drafts);
+    const {checks}=JSON.parse(JSON.stringify(context));
+    assert.deepEqual(checks.map((c:{segment:number;kind:string})=>[c.segment,c.kind]),[[1,'subject'],[2,'condition'],[3,'negation']]);
+    for(const check of checks){
+      assert.ok(source[check.segment-1]!.includes(check.source));
+      assert.ok(drafts[check.segment-1]!.includes(check.translation));
+    }
+    return {t:['客户端调用服务器。','只有缓存预热后，我们才会跳过读取。','模型不存储提示词。'],receiptId:++calls};
+  });
+  assert.equal(calls,3);assert.equal(reviewed.complete,true);
+  assert.deepEqual(reviewed.checks,[]);
+  assert.match(reviewed.html,/模型不存储提示词/);
+});
+
+test('batches share sampled prose and definitions only from this revision and the eligible character range',async()=>{
+  const html=['We use Key Value Cache (KVC).','Background. '.repeat(300),'KVC reduces memory use.',
+    'Results. '.repeat(420),'The sample ends here.','Excluded term: '.repeat(4100),'Beyond the limit.']
+    .map(line=>'<p>'+line+'</p>').join('');
+  let calls=0;
+  const result=await translateHtml(html,async(parts,_retry,context)=>{
+    assert.equal(context.middle,'KVC reduces memory use.');
+    assert.equal(context.closing,'The sample ends here.');
+    assert.ok(context.articleTerms.includes('Key Value Cache (KVC)'));
+    assert.doesNotMatch(JSON.stringify({parts,context}),/Excluded term|Beyond the limit/);
+    return {t:parts.map(()=>'按当前版本翻译。'),receiptId:++calls};
+  });
+  assert.ok(calls>1);assert.equal(result.complete,false);assert.equal(result.segments,5);
+  assert.match(result.html,/Beyond the limit/);
+});

@@ -4,8 +4,9 @@ import {shutdownSignal} from '@agidawn/backend/lib/shutdown';
 import {refreshReading} from "@agidawn/backend/publication/reading-projection";
 import {canReadArticleBody} from '@agidawn/backend/publication/access';
 import {completeReceipt,rejectReceivedResponse,ModelOutputError,failureKind} from '@agidawn/backend/providers/receipts';
-import {requestTranslation,StaleTranslation} from './model.ts';
+import {assertBodyEligible,requestTranslation,StaleTranslation} from './model.ts';
 import {isChineseBody,translateHtml} from './body.ts';
+import type {Finding} from './facts.ts';
 
 /** Only this creation event grants eligibility; republishing old articles cannot opt them in. */
 export async function registerTranslation({id}:{id:string},tx:Db){
@@ -25,6 +26,7 @@ export async function publicationTranslation(input:PublishedBodyInput){
 export async function translatePending(started=Date.now(),durationMs=240_000){
   if(process.env.MODEL_CALLS_ENABLED!=='true')return {done:0};
   let done=0;
+  const checks:Array<{articleId:string;revision:number;total:number;items:{segment:number;kind:Finding['kind']}[]}>=[];
   const rows=await sql`SELECT t.article_id,t.body_revision,t.source_html,a.language FROM reader_translations t
     JOIN articles a ON a.id=t.article_id WHERE t.status='pending' AND t.source_html IS NOT NULL
     AND a.body_revision=t.body_revision AND a.body_html=t.source_html ORDER BY t.updated_at,t.article_id`;
@@ -55,16 +57,23 @@ export async function translatePending(started=Date.now(),durationMs=240_000){
         for(const id of new Set(invalid))await rejectReceivedResponse(id,'translation lost protected content');
         throw new ModelOutputError('No usable translated segments');
       }
-      await sql.begin(async tx=>{
+      const published=await sql.begin(async tx=>{
         // Match the article -> translation lock order used by material capture.
-        await tx`SELECT id FROM articles WHERE id=${articleId} FOR UPDATE`;
+        const [current]=await tx`SELECT id FROM articles WHERE id=${articleId} AND body_revision=${revision} AND body_html=${source} FOR UPDATE`;
+        // 旧修订已经被替换，结清该批回执。当前修订失去许可时则保留已收到的答复等待恢复。
+        for(const id of new Set(result.receiptIds))await completeReceipt(tx,id);
+        if(!current)return false;
+        await assertBodyEligible(tx,articleId,revision);
         const saved=await tx`UPDATE reader_translations SET body_html=${result.segments?result.html:null},complete=${result.complete},
           status=${result.segments?(result.complete?'translated':'partial'):'skipped'},model=${model},error=NULL,updated_at=now()
           WHERE article_id=${articleId} AND body_revision=${revision} AND source_html=${source} AND status='pending' RETURNING article_id`;
-        for(const id of new Set(result.receiptIds))await completeReceipt(tx,id);
         if(saved.length)await refreshReading(tx,articleId);
         if(saved.length)await emit('articleChanged',{id:articleId,kind:'body',reason:'body translation'},tx);
+        return !!saved.length;
       });
+      if(!published)continue;
+      // job_runs 仅记录最终译文中尚存的疑点位置，便于人工核对，不记录原文或译文。
+      if(result.checks.length)checks.push({articleId,revision,total:result.checks.length,items:result.checks.slice(0,12)});
       done++;
     }catch(error){
       if(error instanceof StaleTranslation)continue;
@@ -76,5 +85,5 @@ export async function translatePending(started=Date.now(),durationMs=240_000){
         WHERE article_id=${articleId} AND body_revision=${revision} AND source_html=${source} AND status='pending'`;
     }
   }
-  return {done};
+  return checks.length?{done,checks}:{done};
 }
