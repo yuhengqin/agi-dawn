@@ -2,7 +2,7 @@ import { load } from "cheerio";
 import type { AnyNode } from "domhandler";
 import { shortHash } from "@agidawn/backend/lib/ids";
 import { collapseWhitespace } from "@agidawn/backend/lib/text";
-import { factualIssue } from "../modules/reader/translation/quality.ts";
+import { inspectTranslation, type Finding } from "../modules/reader/translation/facts.ts";
 
 interface Block {
   n: number;
@@ -137,14 +137,28 @@ export function localClues(items: Block[]) {
 export function translationClues(original: Block[], translated: Block[]) {
   const aligned = original.length === translated.length && original.every((b, i) =>
     b.kind === translated[i]!.kind && String(b.columns) === String(translated[i]!.columns));
+  const clues: { n: number; kind: Finding["kind"] | "protected" | "untranslated"; level: Finding["level"]; reason: string }[] = [];
   // A paragraph removed from one version must not shift all subsequent pairs.
-  const clues = aligned ? original.flatMap((block, i) => {
+  if (!aligned) return { aligned, clues };
+  let heading = "", lead = "";
+  for (const [i, block] of original.entries()) {
     const target = translated[i]!;
-    const reason = block.kind === "image" || block.kind === "code"
-      ? signature(block) !== signature(target) && "受保护内容有变化"
-      : block.text === target.text && /(?:[a-z]+\s+){8}/i.test(block.text)
-        ? "长段英文相同" : factualIssue(block.text, target.text);
-    return reason ? [{ n: block.n, reason }] : [];
-  }) : [];
+    const n = block.n;
+    if (block.kind === "image" || block.kind === "code") {
+      if (signature(block) !== signature(target)) clues.push({ n, kind: "protected", level: "review", reason: "受保护内容有变化" });
+      continue;
+    }
+    if (block.kind === "heading") {
+      heading = block.text.slice(0, 100);
+      lead = "";
+    } else if (!lead && block.kind === "text") lead = block.text.slice(0, 160);
+    if (block.text === target.text) {
+      if (/(?:[a-z]+\s+){8}/i.test(block.text)) clues.push({ n, kind: "untranslated", level: "review", reason: "长段英文相同" });
+      continue;
+    }
+    for (const { kind, level, reason } of inspectTranslation(block.text, target.text, heading + " " + lead)) {
+      clues.push({ n, kind, level, reason });
+    }
+  }
   return { aligned, clues };
 }

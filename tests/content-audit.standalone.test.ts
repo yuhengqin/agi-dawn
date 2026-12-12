@@ -80,6 +80,18 @@ test("block evidence keeps structure and translation positions without executing
   assert.deepEqual(translationClues(source.slice(1), translated), { aligned: false, clues: [] });
 });
 
+test("the read-only audit distinguishes factual conflicts from contextual review and resets context at headings", () => {
+  const source = describe("<h2>Event time in streaming</h2><p>Advance the watermark.</p>" +
+    "<p>The client must not spend $40.</p><h2>Images</h2><p>Keep the watermark.</p>");
+  const translated = describe("<h2>流处理中的事件时间</h2><p>推进水印。</p>" +
+    "<p>客户端必须花费 45 美元。</p><h2>图像</h2><p>保留水印。</p>");
+  const result = translationClues(source, translated);
+  assert.deepEqual(result.clues.map(c => [c.n, c.kind, c.level]), [
+    [2, "term", "review"], [3, "scale", "retry"], [3, "negation", "review"],
+  ]);
+  assert.ok(result.clues.every(c => c.reason && !("source" in c) && !("translation" in c)));
+});
+
 test("Playwright reads independent offline DOM, ignores controls and hidden variants and cannot follow subresources", async t => {
   const requests: string[] = [];
   const server = createServer((req, res) => {
