@@ -135,6 +135,21 @@ test('saved paid answers repair business storage without a second request and li
   try{const item=await detail(articleId);assert.equal(item.body,null);}finally{await sql`UPDATE sources SET site_fulltext=true WHERE id=${source}`;}
 });
 
+test('a stale publication source cannot authorize a body translation',async()=>{
+  const {articleId}=await upsertMaterial(input());
+  const other='other-'+tag();
+  await sql`INSERT INTO sources(id,name,kind,site_fulltext) VALUES(${other},'Other source','rss',true)`;
+  await sql`UPDATE publications SET source_id=${other} WHERE article_id=${articleId}`;
+  const before=provider.hits();
+  await run();
+  assert.equal(provider.hits(),before);
+  const [row]=await sql`SELECT status,attempts FROM reader_translations WHERE article_id=${articleId}`;
+  assert.deepEqual({...row},{status:'pending',attempts:0});
+  await publishArticle(articleId);
+  await run();
+  assert.equal(provider.hits(),before+1);
+});
+
 test('a source revised while the model answers never displays the previous body translation',async()=>{
   const material=input('<h2>Before revision</h2><p>The original price is ten.</p>'),{articleId}=await upsertMaterial(material);
   hold=gate();asked=gate();const active=run();await asked.promise;
