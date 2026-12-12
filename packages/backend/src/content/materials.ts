@@ -62,6 +62,7 @@ export interface MaterialInput {
   id?: string;
 }
 
+type MaterialVersion = {id: string; revision: number};
 export interface MaterialResult {
   articleId: string;
   created: boolean;
@@ -222,13 +223,17 @@ export async function reuseExternalMaterialIdentities<C extends Pick<MaterialInp
  * stored content really changes. Concurrent reports of the same material are serialised on the row,
  * so every change gets its own revision number. Returns whether processing is needed.
  */
-export async function upsertMaterial(m: MaterialInput, db: Db = sql): Promise<MaterialResult> {
+export function upsertMaterial(m: MaterialInput, db?: Db): Promise<MaterialResult>;
+/** A detail read supplies its observed row, or null if none existed. Return null if it lost the race. */
+export function upsertMaterial(m: MaterialInput, db: Tx, expected: MaterialVersion | null | undefined): Promise<MaterialResult | null>;
+export async function upsertMaterial(m: MaterialInput, db: Db = sql, expected?: MaterialVersion | null): Promise<MaterialResult | null> {
   const run = async (tx: Db) => {
     const html=m.bodyHtml??(m.bodyText&&(!m.bodyStatus||m.bodyStatus==="ok")?textToHtml(m.bodyText):null);
     const technical=html?normalizeTechnicalMarkup(html,m.url):null;
     const issues=[...new Map([...(m.bodyIssues??[]),...(technical?.issues??[])].map(issue=>[stableJson(issue),issue])).values()];
     const material=technical?{...m,bodyHtml:sanitizeBody(technical.html,m.url),bodyQuality:m.bodyQuality==="partial"||issues.length?"partial" as const:"ready" as const,bodyIssues:issues}:m;
-    const result = await upsertIn(tx, material);
+    const result = await upsertIn(tx, material, expected);
+    if (!result) return null;
     if(result.created)await emit('articleCreated',{id:result.articleId},tx);
     if(technical&&(result.created||result.revised)) await tx`UPDATE articles SET body_quality=${material.bodyQuality!},body_issues=${tx.json(issues as never)} WHERE id=${result.articleId}`;
     if (result.created) await tx`UPDATE articles SET body_revision = revision WHERE id = ${result.articleId} AND body_status = 'ok'`;
@@ -245,7 +250,7 @@ async function lockMaterial(db: Db, identityKey: string) {
   return existing;
 }
 
-async function upsertIn(db: Db, m: MaterialInput): Promise<MaterialResult> {
+async function upsertIn(db: Db, m: MaterialInput, expected?: MaterialVersion | null): Promise<MaterialResult | null> {
   m = { ...m,
     publishedAt: m.publishedAt && Number.isFinite(m.publishedAt.getTime()) ? m.publishedAt : null,
     sourceUpdatedAt: m.sourceUpdatedAt && Number.isFinite(m.sourceUpdatedAt.getTime()) ? m.sourceUpdatedAt : null,
@@ -259,6 +264,7 @@ async function upsertIn(db: Db, m: MaterialInput): Promise<MaterialResult> {
   // insert of their body and raw payload on every collection. The unique key still arbitrates
   // concurrent first discoveries; after losing that insert, read and lock its winner.
   let existing = await lockMaterial(db, identityKey);
+  if (expected && (!existing || existing.id !== expected.id || existing.revision !== expected.revision)) return null;
   if (!existing) {
     const newId = m.id ?? newArticleId();
     const hash = contentHash({ title, bodyText: m.bodyText, excerpt: m.excerpt });
@@ -282,6 +288,8 @@ async function upsertIn(db: Db, m: MaterialInput): Promise<MaterialResult> {
     }
     existing = await lockMaterial(db, identityKey);
   }
+  // This also covers a concurrent first insert that won ON CONFLICT above.
+  if (expected === null) return null;
   await db`INSERT INTO article_discoveries (article_id, source_id, via, discovered_at)
            VALUES (${existing!.id}, ${m.sourceId}, ${m.via}, ${discoveredAt}) ON CONFLICT DO NOTHING`;
   const unchanged: MaterialResult = { articleId: existing!.id, created: false, revised: false, backfill: existing!.backfill };

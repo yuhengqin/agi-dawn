@@ -34,6 +34,8 @@ export async function loadSource(id: string): Promise<SourceRow | null> {
 }
 
 export interface StoredDetail {
+  id: string;
+  revision: number;
   identity_key: string;
   source_id: string;
   title: string;
@@ -48,7 +50,7 @@ export interface StoredDetail {
 export async function storedDetails(identities: string[]): Promise<Map<string, StoredDetail>> {
   if (identities.length === 0) return new Map();
   // One array parameter: a long listing would exceed the query's parameter limit.
-  const rows = await sql<StoredDetail[]>`SELECT identity_key, source_id, title, published_at, publication_time, excerpt, body_status,
+  const rows = await sql<StoredDetail[]>`SELECT id, revision, identity_key, source_id, title, published_at, publication_time, excerpt, body_status,
     raw->'collectionDetail'->>'rules' AS rules
     FROM articles WHERE identity_key = ANY(${identities}::text[])`;
   return new Map(rows.map((r) => [r.identity_key, r]));
@@ -223,12 +225,14 @@ export async function enrichDetails(candidates: CollectionCandidate[], source: S
   return reads;
 }
 
-async function store(run: CollectionRun, candidates: CollectionCandidate[], backfill: string | null) {
+async function store(run: CollectionRun, candidates: CollectionCandidate[], backfill: string | null, beforeDetails?: Map<string, StoredDetail>) {
   const sourceId = run.source.id;
-  let created = 0, revised = 0;
+  let created = 0, revised = 0, stale = 0;
   for (const c of candidates) {
     const stored = await storeCurrent(run, async tx => {
-      const res = await upsertMaterial({ ...c, sourceId, via: "fetch", backfill }, tx);
+      const expected = beforeDetails ? beforeDetails.get(c.identityKey!) ?? null : undefined;
+      const res = await upsertMaterial({ ...c, sourceId, via: "fetch", backfill }, tx, expected);
+      if (!res) { stale++; return; }
       // Mark even a successful detail read with no matching field, so it cannot starve later entries.
       if (c.detailRules) await tx`UPDATE articles SET raw = jsonb_set(
         CASE WHEN jsonb_typeof(raw) = 'object' THEN raw ELSE '{}'::jsonb END,
@@ -239,7 +243,7 @@ async function store(run: CollectionRun, candidates: CollectionCandidate[], back
     });
     if (!stored) break;
   }
-  return { created, revised };
+  return { created, revised, stale };
 }
 
 /**
@@ -358,7 +362,12 @@ export async function collectSource(sourceId: string, opts: { force?: boolean } 
     // Kept while the listing offers them; a 304 offers no entries and keeps the last ones.
     if (found) nextCursor.detailDatedOut = datedOut;
     if (!d || !Object.keys(nextCursor.detailDatedOut ?? {}).length) delete nextCursor.detailDatedOut;
-    const stored = await store(run, candidates, firstImport ? "first-import" : null);
+    const stored = await store(run, candidates, firstImport ? "first-import" : null, d ? known : undefined);
+    if (stored.stale) {
+      detail = {...detail, detailStale:stored.stale};
+      // Reconsider the skipped listing against the new revision before accepting a 304.
+      if (source.kind === "rss") delete nextCursor.rss;
+    }
     ({ created, revised } = stored);
     await fillScheduledPublications(sourceId, { current: tx => currentRun(tx, run), queued: queuePublished });
 
