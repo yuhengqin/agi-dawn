@@ -1,4 +1,4 @@
-// Populate only derived public text and card metrics. Never republish content or capture private material.
+// Populate derived public text, card metrics and link targets. Never republish or capture private material.
 import { parseArgs } from "node:util";
 import { sql, closeDb } from "@agidawn/backend/db";
 import { installModules } from "@agidawn/backend/modules";

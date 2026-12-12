@@ -33,7 +33,9 @@ export interface ReaderArticleBody {
   contentLanguage:'zh'|null;
   complete:boolean;readingMinutes:number|null;
 }
-export interface ReaderItemDetail extends ReaderItemSummary {body:ReaderArticleBody|null;intro:string|null;topics:TopicLink[];related:ReaderItemSummary[]}
+export type ReaderRelation={kind:'references'|'referenced-by'|'mutual'|'source'}|{kind:'topic'|'tag';label:string};
+export interface RelatedArticle extends ReaderItemSummary {relation?:ReaderRelation}
+export interface ReaderItemDetail extends ReaderItemSummary {body:ReaderArticleBody|null;intro:string|null;topics:TopicLink[];related:RelatedArticle[]}
 export const READER_PAGE_SIZES=[25,50,100] as const;
 export interface ReaderListQuery {sourceId?:string;category?:string;topic?:string;from?:string;to?:string;q?:string;page?:number;limit?:number}
 // Topic alternatives apply the other article filters, independently of the selected topic and page.

@@ -14,6 +14,7 @@ import {ParallelReading} from "../features/item/ParallelReading";
 import {ArticleSearch} from "../features/item/ArticleSearch";
 import {ArticleTools} from "../features/item/ArticleTools";
 import {FigureNotice} from "../features/item/FigureNotice";
+import {RelatedArticles} from "../features/item/RelatedArticles";
 import {ArticleOutline,ArticleProgress,MobileArticleOutline,useArticleReading} from '../features/item/ArticleReading';
 import {EngagementProvider,ArticleEngagementBar} from "../features/item/ArticleEngagement";
 import {readerDate} from "../lib/format";
@@ -111,7 +112,7 @@ function ItemReading({item}:{item:ReaderItemDetail&{bodyKey:string|null}}){const
       {showFooter&&<footer role="contentinfo" aria-label="文章后续阅读" className="article-footer">
         {showFooterActions&&<div className="flex flex-wrap items-center gap-x-6 gap-y-2"><Link to={`/?${new URLSearchParams({sourceId:item.source.id})}`} aria-label={`查看更多 ${item.source.name} 文章`} className="text-sm text-ink-3 hover:text-accent hover:underline">{item.source.name}</Link><a href={item.links.original} target="_blank" rel="noreferrer" aria-label="文末打开原文" className="article-tool-link text-accent">打开原文<IconExternal size={16}/></a><ArticleEngagementBar item={item} labelPrefix="文末" showViews={false}/></div>}
         {item.topics.length>0&&<nav aria-label="文末主题" className="article-topics">{item.topics.map(topic=><Link key={topic.slug} to={`/?${new URLSearchParams({topic:topic.slug})}`}>{topic.name}</Link>)}</nav>}
-        {!!item.related?.length&&<div className="article-related mt-6"><h2 className="text-sm font-medium">继续阅读</h2><ul className="article-related-list mt-3 space-y-3">{item.related.map(related=><li key={related.id} className="article-related-item"><Link viewTransition to={'/items/'+related.id} state={listReturn?{returnToList:listReturn}:undefined} aria-label={related.metadataTranslation?.title??related.title} className="article-related-link"><span className="article-related-title text-accent">{related.metadataTranslation?.title??related.title}</span><span className="article-related-meta mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-3"><span>{related.source.name}</span><time dateTime={related.publishedAt??related.discoveredAt}>{readerDate(related.publishedAt??related.discoveredAt)}</time>{!!related.readingMinutes&&<span>约 {related.readingMinutes} 分钟</span>}</span></Link></li>)}</ul></div>}
+        {!!item.related?.length&&<RelatedArticles item={item} listReturn={listReturn}/>}
       </footer>}
       {webModules().map(module=>module.articleTools?<module.articleTools key={module.name} articleId={item.id} passages={item.bodyKey?{
         body:reading.body,actionHost,bodyKey:item.bodyKey,title:metadata?.title??item.title,credit:[item.author,item.source.name].filter(Boolean).join(' · '),

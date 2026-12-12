@@ -2,6 +2,8 @@ import { sql, type Tx } from "../db.ts";
 import { readerBodyAllowed, readerVisible, READER_FROM } from "./access.ts";
 import { readingMetrics, readerTranslationJoin, type ReadingInput } from "./items.ts";
 import { htmlSearchText } from "./search-text.ts";
+import {cleanArticlePresentation} from '../content/presentation.ts';
+import {linkIndex} from './article-links.ts';
 
 // Include presentation-only edits, direct corrections and the exact translation selected by the module.
 // Bump the format number if the cleaning, reading-time or text extraction rules change.
@@ -20,11 +22,13 @@ export async function refreshReading(tx: Tx, id: string) {
       CASE WHEN translated.body_html IS NOT NULL THEN ${htmlSearchText(sql`translated.body_html`)} END AS translated_text
     ${READER_FROM} ${readerTranslationJoin()} ${readingJoin}
     WHERE p.article_id=${id} AND ${readerVisible} AND ${readerBodyAllowed}
-      AND a.body_html IS NOT NULL AND reading.article_id IS NULL`;
+      AND a.body_html IS NOT NULL AND (reading.article_id IS NULL OR reading.link_index->>'revision' IS DISTINCT FROM reading.input_hash)`;
   if (!row) return false;
-  await tx`INSERT INTO publication_reading (article_id, input_hash, metrics, original_text, translated_text)
-    VALUES (${id}, ${row.input_hash}, ${tx.json(readingMetrics(row) as never)}, ${row.original_text}, ${row.translated_text})
+  const html=cleanArticlePresentation(row.quality_html!,{url:row.url,publishedAt:row.published_at?.toISOString(),author:row.author,issues:row.body_issues});
+  const links=linkIndex(html,row.url,row.input_hash);
+  await tx`INSERT INTO publication_reading (article_id, input_hash, metrics, original_text, translated_text, link_index)
+    VALUES (${id}, ${row.input_hash}, ${tx.json(readingMetrics(row) as never)}, ${row.original_text}, ${row.translated_text}, ${tx.json(links)})
     ON CONFLICT (article_id) DO UPDATE SET input_hash=EXCLUDED.input_hash, metrics=EXCLUDED.metrics,
-      original_text=EXCLUDED.original_text, translated_text=EXCLUDED.translated_text`;
+      original_text=EXCLUDED.original_text, translated_text=EXCLUDED.translated_text, link_index=EXCLUDED.link_index`;
   return true;
 }

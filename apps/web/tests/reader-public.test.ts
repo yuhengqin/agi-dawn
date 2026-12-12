@@ -216,6 +216,31 @@ test('article like controls share pending requests and recover together after a 
   }finally{release();await browser.close();await web?.stop();}
 });
 
+test('continued reading explains each link and puts the current article in a keyboard-accessible chronology',async()=>{
+  const item=itemDetail({id:'current',title:'当前文章',publishedAt:'2026-10-04T04:00:00Z',related:[
+    {...feedItem({id:'later',title:'后续讨论',publishedAt:'2026-10-05T00:00:00Z'}),relation:{kind:'referenced-by'}},
+    {...feedItem({id:'prior',title:'更早的研究',publishedAt:'2026-10-01T00:00:00Z'}),relation:{kind:'references'}},
+    {...feedItem({id:'other',title:'相关实验',publishedAt:null,discoveredAt:'2026-10-06T00:00:00Z'}),relation:{kind:'topic',label:'模型评测'}},
+  ]});
+  const web=await startWebServer(fakeApi(url=>url.pathname==='/api/site/items/current'?item:undefined));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage({viewport:{width:1360,height:820}});
+    await visit(page,web.origin+'/items/current');
+    const region=page.getByRole('region',{name:'继续阅读'}),rows=region.getByRole('listitem');
+    await expect(rows).toHaveCount(3);
+    await expect(region.getByRole('link',{name:'后续讨论'})).toHaveAccessibleDescription(/引用本文/);
+    await expect(region.getByRole('link',{name:'更早的研究'})).toHaveAccessibleDescription(/本文引用/);
+    await expect(region.getByRole('link',{name:'相关实验'})).toHaveAccessibleDescription(/共同主题 · 模型评测.*收录于/);
+    const toggle=region.getByRole('button',{name:'按时间查看'});
+    await toggle.focus();await page.keyboard.press('Enter');
+    await expect(rows).toHaveCount(4);
+    await expect(rows.nth(0)).toContainText('更早的研究');await expect(rows.nth(1)).toContainText('正在阅读');
+    await expect(rows.nth(2)).toContainText('后续讨论');await expect(rows.nth(3)).toContainText('收录于');
+    await toggle.click();await expect(rows.first()).toContainText('后续讨论');
+  }finally{await browser.close();await web.stop();}
+});
+
 test('desktop reading improvements expose search evidence, immediate presets and an article footer',async()=>{
   const browser=await chromium.launch();let web:WebServer|undefined;
   const item=feedItem({id:'experience',title:'Agent cost guide',readingMinutes:4,matches:[{field:'body',language:'translation',snippet:'The cost of each task is visible here.'}],bodyState:{status:'partial',bodyRevision:1,refreshPending:false,issues:[{kind:'missing-figure',message:'部分图表未保存，请查看原文。'}]}});

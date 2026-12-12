@@ -765,7 +765,17 @@ input.reader-pagination-field::-webkit-outer-spin-button { -webkit-appearance: n
 .article-related-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .article-related-link:hover .article-related-title, .article-related-link:focus-visible .article-related-title { text-decoration: underline; }
 .article-related-title { display: inline-block; font-size: 14px; font-weight: 500; line-height: 1.5; }
-.article-related-meta { color: var(--ink-4); }
+.article-related-meta { color: var(--ink-3); }
+.article-related-link .article-related-title { color: var(--accent-ink); }
+.article-related-reason { color: var(--note); font-weight: 500; }
+.article-related .article-tool-link { cursor: pointer; min-height: 32px; padding-inline: 5px; }
+.article-related .article-tool-link[aria-pressed="true"] { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 4px; }
+.article-related-list[data-chronological="true"] { gap: 4px; border-left: 1px solid var(--line-strong); margin-left: 5px; padding-left: 16px; }
+.article-related-list[data-chronological="true"] li { position: relative; }
+.article-related-list[data-chronological="true"] li::before { content: ""; position: absolute; top: 18px; left: -21px; width: 9px; height: 9px; border-radius: 9999px; border: 2px solid var(--line-strong); background: var(--bg); }
+.article-related-list[data-chronological="true"] li:has([aria-current])::before { background: var(--accent); border-color: var(--accent); }
+.article-related-current { border: 1px solid transparent; padding: 10px 12px; color: var(--ink); }
+.article-related-current .article-related-reason { color: var(--accent-ink); }
 .article-language { display: inline-flex; align-items: center; padding: 1px 8px; border: 1px solid var(--line-soft); border-radius: var(--radius-mark); background: var(--bg-sunk); font-size: 12px; line-height: 1.5; color: var(--ink-3); white-space: nowrap; }
 .article-reading-meta { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 12px; }
 .parallel-toggle, .parallel-trigger { min-height: 28px; color: var(--accent); border-radius: var(--radius-mark); }

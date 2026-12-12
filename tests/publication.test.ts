@@ -6,6 +6,7 @@ import {sql,closeDb} from "@agidawn/backend/db";
 import {upsertMaterial} from "@agidawn/backend/content/materials";
 import {overrideFields,setVisibility} from "@agidawn/backend/operations/editorial";
 import {publishArticle,republishSource} from "@agidawn/backend/publication/publish";
+import {refreshPublishedReading} from "../scripts/refresh-reading.ts";
 import {processArticle} from "@agidawn/backend/jobs/content";
 import {stopBoss} from "@agidawn/backend/jobs/queue";
 import {buildApp} from "../apps/api/src/app.ts";
@@ -18,6 +19,49 @@ const detail=(id:string)=>app.inject(`/api/site/items/${id}`);
 test('anonymous session presence is a quiet non-sensitive response without private credentials',async()=>{
   const response=await app.inject('/api/auth/session');assert.equal(response.statusCode,200);assert.equal(response.headers['cache-control'],'no-store');
   assert.deepEqual(response.json(),{authenticated:false});assert.equal((await app.inject('/api/admin/me')).statusCode,401);
+});
+
+test('continued reading follows public links in both directions and never exposes stale or withdrawn references',async()=>{
+  const a=tag(),b=tag();
+  await sql`INSERT INTO sources(id,name,kind,site_fulltext) VALUES(${a},'A','rss',true),(${b},'B','rss',true)`;
+  const address='https://example.org/reference-'+tag();
+  const save=(sourceId:string,url:string,title:string,bodyHtml:string)=>upsertMaterial({sourceId,url,title,bodyHtml,bodyText:title,via:'fetch',bodyStatus:'ok'});
+  const {articleId:linked}=await save(b,address,'Cited material','<p>Distinct destination.</p>');
+  const {articleId:citing}=await save(a,'https://example.org/'+tag(),'Citing article',
+    '<p>See <a href="'+address+'?utm_source=source#details">a study</a>.</p>');
+  for(let i=0;i<4;i++)await save(a,'https://example.org/'+tag(),'More recent '+i,'<p>Other work.</p>');
+  const related=async(id:string)=>(await detail(id)).json().related as {id:string;relation:{kind:string}}[];
+  assert.equal((await related(citing))[0]?.id,linked);
+  assert.equal((await related(citing))[0]?.relation.kind,'references');
+  assert.equal((await related(linked))[0]?.relation.kind,'referenced-by');
+  assert.equal((await related(citing))[1]?.relation.kind,'source');
+  assert.doesNotMatch((await detail(linked)).body,/identity_key|link_index|utm_source/);
+  await sql`UPDATE sources SET site_fulltext=false WHERE id=${a}`;
+  assert.ok(!(await related(citing)).some(item=>item.id===linked));
+  assert.ok(!(await related(linked)).some(item=>item.id===citing));
+  await sql`UPDATE sources SET site_fulltext=true WHERE id=${a}`;
+  await sql`UPDATE publication_reading SET link_index=NULL WHERE article_id=${citing}`;
+  assert.equal((await related(linked)).length,0);
+  await refreshPublishedReading(sql.options.database);
+  assert.equal((await related(linked))[0]?.id,citing);
+  await sql`UPDATE articles SET body_html='<p>Without links.</p>' WHERE id=${citing}`;
+  assert.equal((await related(linked)).length,0,'an obsolete projection must not be used for a backlink');
+  await setVisibility(linked,{visibility:'withdrawn',version:0,reason:'withdrawn for test'},'test');
+  assert.ok(!(await related(citing)).some(item=>item.id===linked));
+});
+
+test('different topic aliases connect across publishers, without exposing internal tags or inventing agreement',async()=>{
+  const a=tag(),b=tag(),alias1='topic:'+tag(),alias2='topic:'+tag(),name='共同议题'+tag();
+  await sql`INSERT INTO sources(id,name,kind,tags) VALUES(${a},'A','rss',${[alias1]}),(${b},'B','rss',${[alias2]})`;
+  await sql`INSERT INTO article_topics(slug,name,group_key,definition,tags) VALUES(${tag()},${name},'field','Shared subject',${[alias1,alias2]}::text[])`;
+  const create=(sourceId:string)=>upsertMaterial({sourceId,url:'https://example.org/'+tag(),title:'Same subject',via:'fetch'});
+  const first=await create(a),second=await create(b);
+  const item=(await detail(first.articleId)).json();
+  assert.equal(item.related[0].id,second.articleId);
+  assert.deepEqual(item.related[0].relation,{kind:'topic',label:name});
+  assert.equal(JSON.stringify(item).includes(alias2),false);
+  await setVisibility(second.articleId,{visibility:'withdrawn',version:0,reason:'withdrawn for test'},'test');
+  assert.equal((await detail(first.articleId)).json().related.length,0);
 });
 
 test("source-supplied plain text becomes safe readable HTML",async()=>{
