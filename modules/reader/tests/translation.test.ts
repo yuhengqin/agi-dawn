@@ -218,6 +218,22 @@ test('pre-context receipts replay without new charges, even after changing the p
   assert.match((await detail(articleId)).body.html,/中文译文/);
 });
 
+test('a heading and two paragraphs keep their own slots and explicit model token units',async()=>{
+  const {articleId}=await upsertMaterial(input('<h2>Agent harness</h2>'+
+    '<p>The agent harness does not call the model if the budget is exhausted.</p>'+
+    '<p>The service charges $3 per million input tokens.</p><pre><code>price = 3</code></pre>'));
+  await run();
+  assert.equal(lastInput.segments.length,3);
+  assert.match(lastPrompt,/3 个片段.*3 个字符串/);
+  assert.equal(lastInput.context?.terms['input tokens'],'输入 token');
+  assert.ok(!('output tokens' in lastInput.context!.terms));
+  assert.doesNotMatch(JSON.stringify(lastInput),/price = 3/);
+  assert.ok((await detail(articleId)).body.complete);
+  await upsertMaterial(input('<p>Authenticate with the input token in your OAuth session.</p>'));
+  await run();
+  assert.deepEqual(lastInput.context?.terms,{});
+});
+
 test('an interrupted first generation context and its review replay with no new charge',async()=>{
   const {articleId}=await upsertMaterial(input('<h2>Prompt caching</h2><p>Keep the context window small.</p>'));
   const parts=['Prompt caching','Keep the context window small.'];

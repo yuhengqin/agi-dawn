@@ -1,5 +1,5 @@
 import {quantities} from '../quantities.ts';
-import {suspectTerm} from './terminology.ts';
+import {refersToModelTokens,suspectTerm} from './terminology.ts';
 
 type Kind='term'|'scale'|'comparison'|'negation'|'condition'|'cause'|'omission'|'subject';
 export type Finding={
@@ -21,8 +21,7 @@ function mismatch(before:string,after:string,a:ReturnType<typeof amounts>,b:Retu
   const fail=(kind:Kind,reason:string)=>({kind,reason});
   if(rates.length&&translatedRates.length&&rates.join(',')!==translatedRates.join(','))
     return fail('scale','请保留原文每单位 token 的计费基数，核对每千和每百万的区别。');
-  if((rates.length||/\b(?:input|output|prompt|completion|reasoning|sonnet|llm) tokens?\b|\bin token costs?\b/i.test(before))
-    &&!/\b(?:access|auth|authentication|bearer|session|security|crypto|blockchain|jwt|oauth)\b/i.test(before)
+  if(refersToModelTokens(before,rates.length>0)
     &&/(?:令牌|代币)/.test(after)&&!/(?:令牌|代币)/.test(before))
     return fail('term','这里的 token 是模型处理的文本单位。请保留英文 token，不要译为令牌或代币。');
   const missing=original.some(item=>!translated.some(t=>t.n===item.n));

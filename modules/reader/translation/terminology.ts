@@ -46,6 +46,24 @@ const entries:Entry[]=[
   ]},
 ];
 
+export function refersToModelTokens(text:string,metered=false){
+  return (metered||/\b(?:input|output|prompt|completion|reasoning|sonnet|llm) tokens?\b|\bin token costs?\b/i.test(text))
+    &&!/\b(?:access|auth|authentication|bearer|session|security|crypto|blockchain|jwt|oauth)\b/i.test(text);
+}
+
+const units=new Map(Object.entries({input:'输入',output:'输出',prompt:'提示词',completion:'补全',reasoning:'推理'}));
+export function tokenPhrases(lines:string[]){
+  const terms:Record<string,string>={};
+  for(const line of lines){
+    if(!refersToModelTokens(line))continue;
+    for(const [phrase,word] of line.toLowerCase().matchAll(/\b(\w+) tokens?\b/g)){
+      const name=units.get(word!);
+      if(name)terms[phrase]=name+' token';
+    }
+  }
+  return terms;
+}
+
 function matchingSenses(senses:Sense[],text:string,nearby:string){
   const local=senses.filter(s=>s.cue.test(text));
   return local.length?local:senses.filter(s=>s.cue.test(nearby));

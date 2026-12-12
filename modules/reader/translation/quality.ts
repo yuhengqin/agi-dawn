@@ -1,6 +1,6 @@
 import * as cheerio from 'cheerio';
 import type {Element} from 'domhandler';
-import {articleTerms,termAdvice} from './terminology.ts';
+import {articleTerms,termAdvice,tokenPhrases} from './terminology.ts';
 import type {Finding} from './facts.ts';
 export {factualIssue} from './facts.ts';
 
@@ -35,6 +35,7 @@ export function articleContext(parts:{html:string;heading?:number}[]){
   const lower=lines.join(' ').toLowerCase();
   const oldTerms=Object.fromEntries(terms.filter(([en])=>lower.includes(en)));
   const glossary=Object.fromEntries(terms.filter(([en])=>en!=='page fault'&&en!=='tab completion'&&new RegExp('\\b'+en+'s?\\b').test(lower)));
+  Object.assign(glossary,tokenPhrases(lines));
   const names=articleTerms(lines.join('\n'));
   const prose=lines.filter((line,i)=>line&&!parts[i]!.heading);
   const middle=prose.length>3?clip(prose[Math.floor(prose.length/2)]!,120):undefined;

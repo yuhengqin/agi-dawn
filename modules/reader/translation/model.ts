@@ -81,7 +81,8 @@ export async function requestTranslation(articleId:string,bodyRevision:number,se
   const build=(context?:PreviousContext|TranslationContext,advice?:typeof senses)=>{
     const enriched=context&&'previous' in context;
     const instructions=[content,context&&contextGuide,review&&reviewGuide,(enriched||advice)&&senseGuide,
-      enriched&&sectionGuide,enriched&&review&&checkGuide].filter(Boolean).join('\n');
+      enriched&&sectionGuide,enriched&&review&&checkGuide,
+      enriched&&`本批 segments 有 ${segments.length} 个片段，t 必须恰有 ${segments.length} 个字符串，按序一一对应。标题单独占一项。不要合并相邻片段，不要在译文里加入 context 的内容。`].filter(Boolean).join('\n');
     const body={model,messages:[{role:'system',content:instructions},
       {role:'user',content:JSON.stringify({segments,retryReasons:retry?.retryReasons,context,drafts,senses:advice})}],temperature:0.2,
       max_tokens:Math.min(8000,Math.ceil(characters*1.2)+400)+reasoning,
