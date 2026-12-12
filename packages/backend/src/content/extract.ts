@@ -19,6 +19,7 @@ import { captureStoredMaterial } from "./capture.ts";
 import {publishArticleTx} from "../publication/publish.ts";
 import { markdownBody } from "./markdown.ts";
 import { preparePageContent, type ContentRules } from "./pipeline.ts";
+import { technicalLossCheck } from "./technical-loss.ts";
 import type { ContentDocument as Doc } from "./components.ts";
 import type { BodyIssue } from "@agidawn/contracts/site";
 import {postBodyHtml} from "./posts.ts";
@@ -170,6 +171,7 @@ export function readableDocument(document: Doc, url: string, rules: PageRules = 
     // no head
   }
   const technical = preparePageContent(document, url, rules);
+  const checkExamples = technicalLossCheck(document);
   const formulas=protectKatex(document.body.innerHTML);document.body.innerHTML=formulas.html;
   const article = new Readability(document as unknown as ConstructorParameters<typeof Readability>[0], { charThreshold: MIN_BODY_CHARS, keepClasses: false }).parse();
   if (!article?.content) return null;
@@ -180,6 +182,7 @@ export function readableDocument(document: Doc, url: string, rules: PageRules = 
   for(const issue of figurePresentationIssues(clean))if(!issues.some(existing=>existing.kind===issue.kind&&existing.message===issue.message))issues.push(issue);
   const text = stripTags(clean);
   if (text.length < MIN_BODY_CHARS) return null;
+  issues.push(...checkExamples(text));
   try { assertPageContent(article.title ?? "", text); }
   catch (error) {
     if (error instanceof UnavailablePageError) return null;
