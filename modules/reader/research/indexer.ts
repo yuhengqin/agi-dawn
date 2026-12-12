@@ -2,7 +2,7 @@ import {sql,type Tx} from '@agidawn/backend/db';
 import {shutdownSignal} from '@agidawn/backend/lib/shutdown';
 import {readDocuments,fieldOf,fragments,type DocumentRow} from './documents.ts';
 import {queries,relevance,type Query} from './rank.ts';
-import {dimensions,encode,localModelAvailable} from './local.ts';
+import {dimensions,encode,EncoderFailure,localModelAvailable} from './local.ts';
 import type {Fragment} from './passages.ts';
 
 interface Watch {id:string;question:string;tracking_since:Date}
@@ -49,14 +49,26 @@ export async function indexResearch(){
   }
   const watches=await sql<Watch[]>`SELECT id,question,tracking_since FROM reader_questions WHERE tracking
     AND tracking_since<${new Date(1+Math.max(0,...batch.map(({row})=>fieldOf(row)==='archive'&&row.captured?+row.captured:0)))}`;
-  const questions=await queries(watches.map(watch=>watch.question),local);
-  const buffers:Buffer[]=[];
-  if(local)for(let start=0;start<lines.length;start+=128){
-    shutdownSignal.signal.throwIfAborted();
-    buffers.push(await encode(lines.slice(start,start+128),'passage'));
+  const phrases=watches.map(watch=>watch.question);
+  let questions:Query[],vectors:Buffer|null=null,failure:EncoderFailure|undefined;
+  try{
+    questions=await queries(phrases,local);
+    if(local){
+      const buffers:Buffer[]=[];
+      for(let start=0;start<lines.length;start+=128){
+        shutdownSignal.signal.throwIfAborted();
+        buffers.push(await encode(lines.slice(start,start+128),'passage'));
+      }
+      vectors=Buffer.concat(buffers);
+    }
+  }catch(error){
+    if(!(error instanceof EncoderFailure)||shutdownSignal.signal.aborted)throw error;
+    // Commit text first so a broken model cannot block new matches or starve the backlog.
+    // Null vectors remain eligible for a later semantic pass; the inbox is idempotent.
+    questions=await queries(phrases,false);
+    failure=error;
   }
-  const vectors=local?Buffer.concat(buffers):null;
-  return sql.begin(async tx=>{
+  const result=await sql.begin(async tx=>{
     let indexed=0,matched=0,offset=0;
     // Writers invalidate vectors while holding the same rows. A concurrent edit must either
     // precede this signature check or remove the vectors after this transaction commits.
@@ -80,4 +92,6 @@ export async function indexResearch(){
     }
     return {indexed,matched};
   });
+  if(failure)throw failure;
+  return result;
 }

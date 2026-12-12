@@ -9,7 +9,7 @@ import {matchRanges,visibleSummaryPrefix} from '@agidawn/contracts/search';
 import type {ReaderMatch,ReaderMetadataTranslation} from '@agidawn/contracts/site';
 import {searchSnippet} from './search-text.ts';
 import {readerFilters,ReaderQueryError,withSearchCapacity} from './query.ts';
-export {ReaderQueryError,SearchBusyError,withSearchCapacity} from './query.ts';
+export {ReaderQueryError,SearchBusyError,withSearchCapacity,withSearchSlot} from './query.ts';
 type SearchFields={translated_title:string|null;translated_summary:string|null;translated_body:string|null;search_body:string|null;topic_names:string|null};
 type ReaderPageRow={total:number;page:number;page_count:number;topics?:ReaderListPage['topics']}&((ReaderRow&SearchFields)|{id:null});
 const sharedReaderSearch=shared((input:{key:string;run:(db:Db)=>Promise<ReaderPageRow[]>})=>input.key,input=>withSearchCapacity(input.run));

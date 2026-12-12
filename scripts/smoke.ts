@@ -47,7 +47,8 @@ for(const path of ["/hot","/daily","/agent","/feed.xml","/api/v1/items","/api/mc
   try {const res=await fetch(base+path,{redirect:"manual",signal:AbortSignal.timeout(30_000)});const ok=res.status===404;console.log(`${ok?"✓":"✗"} retired ${path} ${res.status}`);if(!ok)failed++;}
   catch(error){console.log(`✗ retired ${path} ${String(error)}`);failed++;}
 }
-for(const path of ["/api/admin/reader/library","/api/admin/reader/articles/unknown"]) {
+for(const path of ["/api/admin/reader/library","/api/admin/reader/articles/unknown","/api/admin/reader/articles/unknown/compare",
+  "/api/admin/reader/research","/api/admin/reader/questions"]) {
   const res=await fetch(base+path,{redirect:"manual",signal:AbortSignal.timeout(30_000)});const ok=res.status===401&&res.headers.get('cache-control')?.includes('no-store');console.log(`${ok?"✓":"✗"} private ${path} ${res.status}`);if(!ok)failed++;
 }
 

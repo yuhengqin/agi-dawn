@@ -58,7 +58,7 @@ export function readDocuments(db:Db,options:Options={}){
     WHERE true ${keys?sql`AND d.document_key=ANY(${keys}::text[])`:sql``}
     ${scope==='notes'?sql`AND ${personal}`:scope==='articles'?sql`AND NOT (${personal})`:sql``}
     ${pending?sql`AND (i.document_key IS NULL ${pending==='model'?sql`OR i.vectors IS NULL`:sql``})
-      ORDER BY d.captured DESC NULLS LAST,d.document_key LIMIT 24`:sql``}`;
+      ORDER BY (i.document_key IS NULL) DESC,d.captured DESC NULLS LAST,d.document_key LIMIT 24`:sql``}`;
 }
 export const fieldOf=(row:DocumentRow)=>row.document_key.split(':')[0] as ResearchField;
 

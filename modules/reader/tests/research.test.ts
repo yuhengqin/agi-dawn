@@ -1,15 +1,20 @@
 import '../../../tests/setup.ts';
 import assert from 'node:assert/strict';
 import {after,before,test} from 'node:test';
+import {existsSync} from 'node:fs';
+import {mkdir,mkdtemp,writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
 import {buildApp} from '../../../apps/api/src/app.ts';
 import {config} from '@agidawn/backend/config';
 import {sql,closeDb} from '@agidawn/backend/db';
 import {installModules} from '@agidawn/backend/modules';
-import {passwordLogin,SESSION_COOKIE,sessionPrincipal} from '@agidawn/backend/admin/auth';
+import {endSession,passwordLogin,SESSION_COOKIE,sessionPrincipal} from '@agidawn/backend/admin/auth';
 import {upsertMaterial} from '@agidawn/backend/content/materials';
 import {stopBoss} from '@agidawn/backend/jobs/queue';
 import reader from '../server.ts';
 import {indexResearch} from '../research/indexer.ts';
+import {EncoderFailure} from '../research/local.ts';
 import {answerResearch} from '../research/answer.ts';
 import {currentSnapshot} from '../archive/snapshots.ts';
 import type {ResearchHit,ResearchResults,ResearchWorkspace} from '../contracts.ts';
@@ -185,4 +190,69 @@ test('resuming a question skips the paused backlog and a new edition only report
   await revision('New removable checkpoint mechanism');assert.equal((await indexResearch()).matched,1);
   const desk=(await app.inject({url,headers})).json<ResearchWorkspace>();
   assert.deepEqual(desk.inbox.map(item=>item.text),['New removable checkpoint mechanism',question]);
+});
+
+async function unavailableEncoder(block=false){
+  const root=await mkdtemp(join(config.dataDir,'test-encoder-'));
+  await mkdir(join(root,'runtime/bin'),{recursive:true});
+  for(const name of ['tokenizer.json','model_qint8_avx512_vnni.onnx'])await writeFile(join(root,name),'invalid');
+  // A local child that reads its input and fails on cue without needing Python or any model.
+  const script=`#!${process.execPath}
+import('node:fs').then(fs=>{
+  const root=process.argv[4];
+  fs.readFileSync(0);
+  if(!${block})process.exit(1);
+  fs.writeFileSync(root+'/running','');
+  setInterval(()=>{if(fs.existsSync(root+'/finish'))process.exit(1);},10);
+  setTimeout(()=>process.exit(1),10000);
+});`;
+  await writeFile(join(root,'runtime/bin/python'),script,{mode:0o700});
+  process.env.READER_MODEL_DIR=root;
+  return root;
+}
+
+test('a broken installed encoder still delivers keyword matches and records an explicit worker failure',async()=>{
+  const root=await unavailableEncoder();
+  try{
+    const phrase='illuminated document';
+    const created=(await post(questions,{question:phrase})).json<ResearchWorkspace>();
+    const {articleId}=await save('unavailable-model',phrase);
+    const found=await results(phrase);
+    assert.equal(found.model,'failed');assert.equal(found.items[0]?.articleId,articleId);
+    await assert.rejects(indexResearch(),EncoderFailure);
+    const desk=(await app.inject({url:questions+'/'+created.question.id,headers})).json<ResearchWorkspace>();
+    assert.deepEqual(desk.inbox.map(item=>item.text),[phrase]);
+    const rows=await sql`SELECT vectors,passages FROM reader_research_index WHERE document_key=${desk.inbox[0]!.key}`;
+    assert.equal(rows[0]?.vectors,null);assert.ok(rows[0]?.passages);
+    await writeFile(join(root,'runtime/bin/python'),`#!${process.execPath}
+import('node:fs').then(fs=>process.stdout.write(Buffer.alloc(384*JSON.parse(fs.readFileSync(0,'utf8')).length,1)));`);
+    await indexResearch();
+    const [restored]=await sql`SELECT octet_length(vectors) AS bytes FROM reader_research_index WHERE document_key=${desk.inbox[0]!.key}`;
+    assert.equal(restored?.bytes,384*rows[0]!.passages.length);
+    assert.equal((await app.inject({url:questions+'/'+created.question.id,headers})).json().question.unread,1);
+    assert.equal((await sql`SELECT 1 FROM receipts`).length,0);
+  }finally{delete process.env.READER_MODEL_DIR;}
+});
+
+test('a slow local search holds no database transaction and discards results when the session ends',async()=>{
+  const phrase='stationary evidence';
+  await save('slow-model',phrase);
+  assert.ok(config.adminPassword);
+  const {token}=await passwordLogin(config.adminPassword,'/admin/reader','test');
+  const cookie=SESSION_COOKIE+'='+token,csrf=(await sessionPrincipal(cookie))!.csrf;
+  const root=await unavailableEncoder(true);
+  const work=app.inject({method:'POST',url:search,headers:{cookie,'x-csrf-token':csrf},payload:{question:phrase}});
+  try{
+    for(let count=0;count<250&&!existsSync(join(root,'running'));count++)await delay(20);
+    assert.ok(existsSync(join(root,'running')));
+    const held=await sql`SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND state='idle in transaction'`;
+    await endSession(cookie);
+    await writeFile(join(root,'finish'),'');
+    const response=await work;
+    assert.equal(response.statusCode,401);assert.doesNotMatch(response.body,/stationary evidence/);
+    assert.equal(held.length,0);
+  }finally{
+    delete process.env.READER_MODEL_DIR;
+    await writeFile(join(root,'finish'),'');await work;
+  }
 });

@@ -11,7 +11,7 @@ import {bodySearchMatch,htmlSearchText,sourceSearchText,summarySearchText} from 
 export class ReaderQueryError extends Error {readonly statusCode=400;}
 export class SearchBusyError extends Error {readonly retryAfter:number;constructor(retryAfter:number){super('search capacity exhausted');this.retryAfter=retryAfter;}}
 let running=0;const waiters:Array<()=>void>=[];
-export async function withSearchCapacity<T>(fn:(db:Db)=>Promise<T>):Promise<T>{
+export async function withSearchSlot<T>(fn:()=>Promise<T>):Promise<T>{
   if(running>=4){
     if(waiters.length>=8)throw new SearchBusyError(5);
     await new Promise<void>((resolve,reject)=>{
@@ -19,7 +19,10 @@ export async function withSearchCapacity<T>(fn:(db:Db)=>Promise<T>):Promise<T>{
       const go=()=>{clearTimeout(timer);resolve();};waiters.push(go);
     });
   }
-  running++;try{return await withCustomPlans(fn);}finally{running--;waiters.shift()?.();}
+  running++;try{return await fn();}finally{running--;waiters.shift()?.();}
+}
+export function withSearchCapacity<T>(fn:(db:Db)=>Promise<T>):Promise<T>{
+  return withSearchSlot(()=>withCustomPlans(fn));
 }
 
 function readerDay(value:string|undefined){

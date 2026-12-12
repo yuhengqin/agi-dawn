@@ -60,19 +60,24 @@ export default defineServerModule({
     const id = (req: { params: unknown }) => (req.params as { id: string }).id;
     const questions = "/api/admin/reader/questions";
     app.get("/api/admin/reader/research", adminHandler(async req => researchHome(req.query)));
-    app.post("/api/admin/reader/research/answer", adminHandler(async (req,reply,_admin,sessionActive) => {
+    const localResearch=(run:(input:unknown,signal:AbortSignal)=>Promise<unknown>)=>adminHandler(async (req,reply,_admin,sessionActive) => {
       const abort=new AbortController();
       const disconnect=()=>abort.abort();
       reply.raw.once("close",disconnect);
       try {
-        const result=await answerResearch(req.body,abort.signal);
+        const result=await run(req.body,abort.signal);
         if(!await sessionActive())return reply.code(401).send({detail:"登录已失效，请重新登录。"});
         return result;
       }catch(error){
+        if(abort.signal.aborted&&(error===abort.signal.reason||error instanceof LocalInferenceError))return;
+        if(error instanceof SearchBusyError)
+          return reply.code(503).header("Retry-After",String(error.retryAfter)).send({detail:"搜索繁忙，请稍后重试"});
         if(error instanceof LocalInferenceError)return reply.code(503).send({detail:error.message});
         throw error;
       }finally{reply.raw.off("close",disconnect);}
-    }));
+    });
+    app.post("/api/admin/reader/research/answer",localResearch(answerResearch));
+    app.post("/api/admin/reader/research",localResearch(research));
     app.post("/api/admin/reader/articles/:id/excerpt", adminHandler(async req => readContext(id(req),req.body)));
     app.get(questions, adminHandler(async () => ({items:await listQuestions()})));
     app.get(questions + "/:id", adminHandler(async req => readQuestion(id(req))));
@@ -83,14 +88,6 @@ export default defineServerModule({
     }));
     app.post(questions, adminHandler(async (req,_reply,admin) => addQuestion(req.body,admin.name)));
     app.patch(questions + "/:id", adminHandler(async (req,_reply,admin) => updateQuestion(id(req),req.body,admin.name)));
-    app.post("/api/admin/reader/research", adminHandler(async (req,reply) => {
-      try { return await research(req.body); }
-      catch (error) {
-        if (error instanceof SearchBusyError)
-          return reply.code(503).header("Retry-After",String(error.retryAfter)).send({detail:"搜索繁忙，请稍后重试"});
-        throw error;
-      }
-    }));
     app.get(
       "/api/admin/reader/views",
       adminHandler(async () => ({ items: await listViews() })),

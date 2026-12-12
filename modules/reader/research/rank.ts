@@ -38,10 +38,10 @@ function unitVector(bytes:Buffer,part:number){
   return vector.map(x=>x/size);
 }
 
-export async function queries(questions:string[],semantic:boolean):Promise<Query[]>{
+export async function queries(questions:string[],semantic:boolean,signal?:AbortSignal):Promise<Query[]>{
   const items=questions.map(phrase=>({phrase:phrase.toLowerCase(),terms:searchTerms(phrase)}));
   if(!semantic||!questions.length)return items;
-  const vectors=await encode([...questions,...controls.flat()],'query');
+  const vectors=await encode([...questions,...controls.flat()],'query',signal);
   let n=questions.length;
   const references=controls.map(list=>list.map(()=>unitVector(vectors,n++)));
   return items.map((item,i)=>{

@@ -33,9 +33,9 @@ function invoke(script:'encode.py'|'answer.py',input:unknown,maxBuffer:number,si
   });
 }
 
-export async function encode(lines:string[],kind:'passage'|'query'){
+export async function encode(lines:string[],kind:'passage'|'query',signal?:AbortSignal){
   if(!lines.length)return Buffer.alloc(0);
-  const output=await invoke('encode.py',lines.map(line=>kind+': '+line),lines.length*dimensions);
+  const output=await invoke('encode.py',lines.map(line=>kind+': '+line),lines.length*dimensions,signal);
   if(output.length!==lines.length*dimensions)throw new EncoderFailure('本地模型返回的向量长度与索引不符。');
   return output;
 }
