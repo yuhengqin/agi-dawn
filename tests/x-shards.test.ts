@@ -1,7 +1,7 @@
 // X accounts share searches: one request reads a shard of accounts, each post goes to
 // the source whose handle wrote it, every account keeps its own fetch run and watermark, and a failed
 // search moves no watermark. The account a source reads is its query's, whatever its name shows.
-import { Reply, stub, tag } from "./setup.ts";
+import { gate, Reply, stub, tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { config } from "@agidawn/backend/config";
@@ -31,7 +31,12 @@ const tweet = (p: { id: bigint; handle: string }) => ({
 let failNext = false;
 let failPage2 = 0;
 const queries: string[] = [];
-const socialdata = await stub((_hit, req) => {
+let held: {entered: ReturnType<typeof gate<void>>; release: ReturnType<typeof gate<void>>} | undefined;
+const socialdata = await stub(async (_hit, req) => {
+  if (held) {
+    const block = held; held = undefined; block.entered.open();
+    await block.release.promise;
+  }
   const q = new URL(req.url, "http://stub").searchParams.get("query") ?? "";
   queries.push(q);
   if (failNext) {
@@ -265,4 +270,23 @@ test("an account takes the avatar on its own latest post, whatever its name show
   await refreshSourceIcons();
   const [source] = await sql<{ icon_url: string | null }[]>`SELECT icon_url FROM sources WHERE id = ${id}`;
   assert.equal(source!.icon_url, "https://pbs.twimg.com/profile_images/1/own.jpg", "its own post's avatar, not a later post by someone else");
+});
+
+test("a shard cannot overwrite the watermark of a member collected separately while the search was pending", async () => {
+  const start = String(WATERMARK - 97n);
+  await sql`UPDATE sources SET cursor=${sql.json({lastTweetId:start})} WHERE id IN ${sql(IDS)}`;
+  const block = held = {entered:gate(),release:gate()};
+  const shard = collectXShard("overlap-"+T, IDS);
+  await block.entered.promise;
+  const id = IDS[0]!;
+  let newer;
+  try {
+    assert.equal((await collectSource(id,{force:true})).status, "ok");
+    newer = await cursorOf(id);
+  } finally { block.release.open(); }
+  assert.equal((await shard).status,"ok");
+  assert.deepEqual(await cursorOf(id),newer);
+  assert.equal((await cursorOf(IDS[1]!)).lastTweetId,String(BASE+103n));
+  const runs = await sql`SELECT status FROM fetch_runs WHERE source_id=${id} ORDER BY id DESC LIMIT 2`;
+  assert.deepEqual(runs.map(row=>row.status), ["ok","skipped"]);
 });

@@ -1,7 +1,7 @@
 // A regular run keeps every entry published since its source was added, past the first 60: the cursor (an
 // RSS validator) moves past the whole listing. The dated archive from before comes in only through the
 // bounded first import; the success cursor keeps its bound.
-import { tag } from "./setup.ts";
+import { gate, tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { after, test } from "node:test";
@@ -21,9 +21,16 @@ interface Listing {
 const T = tag();
 const listings = new Map<string, Listing>();
 const escape = (value: string) => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-const server = http.createServer((req, res) => {
+let hold: {entered: ReturnType<typeof gate<void>>; release: ReturnType<typeof gate<void>>} | undefined;
+const server = http.createServer(async (req, res) => {
   const path = req.url ?? "/";
   const listing = listings.get(path);
+  if (hold) {
+    const block = hold;
+    hold = undefined;
+    block.entered.open();
+    await block.release.promise;
+  }
   if (!listing) { res.writeHead(404); res.end(); return; }
   const etag = `"v${listing.version}"`;
   const status = listing.kind === "rss" && req.headers["if-none-match"] === etag ? 304 : 200;
@@ -68,6 +75,26 @@ const count = async (id: string) => (await sql`SELECT count(*)::int AS n FROM ar
 const cursor = async (id: string) => (await sql`SELECT cursor FROM sources WHERE id=${id}`)[0]!.cursor;
 const publications = async (id: string) => (await sql`SELECT count(*)::int AS n FROM publications WHERE source_id=${id}`)[0]!.n as number;
 const revisions = async (id: string) => (await sql`SELECT count(*)::int AS n FROM article_revisions r JOIN articles a ON a.id=r.article_id WHERE a.source_id=${id}`)[0]!.n as number;
+
+for (const change of ["newer run", "pause"]) test("an older RSS response cannot write after " + change, async () => {
+  const {id, listing} = await source("race-" + tag(), "rss", items(tag(), 1));
+  const block = hold = {entered:gate(),release:gate()};
+  const older = collectSource(id);
+  await block.entered.promise;
+  try {
+    if (change === "pause") await sql`UPDATE sources SET enabled=false,health='paused' WHERE id=${id}`;
+    else {
+      listings.set("/listing/"+id, {...listing, items:items(tag(),1),version:2});
+      assert.equal((await collectSource(id,{force:true})).status, "ok");
+    }
+  } finally { block.release.open(); }
+  assert.equal((await older).status, "skipped");
+  assert.equal(await count(id), change === "pause" ? 0 : 1);
+  const [row] = await sql`SELECT health,cursor FROM sources WHERE id=${id}`;
+  assert.equal(row!.health, change === "pause" ? "paused" : "ok");
+  assert.equal(row!.cursor.rss?.etag, change === "pause" ? undefined : '"v2"');
+  assert.equal((await sql`SELECT status FROM fetch_runs WHERE source_id=${id} ORDER BY id`)[0]!.status,"skipped");
+});
 
 test("the 61st entry of a known feed is stored before its validator answers 304", async () => {
   const { id, listing } = await source("rss", "rss", items("rss", 61));

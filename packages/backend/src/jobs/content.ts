@@ -13,6 +13,11 @@ export async function queueProcessing(articleId: string, opts: {refresh?:boolean
   const db = opts.db;
   if(opts.refresh)await db`UPDATE articles SET body_refresh_requested_at=clock_timestamp(),processing_attempts=0,processing_error=NULL,processing_retry_at=NULL WHERE id=${articleId}`;
   await publishArticleTx(db as Tx, articleId);
+  return queuePublished(db, articleId);
+}
+
+/** Use only inside the transaction that already published this material. */
+export async function queuePublished(db: Db, articleId: string): Promise<string | null> {
   const [a] = await db<{ body_status: string; participation_mode: string; kind: string; url: string;body_refresh_requested_at:Date|null;x_post:{tweetId?:string}|null }[]>`
     SELECT a.body_status,a.body_refresh_requested_at,a.x_post, s.participation_mode, s.kind, a.url FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = ${articleId}`;
   if (!a) return null;

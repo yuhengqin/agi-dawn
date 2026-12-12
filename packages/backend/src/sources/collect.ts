@@ -6,7 +6,8 @@ import { HttpStatusError } from "../lib/http-fetch.ts";
 import { identityKeyForUrl } from "../lib/url.ts";
 import { sha256 } from "../lib/ids.ts";
 import { enqueue, QUEUES, shutdownSignal } from "../jobs/queue.ts";
-import { queueProcessing } from "../jobs/content.ts";
+import { claimSources, currentRun, storeCurrent, type CollectionRun } from "./runs.ts";
+import { queuePublished } from "../jobs/content.ts";
 import { BudgetExceededError, completeReceipt } from "../providers/receipts.ts";
 import { fetchRss } from "./rss.ts";
 import { fetchDetail, fetchWebList, isCallToActionTitle, needsTitle, type DetailNeed } from "./web-list.ts";
@@ -222,21 +223,21 @@ export async function enrichDetails(candidates: CollectionCandidate[], source: S
   return reads;
 }
 
-async function store(sourceId: string, runId: number, candidates: CollectionCandidate[], backfill: string | null) {
-  let created = 0;
-  let revised = 0;
+async function store(run: CollectionRun, candidates: CollectionCandidate[], backfill: string | null) {
+  const sourceId = run.source.id;
+  let created = 0, revised = 0;
   for (const c of candidates) {
-    const material = { ...c, sourceId, via: "fetch" as const, backfill };
-    const res = await upsertMaterial(material);
-    // A successful page with no matching field is complete too. Otherwise an undated article at
-    // the front of a listing would consume the detail budget forever and strand the remaining ones.
-    if (c.detailRules) await sql`UPDATE articles SET raw = jsonb_set(
-      CASE WHEN jsonb_typeof(raw) = 'object' THEN raw ELSE '{}'::jsonb END,
-      '{collectionDetail}', ${sql.json({ rules: c.detailRules })}) WHERE id = ${res.articleId} AND source_id = ${sourceId}`;
-    if (res.created) created += 1;
-    if (res.revised) revised += 1;
-    // A stored body is ready immediately; missing bodies enter the extraction queue.
-    if (res.created || res.revised || res.processingNeeded) await queueProcessing(res.articleId);
+    const stored = await storeCurrent(run, async tx => {
+      const res = await upsertMaterial({ ...c, sourceId, via: "fetch", backfill }, tx);
+      // Mark even a successful detail read with no matching field, so it cannot starve later entries.
+      if (c.detailRules) await tx`UPDATE articles SET raw = jsonb_set(
+        CASE WHEN jsonb_typeof(raw) = 'object' THEN raw ELSE '{}'::jsonb END,
+        '{collectionDetail}', ${tx.json({ rules: c.detailRules })}) WHERE id = ${res.articleId} AND source_id = ${sourceId}`;
+      if (res.created || res.revised || res.processingNeeded) await queuePublished(tx, res.articleId);
+      if (res.created) created++;
+      if (res.revised) revised++;
+    });
+    if (!stored) break;
   }
   return { created, revised };
 }
@@ -273,15 +274,15 @@ async function recordFetch(db: Db, sourceId: string, runId: number, run: { found
 
 /** `xSince` reads an X account again from that post, without moving its watermark back. */
 export async function collectSource(sourceId: string, opts: { force?: boolean; xSince?: string } = {}): Promise<CollectResult> {
-  const source = await loadSource(sourceId);
+  const { sources: [source], runs: [run] } = await claimSources([sourceId], s =>
+    (s.enabled || !!opts.force) && s.kind !== "mp_account" && s.kind !== "external");
   if (!source) return { sourceId, status: "skipped", found: 0, created: 0, revised: 0, error: "missing" };
   if (!source.enabled && !opts.force) return { sourceId, status: "skipped", found: 0, created: 0, revised: 0, error: "paused" };
-  if (source.kind === "mp_account" || source.kind === "external") {
+  if (!run) {
     // WeChat accounts are reconciled by the mp job; external sources only receive reports.
     return { sourceId, status: "skipped", found: 0, created: 0, revised: 0 };
   }
 
-  const [run] = await sql<{ id: number }[]>`INSERT INTO fetch_runs (source_id) VALUES (${sourceId}) RETURNING id`;
   const firstImport = !source.cursor?.initializedAt;
   let created = 0;
   let revised = 0;
@@ -353,21 +354,28 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
     // Kept while the listing offers them; a 304 offers no entries and keeps the last ones.
     if (found) nextCursor.detailDatedOut = datedOut;
     if (!d || !Object.keys(nextCursor.detailDatedOut ?? {}).length) delete nextCursor.detailDatedOut;
-    const stored = await store(sourceId, run!.id, candidates, firstImport ? "first-import" : null);
+    const stored = await store(run, candidates, firstImport ? "first-import" : null);
     ({ created, revised } = stored);
-    for (const id of await fillScheduledPublications(sourceId)) await queueProcessing(id);
+    await fillScheduledPublications(sourceId, { current: tx => currentRun(tx, run), queued: queuePublished });
 
     if (firstImport) nextCursor.initializedAt = new Date().toISOString();
     nextCursor.lastOkAt = new Date().toISOString();
-    await sql.begin(async (tx) => {
-      await recordFetch(tx, sourceId, run!.id, { found, created, detail, cursor: nextCursor });
+    const current = await sql.begin(async (tx) => {
+      if (!await currentRun(tx, run, true)) return false;
+      await recordFetch(tx, sourceId, run.id, { found, created, detail, cursor: nextCursor });
       for (const receiptId of paidReceiptIds) await completeReceipt(tx, receiptId);
+      return true;
     });
-    return { sourceId, status: "ok", found, created, revised };
+    return { sourceId, status: current ? "ok" : "skipped", found, created, revised };
   } catch (error) {
     if (shutdownSignal.signal.aborted) throw error;
     const message = String(error instanceof Error ? error.message : error).slice(0, 1000);
-    await recordFetch(sql, sourceId, run!.id, { found, created, detail: null, error: message, budget: error instanceof BudgetExceededError });
+    const current = await sql.begin(async tx => {
+      if (!await currentRun(tx, run, true)) return false;
+      await recordFetch(tx, sourceId, run.id, { found, created, detail: null, error: message, budget: error instanceof BudgetExceededError });
+      return true;
+    });
+    if (!current) return { sourceId, status: "skipped", found, created, revised };
     return { sourceId, status: "failed", found, created, revised, error: message };
   }
 }
@@ -398,15 +406,9 @@ function coveredTo(m: SourceRow): bigint {
  * each account's cursor, so they survive a change of shards.
  */
 export async function collectXShard(key: string, sourceIds: string[]): Promise<{ key: string; status: "ok" | "failed" | "skipped"; accounts: number; found: number; created: number; error?: string }> {
-  const members = (
-    await sql<SourceRow[]>`
-      SELECT id, name, kind, config, tier, participation_mode, first_party, interval_minutes, enabled, cursor, fail_count
-      FROM sources WHERE id IN ${sql(sourceIds)} ORDER BY id`
-  ).filter((m) => m.enabled && shardHandle(m));
+  const { runs } = await claimSources(sourceIds, m => m.enabled && !!shardHandle(m));
+  const members = runs.map(run => run.source);
   if (members.length === 0) return { key, status: "skipped", accounts: 0, found: 0, created: 0 };
-  const runs = new Map((await sql<{ id: number; source_id: string }[]>`
-    INSERT INTO fetch_runs ${sql(members.map(m => ({ source_id: m.id })), "source_id")} RETURNING id, source_id`
-  ).map(r => [r.source_id, r.id]));
   let found = 0;
   let created = 0;
   try {
@@ -422,10 +424,11 @@ export async function collectXShard(key: string, sourceIds: string[]): Promise<{
     const read = await readXSearch(shardQuery(members.map((m) => shardHandle(m)!), members.map(selfThreadHandle).filter((h): h is string => h !== null)), { lastId: String(since), backlog, subject: `x-shard:${key}` });
     const detail = { shard: key, accounts: members.length, pages: read.pages, truncated: read.truncated, backlog: read.backlog.length, backlogPages: read.backlogPages, dropped: read.dropped };
     const counts = new Map<string, { found: number; created: number; newest: string }>();
-    for (const m of members) {
+    for (const run of runs) {
+      const m = run.source;
       const handle = shardHandle(m)!.toLowerCase();
       const mine = read.tweets.filter((t) => t.user.screen_name.toLowerCase() === handle);
-      const stored = await store(m.id, runs.get(m.id)!, admitListing(mine.map(tweetToCandidate), m), null);
+      const stored = await store(run, admitListing(mine.map(tweetToCandidate), m), null);
       found += mine.length;
       created += stored.created;
       const newest = mine.reduce((a, t) => (BigInt(t.id_str) > BigInt(a) ? t.id_str : a), String(m.cursor!.lastTweetId));
@@ -433,24 +436,36 @@ export async function collectXShard(key: string, sourceIds: string[]): Promise<{
     }
     // Only a fully stored search advances coverage. A failed write can replay every paid page;
     // material already committed is idempotent, and no member is left half-finished.
-    await sql.begin(async tx => {
-      for (const m of members) {
+    const advanced = await sql.begin(async tx => {
+      let active = 0;
+      for (const run of runs) {
+        if (!await currentRun(tx, run, true)) continue;
+        active++;
+        const m = run.source;
         const { newest, ...count } = counts.get(m.id)!;
         const cursor: Record<string, unknown> = { ...m.cursor, lastTweetId: newest, lastOkAt: new Date().toISOString() };
         if (read.backlog.length) cursor.xBacklog = read.backlog;
         else delete cursor.xBacklog;
-        await recordFetch(tx, m.id, runs.get(m.id)!, { ...count, detail, cursor });
+        await recordFetch(tx, m.id, run.id, { ...count, detail, cursor });
       }
-      for (const receiptId of read.receiptIds) await completeReceipt(tx, receiptId);
+      if (active) for (const receiptId of read.receiptIds) await completeReceipt(tx, receiptId);
+      return active;
     });
-    return { key, status: "ok", accounts: members.length, found, created };
+    return { key, status: advanced ? "ok" : "skipped", accounts: members.length, found, created };
   } catch (error) {
     if (shutdownSignal.signal.aborted) throw error;
     const message = String(error instanceof Error ? error.message : error).slice(0, 1000);
     const budget = error instanceof BudgetExceededError;
-    for (const m of members) {
-      await recordFetch(sql, m.id, runs.get(m.id)!, { found: 0, created: 0, detail: { shard: key, accounts: members.length }, error: message, budget });
-    }
+    const failed = await sql.begin(async tx => {
+      let active = 0;
+      for (const run of runs) {
+        if (!await currentRun(tx, run, true)) continue;
+        active++;
+        await recordFetch(tx, run.source.id, run.id, { found: 0, created: 0, detail: { shard: key, accounts: members.length }, error: message, budget });
+      }
+      return active;
+    });
+    if (!failed) return { key, status: "skipped", accounts: members.length, found, created };
     return { key, status: "failed", accounts: members.length, found, created, error: message };
   }
 }
@@ -467,8 +482,15 @@ async function scheduleXShards(): Promise<number> {
   let enqueued = 0;
   for (const shard of planXShards(rows)) {
     if (!shard.sourceIds.some((id) => due.has(id))) continue;
-    if (await enqueue(QUEUES.fetchXShard, { key: shard.key, sourceIds: shard.sourceIds }, { singletonKey: shard.key })) enqueued += 1;
-    await sql`UPDATE sources SET next_fetch_at = now() + interval '10 minutes' WHERE id IN ${sql(shard.sourceIds)}`;
+    if (await sql.begin(async tx => {
+      const locked = await tx`SELECT id, (next_fetch_at IS NULL OR next_fetch_at <= now()) AS due FROM sources
+        WHERE enabled AND ${sharded()} AND id IN ${tx(shard.sourceIds)} ORDER BY id FOR UPDATE`;
+      if (!locked.some(row => row.due) || locked.length !== shard.sourceIds.length) return false;
+      if (!await enqueue(QUEUES.fetchXShard, { key: shard.key, sourceIds: shard.sourceIds }, { singletonKey: shard.key }, tx)) return false;
+      await tx`UPDATE sources SET next_fetch_at = now() + interval '10 minutes' WHERE id IN ${tx(shard.sourceIds)}
+        AND (next_fetch_at IS NULL OR next_fetch_at <= now())`;
+      return true;
+    })) enqueued++;
   }
   return enqueued;
 }
@@ -481,8 +503,13 @@ export async function scheduleDueSources(): Promise<{ enqueued: number; shards: 
     ORDER BY next_fetch_at NULLS FIRST LIMIT 40`;
   let enqueued = 0;
   for (const r of rows) {
-    if (await enqueue(QUEUES.fetchSource, { sourceId: r.id }, { singletonKey: r.id })) enqueued += 1;
-    await sql`UPDATE sources SET next_fetch_at = now() + interval '10 minutes' WHERE id = ${r.id}`;
+    if (await sql.begin(async tx => {
+      const [due] = await tx`SELECT 1 FROM sources WHERE id=${r.id} AND enabled AND kind IN ('rss','web_list','json_list','x_search')
+        AND (next_fetch_at IS NULL OR next_fetch_at <= now()) AND NOT (${sharded()}) FOR UPDATE`;
+      if (!due || !await enqueue(QUEUES.fetchSource, { sourceId: r.id }, { singletonKey: r.id }, tx)) return false;
+      await tx`UPDATE sources SET next_fetch_at = now() + interval '10 minutes' WHERE id=${r.id}`;
+      return true;
+    })) enqueued++;
   }
   return { enqueued, shards: await scheduleXShards() };
 }

@@ -132,7 +132,7 @@ export async function fillPublicationTime(db: Db, articleId: string, claimed: Da
  * publication time: filled as a new revision, so nothing decided on the undated input stands (the
  * caller queues the returned articles). A date further ahead (an event page) stays refused.
  */
-export async function fillScheduledPublications(sourceId: string): Promise<string[]> {
+export async function fillScheduledPublications(sourceId: string, hooks?: { current: (tx: Tx) => Promise<boolean>; queued: (tx: Tx, id: string) => Promise<unknown> }): Promise<string[]> {
   const due = await sql<{ id: string }[]>`SELECT id FROM articles WHERE source_id = ${sourceId} AND published_at IS NULL
     AND published_at_claim > discovered_at + ${FUTURE_TOLERANCE_MS / 1000} * interval '1 second'
     AND published_at_claim <= discovered_at + ${SCHEDULED_AHEAD_MS / 1000} * interval '1 second'
@@ -140,10 +140,12 @@ export async function fillScheduledPublications(sourceId: string): Promise<strin
   const filled: string[] = [];
   for (const { id } of due) {
     await sql.begin(async (tx) => {
+      if (hooks && !await hooks.current(tx)) return;
       const [a] = await tx<{ title: string; body_text: string | null; excerpt: string | null; published_at_claim: Date; publication_time: string | null }[]>`
         SELECT title, body_text, excerpt, published_at_claim, publication_time FROM articles WHERE id = ${id} AND published_at IS NULL FOR UPDATE`;
       if (!a || !(await fillPublicationTime(tx, id, a.published_at_claim, SCHEDULED_AHEAD_MS, a.publication_time))) return;
       await reviseMaterial(tx, id, { set: sql`title = title`, hash: contentHash({ title: a.title, bodyText: a.body_text, excerpt: a.excerpt }), title: a.title, bodyText: a.body_text });
+      await hooks?.queued(tx, id);
       filled.push(id);
     });
   }
@@ -230,8 +232,7 @@ export async function upsertMaterial(m: MaterialInput, db: Db = sql): Promise<Ma
     if(result.created)await emit('articleCreated',{id:result.articleId},tx);
     if(technical&&(result.created||result.revised)) await tx`UPDATE articles SET body_quality=${material.bodyQuality!},body_issues=${tx.json(issues as never)} WHERE id=${result.articleId}`;
     if (result.created) await tx`UPDATE articles SET body_revision = revision WHERE id = ${result.articleId} AND body_status = 'ok'`;
-    await publishArticleTx(tx as Tx, result.articleId);
-    await captureStoredMaterial(tx,result.articleId);
+    await publishMaterial(tx, result.articleId, result.revised);
     return result;
   };
   return "begin" in db ? (db as typeof sql).begin(run) : run(db);
@@ -314,7 +315,7 @@ async function upsertIn(db: Db, m: MaterialInput): Promise<MaterialResult> {
   const excerpt = m.excerpt ?? existing!.excerpt;
   const next = contentHash({ title, bodyText, excerpt });
   if (!time && existing!.content_hash === next) {
-    await updatePresentation(db, existing!.id, { html: m.bodyHtml, media: m.media,quality:m.bodyQuality,issues:m.bodyIssues });
+    await writePresentation(db, existing!.id, { html: m.bodyHtml, media: m.media,quality:m.bodyQuality,issues:m.bodyIssues });
     return unchanged;
   }
   if (!time && existing!.content_hash === null) {
@@ -337,7 +338,7 @@ async function upsertIn(db: Db, m: MaterialInput): Promise<MaterialResult> {
   if (!time && sameBarringLoss(existing!.title, title) && sameBarringLoss(existing!.body_text, bodyText) && sameBarringLoss(existing!.excerpt, excerpt)) return unchanged;
 
   const media = m.media ? sql.json(m.media as never) : null;
-  await reviseMaterial(db, existing!.id, {
+  await writeRevision(db, existing!.id, {
     set: sql`title = ${title}, author = coalesce(${m.author ?? null}, author), language = coalesce(${m.language ?? null}, language),
       source_updated_at = ${m.sourceUpdatedAt ?? null}, excerpt = coalesce(${m.excerpt ?? null}, excerpt),
       body_text = coalesce(${m.bodyText ?? null}, body_text), body_html = coalesce(${m.bodyHtml ?? null}, body_html),
@@ -351,7 +352,13 @@ async function upsertIn(db: Db, m: MaterialInput): Promise<MaterialResult> {
 }
 
 /** Caller holds the material lock. A presentation update preserves all semantic processing state. */
-export async function updatePresentation(db: Db, articleId: string, next: { html?: string | null; media?: MediaItem[];quality?:"ready"|"partial";issues?:import("@agidawn/contracts/site").BodyIssue[] }): Promise<boolean> {
+export async function updatePresentation(db: Db, articleId: string, next: Parameters<typeof writePresentation>[2]) {
+  const changed = await writePresentation(db, articleId, next);
+  if (changed) await publishMaterial(db, articleId, false);
+  return changed;
+}
+
+async function writePresentation(db: Db, articleId: string, next: { html?: string | null; media?: MediaItem[];quality?:"ready"|"partial";issues?:import("@agidawn/contracts/site").BodyIssue[] }): Promise<boolean> {
   const [a] = await db<{ revision: number; body_html: string | null; media: MediaItem[];body_quality:"ready"|"partial";body_issues:import("@agidawn/contracts/site").BodyIssue[] }[]>`
     SELECT revision,body_html,media,body_quality,body_issues FROM articles WHERE id=${articleId} FOR UPDATE`;
   if (!a) return false;
@@ -367,7 +374,6 @@ export async function updatePresentation(db: Db, articleId: string, next: { html
   if (html !== a.body_html) await audit("system", "content.presentation.updated", `content:${articleId}`, "正文展示更新成功",
     { revision: a.revision, htmlHash: sha256(a.body_html ?? "") }, { revision: a.revision, htmlHash: sha256(html ?? "") }, { db });
   await emit("articleChanged", { id: articleId, kind: "body", reason: "body presentation" }, db);
-  await captureStoredMaterial(db,articleId);
   return true;
 }
 
@@ -376,7 +382,12 @@ export async function updatePresentation(db: Db, articleId: string, next: { html
  * content, and everything decided on the old content starts over (analysis and its retry count,
  * grouping, the "adds value" check). The caller holds the row lock and has found the content changed.
  */
-export async function reviseMaterial(db: Db, articleId: string, revision: { set: ReturnType<typeof sql>; hash: string; title: string; bodyText: string | null; bodyWritten?: boolean }): Promise<void> {
+export async function reviseMaterial(db: Db, articleId: string, revision: Parameters<typeof writeRevision>[2]) {
+  await writeRevision(db, articleId, revision);
+  await publishMaterial(db, articleId, true);
+}
+
+async function writeRevision(db: Db, articleId: string, revision: { set: ReturnType<typeof sql>; hash: string; title: string; bodyText: string | null; bodyWritten?: boolean }): Promise<void> {
   const [row] = await db<{ revision: number }[]>`
     UPDATE articles SET ${revision.set}, body_revision = CASE WHEN ${revision.bodyWritten ?? false} THEN revision + 1 ELSE body_revision END,
       revision = revision + 1, content_hash = ${revision.hash},
@@ -386,9 +397,12 @@ export async function reviseMaterial(db: Db, articleId: string, revision: { set:
     RETURNING revision`;
   await db`INSERT INTO article_revisions (article_id, revision, content_hash, title, body_text)
            VALUES (${articleId}, ${row!.revision}, ${revision.hash}, ${revision.title}, ${revision.bodyText})`;
-  // Only withdraw an existing projection; the first publication still belongs to completed analysis.
-  if ((await db`SELECT 1 FROM publications WHERE article_id = ${articleId}`).length) {
-    const published = await publishArticleTx(db as Tx, articleId);
+}
+
+// Publish and capture once, after all body quality and revision fields are in their final state.
+async function publishMaterial(db: Db, articleId: string, revised: boolean) {
+  const published = await publishArticleTx(db as Tx, articleId);
+  if (revised) {
     await emit("articleChanged", { id: articleId, kind: "content", reduced: published?.reduced, reason: "material revision" }, db);
   }
   await captureStoredMaterial(db,articleId);

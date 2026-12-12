@@ -3,7 +3,7 @@
 // today's news and are never pushed. Unknown sources are created isolated, awaiting an operator.
 import { sql } from "../db.ts";
 import { upsertMaterial } from "../content/materials.ts";
-import { queueProcessing } from "../jobs/content.ts";
+import { queuePublished } from "../jobs/content.ts";
 import { readPublicationDate } from "../sources/dates.ts";
 import { normalizeUrl } from "../lib/url.ts";
 
@@ -51,20 +51,23 @@ export async function ingestItems(body: { sourceId?: unknown; sourceName?: unkno
     seen.add(url);
     const publication = readPublicationDate(typeof it.publishedAt === "string" ? it.publishedAt : null, "+00:00");
     const flags = it.raw?._agidawn ?? {};
-    const res = await upsertMaterial({
-      sourceId: source!.id,
-      // Normalize only for deduplication. Ownership needs the reported origin (including www and
-      // scheme), and upsertMaterial already applies the common normalized identity rule.
-      url: rawUrl,
-      title,
-      author: typeof it.author === "string" ? it.author.slice(0, 200) : null,
-      ...publication,
-      raw: it.raw ?? null,
-      via: "ingest",
-      backfill: flags.backfill ? "reported-backfill" : flags.baseline ? "reported-baseline" : null,
+    const res = await sql.begin(async tx => {
+      const result = await upsertMaterial({
+        sourceId: source!.id,
+        // Normalize only for deduplication. Ownership needs the reported origin (including www and
+        // scheme), and upsertMaterial already applies the common normalized identity rule.
+        url: rawUrl,
+        title,
+        author: typeof it.author === "string" ? it.author.slice(0, 200) : null,
+        ...publication,
+        raw: it.raw ?? null,
+        via: "ingest",
+        backfill: flags.backfill ? "reported-backfill" : flags.baseline ? "reported-baseline" : null,
+      }, tx);
+      if (result.created || result.revised || result.processingNeeded) await queuePublished(tx, result.articleId);
+      return result;
     });
     if (res.created) created += 1;
-    if (res.created || res.revised || res.processingNeeded) await queueProcessing(res.articleId);
   }
   await sql`UPDATE sources SET last_fetch_at = now(), last_ok_at = now() WHERE id = ${source!.id}`;
   await sql`INSERT INTO ingest_events (client, kind, status, summary) VALUES ('ingest-items', 'items', 'ok', ${sql.json({ sourceId: source!.id, received: items.length, created })})`;

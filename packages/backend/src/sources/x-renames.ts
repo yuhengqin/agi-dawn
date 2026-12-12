@@ -24,8 +24,8 @@ export interface XRename {
 export async function followXRenames(opts: { now?: number; pauseMs?: number } = {}): Promise<{ checked: number; renamed: XRename[]; privateAccounts: string[] }> {
   const now = opts.now ?? Date.now();
   const window = new Date(now).toISOString().slice(0, 10);
-  const quiet = await sql<{ id: string; name: string; query: string; tweet_ids: string[] }[]>`
-    SELECT s.id, s.name, s.config->>'query' AS query, a.tweet_ids
+  const quiet = await sql<{ id: string; name: string; query: string; version: string; tweet_ids: string[] }[]>`
+    SELECT s.id, s.name, extract(epoch FROM s.updated_at)::text AS version, s.config->>'query' AS query, a.tweet_ids
     FROM sources s CROSS JOIN LATERAL (
       SELECT array_agg(tweet_id ORDER BY discovered_at DESC, published_at DESC NULLS LAST) AS tweet_ids, max(discovered_at) AS discovered_at FROM (
         SELECT x_post->>'tweetId' AS tweet_id, discovered_at, published_at FROM articles WHERE source_id = s.id AND x_post ? 'tweetId'
@@ -55,12 +55,17 @@ export async function followXRenames(opts: { now?: number; pauseMs?: number } = 
     const handle = new RegExp(`(from:|@)${from}(?![A-Za-z0-9_])`, "gi");
     const query = s.query.replace(handle, `$1${to}`);
     const name = s.name.replace(handle, `$1${to}`);
-    await sql.begin(async (tx) => {
-      await tx`UPDATE sources SET config = jsonb_set(config, '{query}', to_jsonb(${query}::text)), name = ${name}, updated_at = now() WHERE id = ${s.id}`;
+    const applied = await sql.begin(async (tx) => {
+      const [changed] = await tx`UPDATE sources SET config = jsonb_set(config, '{query}', to_jsonb(${query}::text)), name = ${name}, updated_at = now()
+        WHERE id=${s.id} AND enabled AND kind='x_search' AND config->>'query'=${s.query} AND name=${s.name}
+          AND extract(epoch FROM updated_at)::text=${s.version} RETURNING id`;
+      if (!changed) return false;
       await audit("system", "source.update", `source:${s.id}`, `X 账号 @${from} 已改名 @${to}（已存帖子作者的现名）`,
         { name: s.name, config: { query: s.query } }, { name, config: { query } }, { db: tx });
       await requestRepublish(tx, s.id, "system");
+      return true;
     });
+    if (!applied) continue;
     const read = await collectSource(s.id, { xSince: s.tweet_ids[0] });
     renamed.push({ sourceId: s.id, from, to, found: read.found });
   }

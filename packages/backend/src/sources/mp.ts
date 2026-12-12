@@ -3,7 +3,8 @@
 import { sql } from "../db.ts";
 import { upsertMaterial } from "../content/materials.ts";
 import { enqueue, QUEUES } from "../jobs/queue.ts";
-import { queueProcessing } from "../jobs/content.ts";
+import { claimSources, currentRun, storeCurrent } from "./runs.ts";
+import { queuePublished } from "../jobs/content.ts";
 import { stripTags } from "../lib/text.ts";
 import { sanitizeBody } from "../content/sanitize.ts";
 import { identityKeyForUrl } from "../lib/url.ts";
@@ -28,22 +29,14 @@ async function fetchBody(url: string, sourceId: string, identity: string): Promi
   }
 }
 
-interface MpSource {
-  id: string;
-  name: string;
-  config: { wxid?: string; ghid?: string; nickname?: string };
-  cursor: Record<string, unknown> | null;
-  enabled: boolean;
-  participation_mode: string;
-}
-
 export async function checkMpAccount(sourceId: string, reason: "schedule" | "manual") {
-  const [source] = await sql<MpSource[]>`SELECT id, name, config, cursor, enabled, participation_mode FROM sources WHERE id = ${sourceId} AND kind = 'mp_account'`;
-  if (!source) return { sourceId, status: "missing" as const };
+  const {sources:[source],runs:[run]} = await claimSources([sourceId], s =>
+    s.kind === "mp_account" && (s.enabled || reason === "manual") && !!(s.config.ghid ?? s.config.wxid), {reason});
+  if (source?.kind !== "mp_account") return { sourceId, status: "missing" as const };
   if (!source.enabled && reason !== "manual") return { sourceId, status: "paused" as const };
+  if (!run) return {sourceId, status: "unconfigured" as const};
   const ghid = source.config.ghid ?? source.config.wxid;
-  if (!ghid) return { sourceId, status: "unconfigured" as const };
-  const [run] = await sql<{ id: number }[]>`INSERT INTO fetch_runs (source_id, detail) VALUES (${sourceId}, ${sql.json({ reason })}) RETURNING id`;
+  const skipped = { sourceId, status: "skipped" as const };
   const firstCheck = !source.cursor?.lastCheckedAt;
   let created = 0;
   try {
@@ -70,54 +63,66 @@ export async function checkMpAccount(sourceId: string, reason: "schedule" | "man
       const { body, passing } = await fetchBody(p.url, sourceId, p.sn ?? p.url);
       if (known && !body?.content) {
         const retry = passing ? sql`jsonb_set(raw, '{dajiala,bodyRetry}', ${sql.json({ attempts: known.retry!.attempts + 1, error: passing })})` : sql`raw #- '{dajiala,bodyRetry}'`;
-        await sql`UPDATE articles SET raw = ${retry} WHERE id = ${known.id}`;
+        if (!await storeCurrent(run, async tx => {
+          await tx`UPDATE articles SET raw = ${retry} WHERE id = ${known.id} AND body_status='none'`;
+        })) return skipped;
         continue;
       }
       // Mode 1 bodies are light HTML (paragraphs and image tags).
       const html = body?.content ? sanitizeBody(body.content, p.url) : null;
       const text = body?.content ? stripTags(body.content) : null;
-      const res = await upsertMaterial({
-        sourceId,
-        url: p.url,
-        title: p.title,
-        author: body?.author ?? null,
-        language: "zh",
-        publishedAt,
-        excerpt: p.digest ?? body?.desc ?? null,
-        bodyHtml: html,
-        bodyText: text || null,
-        bodyStatus: text ? "ok" : "none",
-        via: "fetch",
-        backfill: firstCheck ? "first-import" : null,
-        raw: {
-          dajiala: {
-            position: p.position, sn: p.sn ?? null, original: p.original ?? null, itemShowType: p.item_show_type ?? null, cover: p.cover_url ?? null,
-            ...(passing ? { bodyRetry: { attempts: 1, error: passing } } : {}),
+      if (!await storeCurrent(run, async tx => {
+        const res = await upsertMaterial({
+          sourceId,
+          url: p.url,
+          title: p.title,
+          author: body?.author ?? null,
+          language: "zh",
+          publishedAt,
+          excerpt: p.digest ?? body?.desc ?? null,
+          bodyHtml: html,
+          bodyText: text || null,
+          bodyStatus: text ? "ok" : "none",
+          via: "fetch",
+          backfill: firstCheck ? "first-import" : null,
+          raw: {
+            dajiala: {
+              position: p.position, sn: p.sn ?? null, original: p.original ?? null, itemShowType: p.item_show_type ?? null, cover: p.cover_url ?? null,
+              ...(passing ? { bodyRetry: { attempts: 1, error: passing } } : {}),
+            },
           },
-        },
-      });
-      // A body fetched again arrives as a new revision (analysed again); stop retrying it.
-      if (known) await sql`UPDATE articles SET raw = raw #- '{dajiala,bodyRetry}' WHERE id = ${known.id}`;
-      if (res.created) created += 1;
-      if (res.created || res.revised || res.processingNeeded) await queueProcessing(res.articleId);
+        }, tx);
+        // A body fetched again arrives as a new revision (analysed again); stop retrying it.
+        if (known) await tx`UPDATE articles SET raw = raw #- '{dajiala,bodyRetry}' WHERE id = ${known.id}`;
+        if (res.created) created += 1;
+        if (res.created || res.revised || res.processingNeeded) await queuePublished(tx, res.articleId);
+      })) return skipped;
     }
     const cursor = { ...(source.cursor ?? {}), lastCheckedAt: new Date().toISOString(), lastPostTime: posts[0]?.post_time ?? source.cursor?.lastPostTime ?? null, remainMoney: history.remainMoney };
-    await sql`
-      UPDATE sources SET last_fetch_at = now(), last_ok_at = now(), fail_count = 0, last_error = NULL, health = 'ok', cursor = ${sql.json(cursor as never)},
-        next_fetch_at = now() + make_interval(mins => interval_minutes), updated_at = now()
-      WHERE id = ${sourceId}`;
-    await sql`UPDATE fetch_runs SET status = 'ok', finished_at = now(), found_count = ${posts.length}, new_count = ${created} WHERE id = ${run!.id}`;
+    if (!await sql.begin(async tx => {
+      if (!await currentRun(tx, run, true)) return false;
+      await tx`
+        UPDATE sources SET last_fetch_at = now(), last_ok_at = now(), fail_count = 0, last_error = NULL, health = 'ok', cursor = ${sql.json(cursor as never)},
+          next_fetch_at = now() + make_interval(mins => interval_minutes), updated_at = now()
+        WHERE id = ${sourceId}`;
+      await tx`UPDATE fetch_runs SET status = 'ok', finished_at = now(), found_count = ${posts.length}, new_count = ${created} WHERE id = ${run.id}`;
+      return true;
+    })) return skipped;
     return { sourceId, status: "ok" as const, found: posts.length, created, reused: history.reused };
   } catch (error) {
     const message = String(error instanceof Error ? error.message : error).slice(0, 500);
     const kind = failureKind(error);
     const soft = kind === "budget" || kind === "outage";
-    await sql`
-      UPDATE sources SET last_fetch_at = now(), last_error = ${message},
-        fail_count = CASE WHEN ${soft} THEN fail_count ELSE fail_count + 1 END,
-        health = CASE WHEN ${soft} THEN health WHEN fail_count + 1 >= 3 THEN 'failing' ELSE 'degraded' END, updated_at = now()
-      WHERE id = ${sourceId}`;
-    await sql`UPDATE fetch_runs SET status = 'failed', finished_at = now(), new_count = ${created}, error = ${message} WHERE id = ${run!.id}`;
+    if (!await sql.begin(async tx => {
+      if (!await currentRun(tx, run, true)) return false;
+      await tx`
+        UPDATE sources SET last_fetch_at = now(), last_error = ${message},
+          fail_count = CASE WHEN ${soft} THEN fail_count ELSE fail_count + 1 END,
+          health = CASE WHEN ${soft} THEN health WHEN fail_count + 1 >= 3 THEN 'failing' ELSE 'degraded' END, updated_at = now()
+        WHERE id = ${sourceId}`;
+      await tx`UPDATE fetch_runs SET status = 'failed', finished_at = now(), new_count = ${created}, error = ${message} WHERE id = ${run.id}`;
+      return true;
+    })) return skipped;
     if (soft) throw error; // retried by the queue
     return { sourceId, status: "failed" as const, error: message };
   }

@@ -271,9 +271,11 @@ export async function extractArticleBody(articleId: string,options:{force?:boole
     const hash = contentHash({ title: row.title, bodyText: got.text, excerpt: row.excerpt });
     if (!time && hash === row.content_hash) {
       await tx`UPDATE articles SET body_status = 'ok', body_revision = coalesce(body_revision, revision), updated_at = now() WHERE id = ${articleId}`;
-      await updatePresentation(tx, articleId, { html: got.html, media: row.media.length ? row.media : got.images,quality:got.quality,issues:got.issues });
-      await publishArticleTx(tx,articleId);
-      await captureStoredMaterial(tx,articleId);
+      const changed = await updatePresentation(tx, articleId, { html: got.html, media: row.media.length ? row.media : got.images,quality:got.quality,issues:got.issues });
+      if (!changed) {
+        await publishArticleTx(tx,articleId);
+        await captureStoredMaterial(tx,articleId);
+      }
       return "ok";
     }
     await reviseMaterial(tx, articleId, {

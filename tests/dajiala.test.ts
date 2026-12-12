@@ -1,7 +1,7 @@
 // WeChat accounts through Dajiala: a body that failed for a passing reason is fetched again on the
 // next check and the article goes back to analysis; a body already stored is not bought again; the key
 // the requests carry in their query never follows a redirect to another origin.
-import { Reply, stub, tag } from "./setup.ts";
+import { gate, Reply, stub, tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { after, before, test } from "node:test";
@@ -61,6 +61,30 @@ test("a WeChat body that failed for a passing reason is fetched on the next chec
 
   await checkMpAccount(MP_SOURCE, "manual");
   assert.equal(bodyCalls, 2, "a body already stored is not bought again");
+});
+
+test("a paused account cannot receive a body or retry flag from its old scheduled check", async () => {
+  const entered = gate(), release = gate(), id = "mp-race-"+tag();
+  await sql`INSERT INTO sources (id,name,kind,config) VALUES (${id},'race','mp_account',${sql.json({ghid:id})})`;
+  const provider = await stub(async (_n,req) => {
+    if (req.url.includes("post_history")) return {code:0,data:[{position:1,url:MP_URL+"-later",title:"Later",
+      post_time:Math.floor(Date.now()/1000)-300,sn:id}],remain_money:100};
+    entered.open();
+    await release.promise;
+    return new Reply(503,{error:"busy"});
+  });
+  process.env.DAJIALA_BASE_URL = provider.url;
+  try {
+    const old = checkMpAccount(id,"schedule");
+    await entered.promise;
+    await sql`UPDATE sources SET enabled=false,health='paused' WHERE id=${id}`;
+    release.open();
+    assert.equal((await old).status, "skipped");
+    assert.equal((await sql`SELECT 1 FROM articles WHERE source_id=${id}`).length,0);
+    assert.equal((await sql`SELECT health FROM sources WHERE id=${id}`)[0]!.health,"paused");
+  } finally {
+    release.open(); process.env.DAJIALA_BASE_URL = dajiala.url; await provider.close();
+  }
 });
 
 /** A plain HTTP origin for redirect answers; `hits` records every request it receives. */
