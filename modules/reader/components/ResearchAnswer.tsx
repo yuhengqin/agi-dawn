@@ -1,18 +1,27 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react';
+import {useOutletContext} from 'react-router';
 import {ownerRequest,OwnerRequestError} from '../client.ts';
 import type {ResearchAnswer as Answer,ResearchHit} from '../contracts.ts';
 import {asRef,refKey} from '../research-links.ts';
 
 type Entry={hit:ResearchHit;number:number};
 interface Props {
+  source:string;
+  identity:string;
   question:string;
   items:Entry[];
   children:(entry:Entry,selector:ReactNode)=>ReactNode;
 }
 
 /** Source numbers remain attached to the same evidence when the display order changes. */
-export default function ResearchAnswer({question,items,children}:Props){
-  const [chosen,setChosen]=useState(()=>items.map(item=>item.number).sort((a,b)=>a-b).slice(0,3));
+export default function ResearchAnswer({question,items,children,source,identity}:Props){
+  const {sessionViews}=useOutletContext<{sessionViews:Map<string,unknown>}>();
+  const key="reader.answer."+source;
+  const [chosen,setChosen]=useState(()=>{
+    const prior=sessionViews.get(key) as {identity:string;chosen:number[]}|undefined;
+    return prior?.identity===identity ? prior.chosen : items.map(item=>item.number).sort((a,b)=>a-b).slice(0,3);
+  });
+  useEffect(()=>{sessionViews.set(key,{identity,chosen});},[sessionViews,key,identity,chosen]);
   const [response,setResponse]=useState<Answer|null>(null);
   const [working,setWorking]=useState(false),[error,setError]=useState('');
   const active=useRef<AbortController|null>(null);

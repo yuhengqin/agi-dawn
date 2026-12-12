@@ -1,27 +1,47 @@
-import {useEffect,useRef,useState} from 'react';
-import {useBlocker,useLocation,useNavigationType} from 'react-router';
+import {useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {useBlocker,useLocation,useNavigationType,useOutletContext} from 'react-router';
 import {ownerRequest,OwnerRequestError} from '../client.ts';
 import type {ResearchHome,ResearchQuestion,ResearchResults,ResearchScope,ResearchWorkspace} from '../contracts.ts';
 
 const base='/api/admin/reader/questions';
 type Edit=Partial<Pick<ResearchQuestion,'memo'|'pins'|'tracking'>> & {read?:string[]};
 
+type Tab='results'|'pins'|'inbox'|'progress';
+type Search={question:string;scope:ResearchScope;excludeArticle?:string};
+type ResearchVisit={
+  article:string|null;input:string;scope:ResearchScope;exclude?:string;topicId?:string;tab:Tab;
+  sort:'rank'|'date';submitted?:Search;
+};
+
 export function useResearch(home:ResearchHome,article:string|null){
   const seed=home.recent.find(item=>item.articleId===article);
   const location=useLocation(),navigation=useNavigationType();
-  const [input,setInput]=useState(seed?.title.slice(0,300)??''),[scope,setScope]=useState<ResearchScope>(seed?'articles':'all');
-  const [tab,setTab]=useState<'results'|'pins'|'inbox'|'progress'>('results');
+  const {sessionViews}=useOutletContext<{sessionViews:Map<string,unknown>}>();
+  const [prior]=useState(()=>{
+    const saved=sessionViews.get("reader.research") as ResearchVisit|undefined;
+    return saved && (saved.article===article || !article) && !(navigation==='PUSH'&&article) ? saved : undefined;
+  });
+  const [input,setInput]=useState(prior?.input??seed?.title.slice(0,300)??''),[scope,setScope]=useState<ResearchScope>(prior?.scope??(seed?'articles':'all'));
+  const [sort,setSort]=useState<'rank'|'date'>(prior?.sort??'rank');
+  const [tab,setTab]=useState<Tab>('results');
   const [opening,setOpening]=useState(false);
   const [questions,setQuestions]=useState(home.questions);
   const [workspace,setWorkspace]=useState<ResearchWorkspace|null>(null);
   const [draft,setDraft]=useState(''),[review,setReview]=useState(false);
-  const [exclude,setExclude]=useState(seed?.articleId);
-  const [result,setResult]=useState<(ResearchResults&{question:string;scope:ResearchScope})|null>(null);
+  const [exclude,setExclude]=useState(prior?prior.exclude:seed?.articleId);
+  const [result,setResult]=useState<(ResearchResults&Search)|null>(null);
   const [searching,setSearching]=useState(false),[pending,setPending]=useState(false);
   const [error,setError]=useState(''),[problem,setProblem]=useState(''),[notice,setNotice]=useState('');
   const [uncertain,setUncertain]=useState(false);
   const active=workspace?.question;
   const dirty=!!active&&active.memo!==draft;
+  const tabs=useRef(new Map<string,Tab>());
+  useLayoutEffect(()=>{
+    if(active)tabs.current.set(active.id,tab);
+    const visit:ResearchVisit={article,input,scope,exclude,sort,topicId:active?.id,tab,
+      submitted:result?{question:result.question,scope:result.scope,excludeArticle:result.excludeArticle}:undefined};
+    sessionViews.set("reader.research",visit);
+  },[article,input,scope,exclude,sort,active?.id,tab,result,sessionViews]);
   const search=useRef<AbortController|null>(null),writing=useRef<AbortController|null>(null);
   const blocker=useBlocker(dirty||pending);
   useEffect(()=>{
@@ -50,7 +70,7 @@ export function useResearch(home:ResearchHome,article:string|null){
     const abort=search.current=new AbortController();
     try{
       const answer=await ownerRequest<ResearchResults>('/api/admin/reader/research','POST',{question,scope:where,excludeArticle},{signal:abort.signal});
-      if(!abort.signal.aborted)setResult({...answer,question,scope:where});
+      if(!abort.signal.aborted)setResult({...answer,question,scope:where,excludeArticle});
     }catch(err){
       if(!abort.signal.aborted)setError(err instanceof OwnerRequestError?err.message:'未能检索书库，请稍后重试。');
     }finally{if(!abort.signal.aborted)setSearching(false);}
@@ -59,8 +79,7 @@ export function useResearch(home:ResearchHome,article:string|null){
     const text=title.replace(/\s+/g,' ').slice(0,300);
     setScope('articles');setInput(text);void find(text,'articles',id);
   };
-  // Only an explicit jump from the owner's article tools starts local search.
-  // Reloading a URL or opening a title from the library still just pre-fills the form.
+  // Article links without an explicit search request only prefill the form.
   useEffect(()=>{
     const request=location.state as {research?:unknown;selection?:unknown}|null;
     if(!seed||navigation!=='PUSH'||(request?.research!=='articles'&&request?.research!=='notes'))return;
@@ -70,7 +89,7 @@ export function useResearch(home:ResearchHome,article:string|null){
   },[location.key]);
   const canLeave=()=>!pending&&(!dirty||window.confirm('专题笔记尚未保存，放弃修改并切换？'));
 
-  const change=async(action:'open'|'create'|'update'|'reload',id?:string,edit?:Edit)=>{
+  const change=async(action:'open'|'create'|'update'|'reload',id?:string,edit?:Edit,restoreTab?:Tab)=>{
     if(writing.current)return;
     const reopening=action==='open'&&id===active?.id;
     if(!reopening&&(action==='open'||action==='create')&&!canLeave())return;
@@ -91,8 +110,8 @@ export function useResearch(home:ResearchHome,article:string|null){
       if(!keep)setDraft(saved.memo);
       setReview(keep&&draft!==saved.memo&&(action==='reload'||review||reopening&&active?.memo!==saved.memo));
       if(action==='open'){
-        if(!reopening){clearSearch();setInput(saved.question);setScope('all');}
-        setTab(saved.unread?'inbox':'pins');
+        if(!reopening&&!input.trim()&&!result&&!searching&&!restoreTab){setInput(saved.question);setScope('all');setExclude(undefined);}
+        setTab(restoreTab??(!reopening?tabs.current.get(saved.id):undefined)??(saved.unread?'inbox':'pins'));
       }
       if(creating)setTab(result||searching?'results':'pins');
       if(creating)setNotice('已保存问题。后续发现的相关段落将出现在“新线索”中。');
@@ -107,6 +126,15 @@ export function useResearch(home:ResearchHome,article:string|null){
       if(!abort.signal.aborted){writing.current=null;setPending(false);setOpening(false);}
     }
   };
+  // Re-read private evidence and topic versions on return. Never retain results or unsaved memos.
+  useEffect(()=>{
+    if (!prior) return;
+    if (prior.submitted) {
+      void find(prior.submitted.question,prior.submitted.scope,prior.submitted.excludeArticle??null);
+      setExclude(prior.exclude);
+    }
+    if (prior.topicId) void change('open',prior.topicId,undefined,prior.tab);
+  },[]);
   const reloadList=async()=>{
     if(writing.current)return;
     const abort=writing.current=new AbortController();
@@ -118,7 +146,9 @@ export function useResearch(home:ResearchHome,article:string|null){
     finally{if(!abort.signal.aborted){writing.current=null;setPending(false);}}
   };
   return {
-    input,scope,setScope,editInput:(value:string)=>{setInput(value);setExclude(undefined);setError('');},
+    input,scope,setScope,sort,setSort,
+    searchTopic:()=>{if(active){setInput(active.question);setScope("all");void find(active.question,'all',null);}},
+    editInput:(value:string)=>{setInput(value);setExclude(undefined);setError('');},
     find,similar,tab,setTab,result,error,searching,questions,workspace,draft,dirty,review,opening,exclude,
     editMemo:(text:string)=>{setDraft(text);setNotice('');},pending,notice,problem,uncertain,
     open:(id:string)=>change('open',id),create:()=>change('create'),reload:()=>active?change('reload',active.id):reloadList(),

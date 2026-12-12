@@ -58,7 +58,7 @@ function Materials({items,desk,question,enabled}:{
     <Evidence key={refKey(hit)} hit={hit} desk={desk} number={number}>{selector}</Evidence>;
   if(!enabled||!items.length)return <>{items.map(item=>render(item))}</>;
   const identity=JSON.stringify([question,items.map(({hit,number})=>number+':'+refKey(hit)).sort()]);
-  return <ResearchAnswer key={identity} items={items} question={question}>{render}</ResearchAnswer>;
+  return <ResearchAnswer key={identity} identity={identity} source={desk.tab==="pins"?"pins."+desk.workspace?.question.id:desk.tab} items={items} question={question}>{render}</ResearchAnswer>;
 }
 
 function ExportTopic({id,disabled}:{id:string;disabled:boolean}){
@@ -103,6 +103,7 @@ function Notebook({desk}:{desk:Desk}){
         <h2>当前专题</h2><button type="button" disabled={pending} onClick={desk.close}>关闭专题</button>
       </div>
       <h3>{topic.question}</h3>
+      <button type="button" disabled={pending} onClick={desk.searchTopic}>用专题问题检索</button>
       <div className="research-actions">
         <button type="button" disabled={disabled} onClick={()=>void desk.update({tracking:!topic.tracking})}>{topic.tracking?'暂停跟踪':'恢复跟踪'}</button>
         <button type="button" disabled={pending} onClick={()=>void desk.reload()}>重新载入</button>
@@ -138,7 +139,7 @@ function Notebook({desk}:{desk:Desk}){
 
 function DeskPage({home,article}:{home:ResearchHome;article:string|null}){
   const desk=useResearch(home,article),{workspace,result}=desk;
-  const [sort,setSort]=useState<'rank'|'date'>('rank');
+  const {sort,setSort}=desk;
   const topic=workspace?.question;
   const tab=desk.tab;
   const matching=desk.questions.find(item=>item.question===desk.input.trim());
@@ -169,13 +170,13 @@ function DeskPage({home,article}:{home:ResearchHome;article:string|null}){
           </div>
         </form>
         {workspace&&topic&&<nav className="research-switch" aria-label="专题材料">
-          <button type="button" aria-pressed={tab==='results'} onClick={()=>result||desk.searching?desk.setTab('results'):void desk.find()}>检索结果</button>
+          <button type="button" aria-pressed={tab==='results'} onClick={()=>result||desk.searching?desk.setTab('results'):desk.input.trim()?void desk.find():desk.searchTopic()}>检索结果</button>
           <button type="button" aria-pressed={tab==='pins'} onClick={()=>desk.setTab('pins')}>已收录 {topic.pins.length}</button>
           <button type="button" aria-pressed={tab==='inbox'} onClick={()=>desk.setTab('inbox')}>新线索 {topic.unread}</button>
           <button type="button" aria-pressed={tab==='progress'} onClick={()=>desk.setTab('progress')}>对照线索</button>
         </nav>}
         {tab==='progress'&&topic&&<ResearchProgress key={topic.id+':'+topic.version} id={topic.id} disabled={desk.pending||desk.uncertain}/>}
-        {tab==='results'&&desk.error&&<p role="alert" className="research-problem">{desk.error}</p>}
+        {tab==='results'&&desk.error&&<p role="alert" className="research-problem">{desk.error} <button type="button" onClick={()=>void desk.find()}>重试检索</button></p>}
         {tab==='results'&&desk.searching&&<p role="status" className="research-hint">正在检索书库…</p>}
         {tab==='pins'&&workspace&&<section>
           {!workspace.pinned.length&&<p className="research-hint">还没有收录材料。可以检索书库，把有用的段落收进这个专题。</p>}

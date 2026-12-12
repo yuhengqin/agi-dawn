@@ -1,7 +1,7 @@
 .research-page {
-  max-width: 1280px;
+  max-width: 1320px;
   margin: 0 auto;
-  padding: 30px clamp(20px, 3vw, 48px) 64px;
+  padding: 20px clamp(20px, 3vw, 32px) 64px;
   overflow-wrap: anywhere;
   color: var(--ink);
   font-size: 14px;
