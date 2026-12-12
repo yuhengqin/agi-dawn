@@ -12,6 +12,7 @@ import {extractArticleBody} from "@agidawn/backend/content/extract";
 import {setVisibility} from "@agidawn/backend/operations/editorial";
 import {canReadArticleBody} from "@agidawn/backend/publication/access";
 import {logicalKeyFor} from "@agidawn/backend/providers/receipts";
+import {jinaRead} from "@agidawn/backend/providers/jina";
 import {config} from "@agidawn/backend/config";
 import {queueProcessing,processArticle,requeueFailed} from '@agidawn/backend/jobs/content';
 
@@ -145,6 +146,53 @@ for (const legacy of [false, true]) test(`an explicit retry replaces an unusable
     if (base === undefined) delete process.env.JINA_BASE_URL; else process.env.JINA_BASE_URL = base;
     await page.close(); await provider.close();
   }
+});
+
+for (const legacy of [true, false]) test(`an explicit retry preserves a usable answer after a credential outage (legacy=${legacy})`, async () => {
+  config.allowPrivateNetworkFetch = true;
+  const page = await stub(() => new Reply(503, {}));
+  const provider = await stub(hit => ("Paid answer " + hit + " with original technical content. ").repeat(40));
+  const key = process.env.JINA_API_KEY, base = process.env.JINA_BASE_URL;
+  process.env.JINA_API_KEY = "test-key"; process.env.JINA_BASE_URL = provider.url;
+  try {
+    const url = page.url + "/outage";
+    const {articleId} = await upsertMaterial({sourceId:SOURCE, url, title:"Outage", via:"fetch"});
+    const pageRead = await jinaRead(url, {subject:"article:"+articleId, purpose:"body_fallback", bodyTask:{revision:1, refresh:null}});
+    if (legacy) await sql`UPDATE receipts SET request=request-'task', logical_key=${"legacy-"+articleId} WHERE id=${pageRead.receiptId}`;
+    delete process.env.JINA_API_KEY;
+    for (const state of ["retrying", "retrying", "failed"]) assert.equal((await processArticle(articleId)).state, state);
+    process.env.JINA_API_KEY = "test-key";
+    await requeueFailed(null);
+    assert.equal((await processArticle(articleId)).state, "ready");
+    assert.equal(provider.hits(), 1);
+    const [row] = await sql`SELECT body_text FROM articles WHERE id=${articleId}`;
+    assert.match(row!.body_text, /Paid answer 1/);
+  } finally {
+    if (key === undefined) delete process.env.JINA_API_KEY; else process.env.JINA_API_KEY = key;
+    if (base === undefined) delete process.env.JINA_BASE_URL; else process.env.JINA_BASE_URL = base;
+    await page.close(); await provider.close();
+  }
+});
+
+test("a mixed retry batch checks the selected response, including long renderer errors", async () => {
+  const ids = [];
+  const valid = "The original full article. ".repeat(20);
+  for (let i = 0; i < 10; i++) {
+    const url = "https://example.org/" + T + "/batch-" + i;
+    const {articleId} = await upsertMaterial({sourceId:SOURCE, url, title:"Batch " + i, via:"fetch"});
+    ids.push(articleId);
+    const subject = "article:" + articleId;
+    const task = {revision:1, refresh:null};
+    const key = logicalKeyFor({service:"jina", purpose:"body_fallback", identity:{url, format:"markdown", subject, task}});
+    const text = i % 2 ? valid : "Warning: Target URL returned error 503\nMarkdown Content:\n" + valid;
+    await sql`INSERT INTO receipts(logical_key,service,purpose,subject,status,request,response) VALUES
+      (${key},'jina','body_fallback',${subject},'received',${sql.json({url,task})},${sql.json({text})}),
+      (${"daily-"+articleId},'jina','body_fallback',${subject},'received',${sql.json({url})},${sql.json({text:"short"})})`;
+  }
+  await sql`UPDATE articles SET processing_state='failed', processing_error='batch' WHERE id IN ${sql(ids)}`;
+  assert.equal((await requeueFailed("batch")).requeued, ids.length);
+  const rows = await sql`SELECT id FROM articles WHERE id IN ${sql(ids)} AND body_refresh_requested_at IS NOT NULL`;
+  assert.deepEqual(new Set(rows.map(row => row.id)), new Set(ids.filter((_, i) => i % 2 === 0)));
 });
 
 afterEach(async () => {

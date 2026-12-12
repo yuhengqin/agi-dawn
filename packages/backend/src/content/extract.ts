@@ -6,7 +6,7 @@ import { guardedFetch, languageHeaders } from "../lib/http-fetch.ts";
 import { assertPageContent, contentDocument, UnavailablePageError } from "../lib/page-content.ts";
 import { stripTags } from "../lib/text.ts";
 import { isVideoPageUrl } from "../lib/video-url.ts";
-import { jinaRead } from "../providers/jina.ts";
+import { jinaRead, parseJinaResponse } from "../providers/jina.ts";
 import { BudgetExceededError } from "../providers/receipts.ts";
 import { getArticle } from "../providers/socialdata.ts";
 import { articleUtcOffset, readPublicationDate, type PublicationDate } from "../sources/dates.ts";
@@ -195,6 +195,23 @@ export function readableDocument(document: Doc, url: string, rules: PageRules = 
   return { html: clean, text, images, author:article.byline?.trim()||null, via: "readability", quality:issues.length?"partial":"ready",issues,...date };
 }
 
+function jinaBody(markdown: string, url: string): ExtractedBody | null {
+  const html = markdownBody(markdown, url);
+  const text = stripTags(html);
+  if (text.length < MIN_BODY_CHARS) return null;
+  return { html, text, images: [], via: "jina", quality: "ready", issues: [] };
+}
+
+/** Retry decisions use the same page and rendered text checks as the original extraction. */
+export function usableJinaBody(response: unknown, url: string): boolean {
+  try {
+    return jinaBody(parseJinaResponse(response).markdown, url) !== null;
+  } catch (error) {
+    if (error instanceof UnavailablePageError) return false;
+    throw error;
+  }
+}
+
 class DirectExtractionError extends Error {}
 export async function extractFromUrl(url: string, subject: string, rules: PageRules = {}, opts: { paidFallback?: boolean; bodyTask?: { revision: number; refresh: string | null } } = {}): Promise<ExtractedBody | null> {
   if (isVideoPageUrl(url)) return null;
@@ -216,10 +233,7 @@ export async function extractFromUrl(url: string, subject: string, rules: PageRu
   if(!credential('collectors','JINA_API_KEY'))throw failure;
   try {
     const page = await jinaRead(url, { purpose: "body_fallback", subject, bodyTask: opts.bodyTask });
-    const html = markdownBody(page.markdown, url);
-    const text = stripTags(html);
-    if (text.length < MIN_BODY_CHARS) return null;
-    return { html, text, images: [], via: "jina",quality:"ready",issues:[] };
+    return jinaBody(page.markdown, url);
   } catch (error) {
     if (error instanceof UnavailablePageError) return null;
     throw error;

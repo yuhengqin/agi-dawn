@@ -52,17 +52,21 @@ export async function jinaRead(
       return { response: { text: text.slice(0, 2_000_000), status: res.status }, requestId: res.headers.get("x-request-id"), usage: { bytes: res.body.length, tokens }, cost };
     },
   );
-  const raw = String((receipt.response as { text?: string })?.text ?? "");
+  return { ...parseJinaResponse(receipt.response, format), receiptId: receipt.receiptId };
+}
+
+export function parseJinaResponse(response: unknown, format: "markdown" | "html" = "markdown") {
+  const raw = String((response as { text?: string })?.text ?? "");
   const at = raw.indexOf(CONTENT);
   const markdown = (at < 0 ? raw : raw.slice(at + CONTENT.length)).trim();
   // The renderer has been paid even when the target failed. Validate after saving its receipt,
   // and only read protocol warnings before Markdown Content (an article may quote the same words).
-  if (opts.format === "html") contentDocument(raw);
+  if (format === "html") contentDocument(raw);
   else {
     const header = at < 0 ? "" : raw.slice(0, at);
     const failure = /^Warning:.*(?:Target URL returned error [45]\d\d\b|requiring CAPTCHA).*$/im.exec(header);
     if (failure) throw new UnavailablePageError(failure[0]);
     assertPageContent(/^Title:\s*(.*)$/im.exec(header)?.[1] ?? "", markdown);
   }
-  return { markdown, raw, receiptId: receipt.receiptId };
+  return { markdown, raw };
 }

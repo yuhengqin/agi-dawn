@@ -1,7 +1,7 @@
 // Body processing is independent of automatic collection and never invokes a model.
 import type { PgBoss } from "pg-boss";
 import { sql, type Db, type Tx } from "../db.ts";
-import { extractArticleBody, pageFetchable } from "../content/extract.ts";
+import { extractArticleBody, pageFetchable, usableJinaBody } from "../content/extract.ts";
 import { publishArticle, publishArticleTx } from "../publication/publish.ts";
 import { BudgetExceededError, failureKind } from "../providers/receipts.ts";
 import { enqueue, QUEUES, shutdownSignal, work } from "./queue.ts";
@@ -89,18 +89,35 @@ export const failureGroupSql = (column = "processing_error") =>
   sql.unsafe(`regexp_replace(left(coalesce(${column}, '(no message)'), 120), '[0-9a-f]{8,}|[0-9]{4,}', '…', 'g')`);
 
 export async function requeueFailed(group: string | null): Promise<{ requeued: number }> {
-  const rows = await sql<{ id: string }[]>`UPDATE articles SET processing_state = 'new', processing_attempts = 0,
-    processing_retry_at = NULL, processing_error = NULL,
-    body_refresh_requested_at = CASE WHEN EXISTS (
-      SELECT 1 FROM receipts r WHERE r.subject='article:'||articles.id AND r.service='jina' AND r.purpose='body_fallback'
-        AND r.status='received' AND r.request->>'url'=articles.url AND (
-          (r.request->'task'->>'revision'=articles.revision::text
-            AND r.request->'task'->>'refresh' IS NOT DISTINCT FROM extract(epoch FROM articles.body_refresh_requested_at)::text)
-          OR (NOT (r.request ? 'task') AND (articles.body_refresh_requested_at IS NULL OR r.created_at >= articles.body_refresh_requested_at))
-        )
-    ) THEN clock_timestamp() ELSE body_refresh_requested_at END
-    WHERE processing_state = 'failed'
-    AND (${group}::text IS NULL OR ${failureGroupSql()} = ${group}) RETURNING id`;
-  for (const { id } of rows.slice(0, 500)) await queueProcessing(id);
-  return { requeued: rows.length };
+  const ids = await sql.begin(async tx => {
+    const rows = await tx<{id:string}[]>`UPDATE articles SET processing_state='new', processing_attempts=0,
+      processing_retry_at=NULL, processing_error=NULL WHERE processing_state='failed'
+      AND (${group}::text IS NULL OR ${failureGroupSql()} = ${group}) RETURNING id`;
+    const ids = rows.map(row => row.id);
+    if (!ids.length) return ids;
+
+    // A failed job may never have read its paid answer. Inspect the matching task or the daily
+    // receipt it would adopt. Stream the bodies while we still own the updated article rows.
+    const refresh: string[] = [];
+    await tx<{id:string; url:string; response:unknown}[]>`
+      SELECT a.id, a.url, answer.response FROM articles a JOIN LATERAL (
+        SELECT r.status, r.response FROM receipts r
+        WHERE r.subject='article:'||a.id AND r.service='jina' AND r.purpose='body_fallback'
+          AND r.request->>'url'=a.url AND (
+            (r.request->'task'->>'revision'=a.revision::text
+              AND r.request->'task'->>'refresh' IS NOT DISTINCT FROM extract(epoch FROM a.body_refresh_requested_at)::text)
+            OR (NOT (r.request ? 'task') AND (r.status IN ('pending','unknown')
+              OR a.body_refresh_requested_at IS NULL OR r.created_at >= a.body_refresh_requested_at))
+          )
+        ORDER BY (r.request ? 'task') DESC, (r.status IN ('pending','unknown')) DESC, r.id DESC LIMIT 1
+      ) answer ON answer.status='received' WHERE a.id=ANY(${tx.array(ids)}::text[])
+    `.cursor(8, batch => {
+      for (const row of batch) if (!usableJinaBody(row.response, row.url)) refresh.push(row.id);
+    });
+    if (refresh.length) await tx`UPDATE articles SET body_refresh_requested_at=clock_timestamp()
+      WHERE id=ANY(${tx.array(refresh)}::text[])`;
+    return ids;
+  });
+  for (const id of ids.slice(0, 500)) await queueProcessing(id);
+  return { requeued: ids.length };
 }
