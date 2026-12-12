@@ -3,7 +3,7 @@ import { SITE } from "@agidawn/site";
 import { Link, useRevalidator } from "react-router";
 import { useEffect } from "react";
 import type { Route } from "./+types/runs";
-import type { AdminReceiptIssue, AdminRuns, RetryScope } from "@agidawn/contracts/admin";
+import { CONFIRMED_RETRY_PATH, RETRY_VERSION, type AdminRetryResult, type AdminReceiptIssue, type AdminRuns, type RetryScope } from "@agidawn/contracts/admin";
 import { AdminRecord } from "../../features/admin/draft";
 import { adminRead } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
@@ -34,7 +34,18 @@ function Overview({r}:{r:AdminRuns}) {
   const [receipt, setReceipt] = useState<AdminReceiptIssue | null>(null);
   const [billed, setBilled] = useState("");
   const [requeue, setRequeue] = useState<RetryScope | null>(null);
+  const [retryFailed, setRetryFailed] = useState(false);
+  const hasVersions = r.errors.length <= 20 && r.errors.every(e =>
+    typeof e.error === "string" && Number.isSafeInteger(e.n) && e.n > 0 &&
+    typeof e.version === "string" && RETRY_VERSION.test(e.version));
+  const current = requeue && r.errors.filter(e => requeue.group === null || e.error === requeue.group);
+  const unchanged = hasVersions && current && current.length === requeue.groups.length && current.every((entry,index)=>{
+    const expected = requeue.groups[index]!;
+    return expected.error === entry.error && expected.n === entry.n && expected.version === entry.version;
+  });
   function confirmRetry(group: string | null) {
+    if (!hasVersions) return;
+    setRetryFailed(false);
     const groups = r.errors.filter(e => group === null || e.error === group).map(({error,n,version}) => ({error,n,version}));
     setRequeue({ group, groups });
   }
@@ -157,11 +168,12 @@ function Overview({r}:{r:AdminRuns}) {
           right={
             <span className="flex items-center gap-3">
               {r.retrying.count > 0 && <span>等待重试 {num(r.retrying.count)} 条 · 下一次 <Time at={r.retrying.next} /></span>}
-              {r.errors.length > 0 && <Button size="sm" onClick={event => { event.currentTarget.focus({ preventScroll: true }); confirmRetry(null); }}>重试所列全部</Button>}
+              {r.errors.length > 0 && <Button size="sm" disabled={!hasVersions} onClick={event => { event.currentTarget.focus({ preventScroll: true }); confirmRetry(null); }}>重试所列全部</Button>}
             </span>
           }
           pad={false} scrollable
         >
+          {!hasVersions && <p role="alert" className="px-4 py-2 text-sm text-hot">无法核对文章范围，已停用重试。请刷新页面，若仍不可用，请等待服务更新完成。</p>}
           <DataTable
             dense
             rows={r.errors}
@@ -172,7 +184,7 @@ function Overview({r}:{r:AdminRuns}) {
               { key: "n", label: "条数", align: "right", render: (e) => num(e.n) },
               { key: "x", label: "示例", className: "whitespace-nowrap", render: (e) => <Link className="text-accent" to={`/admin/content/${e.example}`}>查看</Link> },
               { key: "l", label: "最近", render: (e) => <Time at={e.last} /> },
-              { key: "a", label: "操作", align: "right", className: "sticky right-0 bg-surface", render: (e) => <Button size="sm" onClick={event => { event.currentTarget.focus({ preventScroll: true }); confirmRetry(e.error); }}>重新处理</Button> },
+              { key: "a", label: "操作", align: "right", className: "sticky right-0 bg-surface", render: (e) => <Button size="sm" disabled={!hasVersions} onClick={event => { event.currentTarget.focus({ preventScroll: true }); confirmRetry(e.error); }}>重新处理</Button> },
             ]}
           />
         </Card>
@@ -253,16 +265,22 @@ function Overview({r}:{r:AdminRuns}) {
         description={requeue && <>近 30 天收录，本次共 {requeue.groups.length} 组、{num(requeue.groups.reduce((sum,g) => sum + g.n, 0))} 篇。
           {requeue.group !== null && <strong className="block [overflow-wrap:anywhere]">{requeue.group || "（空错误信息）"}</strong>}
           重新提取正文可能产生费用，受后台预算限制。若名单变化，请刷新后重新确认。</>}
+        confirmDisabled={!unchanged || retryFailed}
         confirmLabel="重新处理"
         busy={pending === "requeue"}
         onClose={() => setRequeue(null)}
         onSubmit={async reason => {
-          const result = await run<{ requeued: number; queued: number }>("POST", "/api/admin/processing/requeue",
+          if (!requeue || !unchanged || retryFailed) return false;
+          const result = await run<AdminRetryResult>("POST", CONFIRMED_RETRY_PATH,
             { ...requeue, reason }, { label: "requeue" });
           if (result) toast(`已重置 ${result.requeued} 篇，其中 ${result.queued} 篇已新建队列任务`, "ok");
+          else setRetryFailed(true);
           return result !== null;
         }}
-      />
+      >
+        {retryFailed ? <p role="alert" className="text-sm text-hot">未能确认重试结果。请关闭对话框并刷新页面，核对处理记录后再操作。</p>
+          : requeue && !unchanged ? <p role="alert" className="text-sm text-hot">文章范围已变化，请关闭对话框并刷新页面后重新确认。</p> : null}
+      </ReasonDialog>
     </AdminPage>
   );
 }

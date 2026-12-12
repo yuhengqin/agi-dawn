@@ -230,6 +230,11 @@ export interface AdminReceiptIssue {
   updated_at: Timestamp;
 }
 
+// Never reuse the former unscoped command path. Older servers ignore the confirmation payload.
+export const CONFIRMED_RETRY_PATH = "/api/admin/processing/requeue-confirmed";
+export const RETRY_VERSION = /^[0-9a-f]{64}$/;
+export interface AdminRetryResult { requeued: number; queued: number }
+
 export interface RetryScope {
   group: string | null;
   groups: Array<{ error: string; n: number; version: string }>;

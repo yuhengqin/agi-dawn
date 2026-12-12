@@ -2,7 +2,7 @@
 // Every route goes through adminHandler (session + CSRF); manual changes are audited in the modules.
 import { readFile } from "node:fs/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type { AdminSourceUpdate } from "@agidawn/contracts/admin";
+import { CONFIRMED_RETRY_PATH, type AdminSourceUpdate } from "@agidawn/contracts/admin";
 import { actorOf } from "@agidawn/backend/admin/auth";
 import { navCounts } from "@agidawn/backend/admin/navigation";
 import { listAudit } from "@agidawn/backend/audit";
@@ -84,7 +84,7 @@ export function registerAdmin(app: FastifyInstance) {
   // Runs
   app.get("/api/admin/runs", adminHandler(async () => runsOverview()));
   app.post("/api/admin/receipts/:id/release", adminHandler(async (req, reply, admin) => orNotFound(req, reply, await releaseReceipt(Number(param(req, "id")), body(req) as never, actorOf(admin)))));
-  app.post("/api/admin/processing/requeue", adminHandler(async (req, _reply, admin) => requeueFailedArticles(body(req), actorOf(admin))));
+  app.post(CONFIRMED_RETRY_PATH, adminHandler(async (req, _reply, admin) => requeueFailedArticles(body(req), actorOf(admin))));
 
   // Settings
   app.get("/api/admin/settings", adminHandler(async () => settingsOverview()));

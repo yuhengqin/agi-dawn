@@ -1,7 +1,7 @@
 // Runs view: task timeline, queue backlog, source lag, error classes, process
 // heartbeats, and the receipts and deliveries whose outcome needs an operator (resolved in
 // operations/recover.ts and notify/deliver.ts).
-import type { AdminRuns, BeforeJson } from "@agidawn/contracts/admin";
+import { RETRY_VERSION, type AdminRuns, type AdminRetryResult, type BeforeJson } from "@agidawn/contracts/admin";
 import { sql } from "../db.ts";
 import type { Heartbeat } from "../operations/heartbeat.ts";
 import { z } from "zod";
@@ -95,10 +95,10 @@ export async function runsOverview(): Promise<Runs> {
   };
 }
 
-export async function requeueFailedArticles(input: unknown, actor: string) {
+export async function requeueFailedArticles(input: unknown, actor: string): Promise<AdminRetryResult> {
   const { group, groups, reason } = z.object({
     group: z.string().nullable(),
-    groups: z.array(z.object({ error: z.string(), n: z.number().int().positive(), version: z.string().regex(/^[0-9a-f]{64}$/) })).min(1).max(20),
+    groups: z.array(z.object({ error: z.string(), n: z.number().int().positive(), version: z.string().regex(RETRY_VERSION) })).min(1).max(20),
     reason: z.string().trim().min(1),
   }).parse(input);
   return requeueFailed(group, { groups, reason, actor });

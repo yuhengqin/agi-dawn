@@ -201,6 +201,39 @@ test("five admin editors protect departure, recover failed filters and forget dr
   }finally{await browser.close();await web.stop();}
 });
 
+test("retry stays disabled without group versions and never falls back to the old command after rollback",async()=>{
+  let version:string|undefined;
+  const writes:string[]=[];
+  const web=await startWebServer(fakeApi(async(url,res,req)=>{
+    if(url.pathname==="/api/admin/runs")return {checkedAt:stamp,queues:[],processes:[],jobs:[],failedJobs:[],lagging:[],
+      errors:[{error:"same error",n:3,example:"demo",last:stamp,version}],retrying:{count:0},timeline:[],ingest:[],modules:{},receipts:{counts:{},issues:[]}};
+    if(req.method==="POST"){
+      writes.push(url.pathname);
+      if(url.pathname==="/api/admin/processing/requeue")return {requeued:99};
+      res.statusCode=404;return {};
+    }
+    return owner(url);
+  }));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage();
+    const all=page.getByRole("button",{name:"重试所列全部",exact:true}),single=page.getByRole("button",{name:"重新处理",exact:true});
+    for(version of [undefined,"","xyz","z".repeat(64)]){
+      await visit(page,web.origin+"/admin/runs");
+      await expect(all).toBeDisabled();await expect(single).toBeDisabled();
+      await expect(page.getByRole("alert")).toContainText("刷新页面");
+    }
+    assert.deepEqual(writes,[]);
+    version="a".repeat(64);await visit(page,web.origin+"/admin/runs");
+    await all.click();
+    version=undefined;
+    const dialog=page.getByRole("dialog"),confirm=dialog.getByRole("button",{name:"重新处理"});
+    await dialog.getByRole("textbox").fill("核对范围");await confirm.click();
+    await expect(dialog.getByRole("alert")).toContainText("刷新页面");await expect(confirm).toBeDisabled();
+    assert.deepEqual(writes,["/api/admin/processing/requeue-confirmed"]);
+  }finally{await browser.close();await web.stop();}
+});
+
 test("run totals and retry confirmation are independent of the forty receipt details", async () => {
   const groups = [{error:"E".repeat(120),n:3,version:"a".repeat(64)}, {error:"",n:1,version:"b".repeat(64)}];
   const commands:unknown[]=[];
@@ -208,7 +241,7 @@ test("run totals and retry confirmation are independent of the forty receipt det
     if(url.pathname==="/api/admin/nav-counts")return {runs:43};
     if(url.pathname==="/api/admin/runs")return {checkedAt:stamp,queues:[],processes:[],jobs:[],failedJobs:[],lagging:[],errors:groups,
       retrying:{count:0},timeline:[],ingest:[],modules:{},receipts:{counts:{unknown:7},awaiting:43,issues:Array.from({length:40},(_,id)=>({id,status:"unknown",service:"model",purpose:"translation"}))}};
-    if(url.pathname.endsWith("/requeue")){commands.push(await jsonBody(req));return {requeued:4,queued:3};}
+    if(url.pathname==="/api/admin/processing/requeue-confirmed"){commands.push(await jsonBody(req));return {requeued:4,queued:3};}
     return owner(url);
   }));
   const browser=await chromium.launch();
