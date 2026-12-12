@@ -241,7 +241,7 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
                   key: "t",
                   label: "标题",
                   render: (r) => (
-                    <Link to={`/admin/content/${r.id}`} className="line-clamp-2 min-w-[260px] text-ink hover:text-accent">{r.public_title}</Link>
+                    <Link to={`/admin/content/${r.id}`} className="line-clamp-2 text-ink hover:text-accent">{r.public_title}</Link>
                   ),
                 },
                 { key: "s", label: "状态", render: (r) => <span className="flex gap-1">{r.visibility && r.visibility !== "public" && <Badge tone="warn">{VISIBILITY_LABEL[r.visibility]}</Badge>}<Badge>{PROCESSING_LABEL[r.processing_state] ?? r.processing_state}</Badge></span> },
@@ -270,19 +270,19 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
               rowKey={(r) => r.id}
               empty="还没有采集记录"
               columns={[
-                { key: "at", label: "时间", render: (r) => <span className="num whitespace-nowrap">{bj(r.started_at)}</span> },
+                { key: "at", label: "时间", render: (r) => <span className="num [overflow-wrap:normal]">{bj(r.started_at)}</span> },
                 {
                   key: "st",
                   label: "结果",
                   render: (r) => (
-                    <span className="inline-flex gap-1">
+                    <span className="inline-flex flex-wrap gap-1">
                       <Badge tone={r.status === "ok" ? "ok" : r.status === "failed" ? "bad" : "muted"} title={r.error ?? undefined}>{RUN_LABEL[r.status] ?? r.status}</Badge>
                       {!!r.detail?.dropped && <Badge tone="bad" title="有一段更早的帖子没能读完，其中的内容可能漏采">可能漏采</Badge>}
                       {!r.detail?.dropped && !!r.detail?.backlog && <Badge tone="warn" title="帖子多于一轮能读的页数，余下的在后面几轮接着读">续读 {r.detail.backlog} 段</Badge>}
                     </span>
                   ),
                 },
-                { key: "n", label: "发现/新增", align: "right", render: (r) => `${r.found_count ?? "—"}/${r.new_count ?? "—"}` },
+                { key: "n", label: "发现 / 新增", align: "right", render: (r) => `${r.found_count ?? "—"}/${r.new_count ?? "—"}` },
                 { key: "ms", label: "耗时", align: "right", render: (r) => duration(r.started_at, r.finished_at) },
               ]}
             />

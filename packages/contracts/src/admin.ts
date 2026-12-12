@@ -229,6 +229,11 @@ export interface AdminReceiptIssue {
   updated_at: Timestamp;
 }
 
+export interface RetryScope {
+  group: string | null;
+  groups: Array<{ error: string; n: number; version: string }>;
+}
+
 export interface AdminRuns {
   checkedAt: Timestamp;
   processes: Array<{ role: string; pid: number; host: string; release: string; startedAt: Timestamp; at: Timestamp; alive: boolean }>;
@@ -240,8 +245,8 @@ export interface AdminRuns {
     id: string; name: string; kind: string; health: string; fail_count: number; last_ok_at: Timestamp | null; last_fetch_at: Timestamp | null;
     next_fetch_at: Timestamp | null; interval_minutes: number; last_error: string | null;
   }>;
-  receipts: { counts: Record<string, number>; issues: AdminReceiptIssue[] };
-  errors: Array<{ error: string; n: number; last: Timestamp; example: string }>;
+  receipts: { awaiting: number; counts: Record<string, number>; issues: AdminReceiptIssue[] };
+  errors: Array<{ error: string; n: number; version: string; last: Timestamp; example: string }>;
   retrying: { count: number; next: Timestamp | null };
   ingest: Array<{ client: string; kind: string; status: string; error: string | null; summary: unknown; created_at: Timestamp }>;
   /** Each module's part of the page, under its name (what its server module's admin.runs returns). */

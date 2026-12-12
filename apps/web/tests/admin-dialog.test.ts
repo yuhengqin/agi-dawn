@@ -20,7 +20,7 @@ test("each receipt needs a fresh billing choice and reason, including after canc
   const commands:unknown[]=[];
   const web=await startWebServer(fakeApi(async(url,res,req)=>{
     if(url.pathname==="/api/admin/runs")return {checkedAt:stamp,queues:[],processes:[],jobs:[],failedJobs:[],lagging:[],errors:[],retrying:{count:0},timeline:[],ingest:[],modules:{},
-      receipts:{counts:{unknown:2},issues:[1,2].map(id=>({id,status:"unknown",service:"model",purpose:"translation",error:"E".repeat(170)}))}};
+      receipts:{awaiting:2,counts:{unknown:2},issues:[1,2].map(id=>({id,status:"unknown",service:"model",purpose:"translation",error:"E".repeat(170)}))}};
     if(url.pathname.endsWith("/release")){commands.push(await jsonBody(req));res.statusCode=409;return {detail:"需要核对"};}
     return owner(url);
   }));
@@ -44,6 +44,39 @@ test("each receipt needs a fresh billing choice and reason, including after canc
     assert.deepEqual(commands,[{billed:false,note:"第二张"}]);
     await dialog.getByRole("button",{name:"取消"}).click();await open.last().click();
     await expect(billed).toHaveValue("");await expect(reason).toHaveValue("");
+  }finally{await browser.close();await web.stop();}
+});
+
+test("run totals and retry confirmation are independent of the forty receipt details", async () => {
+  const groups = [{error:"E".repeat(120),n:3,version:"a".repeat(64)}, {error:"",n:1,version:"b".repeat(64)}];
+  const commands:unknown[]=[];
+  const web=await startWebServer(fakeApi(async(url,_res,req)=>{
+    if(url.pathname==="/api/admin/nav-counts")return {runs:43};
+    if(url.pathname==="/api/admin/runs")return {checkedAt:stamp,queues:[],processes:[],jobs:[],failedJobs:[],lagging:[],errors:groups,
+      retrying:{count:0},timeline:[],ingest:[],modules:{},receipts:{counts:{unknown:7},awaiting:43,issues:Array.from({length:40},(_,id)=>({id,status:"unknown",service:"model",purpose:"translation"}))}};
+    if(url.pathname.endsWith("/requeue")){commands.push(await jsonBody(req));return {requeued:4,queued:3};}
+    return owner(url);
+  }));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage({viewport:{width:1280,height:760}});
+    await visit(page,web.origin+"/admin/runs");
+    await expect(page.getByRole("link",{name:/运行.*43/})).toBeVisible();
+    await expect(page.getByText("待核对回执").locator("..")).toContainText("43");
+    const retry=page.getByRole("button",{name:"重新处理",exact:true}).last();
+    await retry.scrollIntoViewIfNeeded();
+    await expect(retry).toBeInViewport({ratio:1});
+    await retry.click();
+    const dialog=page.getByRole("dialog");
+    await expect(dialog).toContainText("1 组、1 篇");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button",{name:"重试所列全部"}).click();
+    await expect(dialog).toContainText("2 组、4 篇");
+    await expect(dialog).toContainText("可能产生费用");
+    await dialog.getByRole("textbox").fill("确认");
+    await dialog.getByRole("button",{name:"重新处理"}).click();
+    await expect(page.getByText(/已重置 4 篇，其中 3 篇/)).toBeVisible();
+    assert.deepEqual(commands,[{group:null,groups,reason:"确认"}]);
   }finally{await browser.close();await web.stop();}
 });
 
