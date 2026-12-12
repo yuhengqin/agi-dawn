@@ -21,7 +21,7 @@ function TopicHeader({refresh,track}:{refresh:Refresh;track:TrackTaxonomyDraft})
   return <>
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h2 id="topics" tabIndex={-1} className="scroll-mt-24 text-lg font-semibold lg:scroll-mt-6">主题</h2>
+        <h2 id="topics" tabIndex={-1} className="scroll-mt-24 text-lg font-semibold">主题</h2>
         <p className="mt-2 text-sm text-ink-3">主题可跨分类关联文章。改名和编辑说明会保留已有归属。</p>
       </div>
       <button ref={trigger} type="button" aria-expanded={open} aria-controls={formId} className={open?secondaryTaxonomyButton:primaryTaxonomyButton}
@@ -57,7 +57,7 @@ function TopicHeader({refresh,track}:{refresh:Refresh;track:TrackTaxonomyDraft})
   </>;
 }
 
-function TopicRow({topic,refresh,track,onVersion}:{topic:ManagedTopic;refresh:Refresh;track:TrackTaxonomyDraft;onVersion:(value:ManagedTopic)=>void}){
+function TopicRow({hidden,topic,refresh,track,onVersion}:{hidden:boolean;topic:ManagedTopic;refresh:Refresh;track:TrackTaxonomyDraft;onVersion:(value:ManagedTopic)=>void}){
   const [open,setOpen]=useState(false),[current,setCurrent]=useState(topic);
   const [name,setName]=useState(topic.name),[definition,setDefinition]=useState(topic.definition);
   const [comparison,setComparison]=useState<ManagedTopic|null>(null);
@@ -69,7 +69,7 @@ function TopicRow({topic,refresh,track,onVersion}:{topic:ManagedTopic;refresh:Re
   const accept=(value:ManagedTopic)=>{setCurrent(value);setName(value.name);setDefinition(value.definition);};
   useEffect(()=>{if(!dirty&&topic.version>current.version)accept(topic);},[topic,current.version,dirty]);
   useEffect(()=>{if(open)input.current?.focus({preventScroll:true});},[open]);
-  return <section aria-labelledby={headingId} className="min-w-0 px-4 py-3">
+  return <section hidden={hidden&&!open&&!dirty} aria-labelledby={headingId} className="min-w-0 px-4 py-3">
     <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
       <div className="min-w-0 flex-1 break-words">
         <h4 id={headingId} className="font-semibold">{topic.name}</h4>
@@ -131,6 +131,8 @@ function TopicRow({topic,refresh,track,onVersion}:{topic:ManagedTopic;refresh:Re
 
 export function TopicCatalog({topics,track}:{topics:ManagedTopic[];track:TrackTaxonomyDraft}){
   const [items,setItems]=useState(topics);
+  const [query,setQuery]=useState("");
+  const matches=(topic:ManagedTopic)=>(topic.name+" "+topic.definition).toLowerCase().includes(query.trim().toLowerCase());
   const [refreshError,setRefreshError]=useState(""),[refreshing,setRefreshing]=useState(false);
   const refreshId=useRef(0),{expireSession}=useOutletContext<{expireSession:()=>void}>();
   const updateCatalog=(snapshot:ManagedTopic[])=>setItems(current=>mergeTaxonomyCatalog(current,snapshot,item=>item.slug));
@@ -156,10 +158,14 @@ export function TopicCatalog({topics,track}:{topics:ManagedTopic[];track:TrackTa
         {refreshing?"刷新中…":"重试刷新主题列表"}
       </button>
     </div>}
-    <h3 className="mt-5 font-semibold">已有主题</h3>
+    <div className="mb-3 mt-5 flex flex-wrap items-center gap-3">
+      <h3 className="mr-auto font-semibold">已有主题</h3>
+      <span className="text-sm text-ink-3" aria-live="polite">匹配 {items.filter(matches).length} 项</span>
+      <input type="search" aria-label="搜索主题" placeholder="搜索主题名称或说明" value={query} onChange={e=>setQuery(e.target.value)} className={taxonomyInput+" w-64 max-w-full text-sm"}/>
+    </div>
     <p className="mb-3 mt-1 text-sm text-ink-3">关联篇数按私人书库统计，包含已下架文章和停用来源的历史。</p>
     <div className="divide-y divide-line rounded-panel border border-line bg-surface">
-      {items.map(topic=><TopicRow key={topic.slug} topic={topic} refresh={refresh} track={track} onVersion={onVersion}/>)}
+      {items.map(topic=><TopicRow hidden={!matches(topic)} key={topic.slug} topic={topic} refresh={refresh} track={track} onVersion={onVersion}/>)}
       {!items.length&&<p className="p-4">尚无主题，可以先新增一个。</p>}
     </div>
   </section>;

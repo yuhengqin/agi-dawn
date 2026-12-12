@@ -1,5 +1,6 @@
 // Admin sign-in: the admin password (ADMIN_PASSWORD), and Feishu when it is configured. The form posts
 // straight to the API, which sets the session cookie and sends the browser on.
+import { useState } from "react";
 import { redirect, useLoaderData } from "react-router";
 import type { Route } from "./+types/admin-login";
 import { SITE } from "@agidawn/site";
@@ -9,7 +10,7 @@ import { Wordmark } from "@agidawn/site/brand/Logo.tsx";
 import { buttonClass } from "../components/ui/Controls";
 
 const ERRORS: Record<string, string> = {
-  wrong: "密码不对，再试一次。",
+  wrong: "密码不正确，请检查大小写后重试。",
   unset: "还没有设置管理员密码：在 .env 里设置 ADMIN_PASSWORD（至少 12 位），重启后再登录。",
   "too-many": "尝试次数太多，请 15 分钟后再试。",
 };
@@ -30,6 +31,7 @@ export const headers: Route.HeadersFunction = () => ({ "Cache-Control": "no-stor
 
 export default function AdminLogin() {
   const { returnTo, error, password, feishu } = useLoaderData<typeof loader>();
+  const [visible,setVisible] = useState(false);
   const message = error ? (ERRORS[error] ?? ERRORS.wrong) : !password ? ERRORS.unset : null;
   return (
     <div className="flex min-h-dvh items-center justify-center bg-bg px-4">
@@ -43,17 +45,21 @@ export default function AdminLogin() {
           <label htmlFor="password" className="block text-[13px] font-medium text-ink-2">
             管理员密码
           </label>
+          <div className="relative mt-2">
           <input
             id="password"
             name="password"
-            type="password"
+            type={visible?"text":"password"}
+            aria-invalid={error==="wrong"||undefined} aria-describedby={message?"login-error":undefined}
             autoComplete="current-password"
             required
             autoFocus
-            className="mt-2 h-10 w-full rounded-full border border-line-strong bg-surface px-4 text-[14px] text-ink outline-none transition-colors focus:border-accent"
+            className="h-10 w-full pr-16 rounded-control border border-line-strong bg-surface px-4 text-[14px] text-ink outline-none transition-colors focus:border-accent"
           />
+          <button type="button" className="absolute inset-y-0 right-0 px-3 text-sm text-accent" aria-label={visible?"隐藏密码":"显示密码"} onClick={()=>setVisible(v=>!v)}>{visible?"隐藏":"显示"}</button>
+          </div>
           {message && (
-            <p role="alert" className="mt-3 text-[12.5px] leading-relaxed text-hot">
+            <p id="login-error" role="alert" className="mt-3 text-[12.5px] leading-relaxed text-hot">
               {message}
             </p>
           )}

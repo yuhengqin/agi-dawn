@@ -1,9 +1,9 @@
 import { ADMIN, SITE } from "@agidawn/site";
-import { useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { Route } from "./+types/settings";
-import { useAdminRecord, useAdminDraft } from "../../features/admin/draft";
+import { useAdminRecord, AdminRecord, useDraftGuard, useAdminDraft } from "../../features/admin/draft";
 import type { BudgetUpdate, AdminSettings } from "@agidawn/contracts/admin";
-import { adminGet } from "../../lib/admin.server";
+import { adminRead } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
 import { num } from "../../features/admin/format";
 import { AdminPage, Badge, Button, Card, DataTable, Input, ReasonDialog } from "../../features/admin/ui";
@@ -11,7 +11,7 @@ import { toast } from "../../features/admin/toast";
 
 
 export async function loader({ request }: Route.LoaderArgs) {
-  return adminGet<AdminSettings>(request, "/api/admin/settings");
+  return adminRead<AdminSettings>(request, "/api/admin/settings");
 }
 
 export const meta: Route.MetaFunction = () => [{ title: `设置 · ${SITE.name} 后台` }];
@@ -50,7 +50,7 @@ function QrSlot({ slot, label, src }: { slot: "wechatQr" | "feishuQr"; label: st
   );
 }
 
-function BudgetRow({ b, reload }: { reload: () => Promise<void>; b: AdminSettings["budgets"][number] }) {
+function BudgetRow({ b, reload, track }: { track: (id:string, dirty:boolean) => void; reload: () => Promise<void>; b: AdminSettings["budgets"][number] }) {
   const { run, pending } = useAdminAction();
   const id = useId();
   const {draft: v, update: setV, failed, conflict, notice, dirty} = useAdminDraft(reload,
@@ -65,10 +65,19 @@ function BudgetRow({ b, reload }: { reload: () => Promise<void>; b: AdminSetting
   const isValid = (value: string) => /^\d+$/.test(value) && Number(value) <= 2147483647;
   const valid = windows.every(({ key }) => isValid(v[key]));
   const changes = windows.filter(({ key, before }) => isValid(v[key]) && Number(v[key]) !== before);
+  const [submitted,setSubmitted] = useState("");
+  const changed = (!valid || changes.length > 0) && submitted !== JSON.stringify(v);
+  useEffect(() => {
+    track(id, changed);
+    return () => track(id, false);
+  }, [changed, id, track]);
   const stopsService = changes.some(({ key, before }) => before !== 0 && Number(v[key]) === 0);
   return (
     <><tr className="border-b border-line/70 last:border-0">
-      <td className="px-3 py-2 font-mono text-[12.5px]">{b.service}</td>
+      <td className="px-3 py-2 text-[12.5px]"><strong>{b.service}</strong>
+        <div className="mt-1">{windows.some(w=>w.before===0) ? <Badge>已停用</Badge>
+          : b.used_day>=b.per_day || b.used_hour>=b.per_hour ? <Badge tone="warn">已达上限</Badge> : <Badge tone="ok">小时、日有余量</Badge>}</div>
+      </td>
       {windows.map(({ key, label }) => {
         const invalid = !isValid(v[key]);
         const errorId = `${id}-${key}-error`;
@@ -84,7 +93,7 @@ function BudgetRow({ b, reload }: { reload: () => Promise<void>; b: AdminSetting
         <Button size="sm" tone="primary" disabled={conflict || !valid || changes.length === 0} onClick={event => { event.currentTarget.focus({ preventScroll: true }); setOpen(true); }}>保存</Button>
         <ReasonDialog
           open={open}
-          className="text-right text-[13px]"
+          className="text-left text-[13px]"
           title={`调整 ${b.service} 的请求上限`}
           description={`上限是付费请求的熔断：超过后请求暂停并按窗口重试。填 0 表示立即停用这个服务。${ADMIN.budgetNote ?? ""} ${changes.map(({ key, label, before }) => `${label}：${before} → ${Number(v[key])}`).join("；")}。${stopsService ? `此更改将立即停用 ${b.service} 服务。` : ""}`}
           confirmLabel="保存"
@@ -98,6 +107,7 @@ function BudgetRow({ b, reload }: { reload: () => Promise<void>; b: AdminSetting
             const result = await run("PUT", `/api/admin/budgets/${encodeURIComponent(b.service)}`, body,
               { label: "budget", success: "上限已更新" });
             if (result === null) failed();
+            else setSubmitted(JSON.stringify(v));
             return result !== null;
           }}
         />
@@ -107,16 +117,17 @@ function BudgetRow({ b, reload }: { reload: () => Promise<void>; b: AdminSetting
 }
 
 export default function SettingsAdmin({ loaderData }: Route.ComponentProps) {
+  return <AdminRecord value={loaderData}>{record => <Editor loaderData={record} />}</AdminRecord>;
+}
+
+function Editor({ loaderData }: {loaderData: AdminSettings}) {
+  const [drafts, setDrafts] = useState<string[]>([]);
+  const track = useCallback((id:string, dirty:boolean) => setDrafts(current =>
+    current.includes(id) === dirty ? current : dirty ? [...current,id] : current.filter(key=>key!==id)), []);
+  useDraftGuard(drafts.length > 0);
   const {record: s, reload} = useAdminRecord(loaderData, "/api/admin/settings");
   return (
-    <AdminPage title="设置" subtitle="不改代码即可替换的运营设置。每次修改都写入审计记录。">
-      <Card title="联系二维码">
-        <p className="mb-4 text-sm text-ink-3">当前关于页不展示二维码。更换图片只会更新已保存的配置。</p>
-        <div className="grid gap-5 xl:grid-cols-2">
-          <QrSlot slot="wechatQr" label="微信公众号二维码" src={s.contact.wechatQr} />
-          <QrSlot slot="feishuQr" label="飞书群二维码" src={s.contact.feishuQr} />
-        </div>
-      </Card>
+    <AdminPage title="设置" subtitle="各时段分别限额，任一项填 0 会停用该服务。用量按实际请求次数统计，修改会写入审计记录。">
       <Card className="mt-5" title="付费请求上限" right={<span>已用：近 1 小时 / 近 24 小时</span>} pad={false}>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[640px] text-[13px]">
@@ -130,10 +141,20 @@ export default function SettingsAdmin({ loaderData }: Route.ComponentProps) {
                 <th />
               </tr>
             </thead>
-            <tbody>{s.budgets.map((b) => <BudgetRow key={b.service} reload={reload} b={b} />)}</tbody>
+            <tbody>{s.budgets.map((b) => <BudgetRow track={track} key={b.service} reload={reload} b={b} />)}</tbody>
           </table>
         </div>
       </Card>
+      <details className="mt-5 rounded-panel bg-surface p-4 ring-1 ring-line">
+        <summary className="cursor-pointer text-sm font-medium">联系二维码（关于页暂不展示）</summary>
+        <div className="mt-3">
+        <p className="mb-4 text-sm text-ink-3">当前关于页不展示二维码。更换图片只会更新已保存的配置。</p>
+        <div className="grid gap-5 xl:grid-cols-2">
+          <QrSlot slot="wechatQr" label="微信公众号二维码" src={s.contact.wechatQr} />
+          <QrSlot slot="feishuQr" label="飞书群二维码" src={s.contact.feishuQr} />
+        </div>
+      </div>
+      </details>
     </AdminPage>
   );
 }

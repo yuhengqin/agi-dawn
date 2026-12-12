@@ -2,34 +2,32 @@ import { SITE, SOURCE_DEFAULTS } from "@agidawn/site";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import type { Route } from "./+types/source-new";
-import type { AdminSourceCreated, AdminSourcePreview } from "@agidawn/contracts/admin";
+import { supportsSourcePreview, type AdminSourceCreated, type AdminSourcePreview } from "@agidawn/contracts/admin";
 import { useAdminAction } from "../../features/admin/action";
-import { useSourceConfig } from "../../features/admin/source-config";
+import { useDraftGuard } from "../../features/admin/draft";
+import { ConfigFields, sourceError, templateFor, useSourceConfig } from "../../features/admin/source-config";
 import { bj } from "../../features/admin/format";
 import { KIND_LABEL, MODE_LABEL, TIER_LABEL } from "../../features/admin/labels";
-import { AdminPage, Button, Card, Empty, Field, Input, Select, Textarea } from "../../features/admin/ui";
+import { AdminPage, Button, Card, Empty, Field, Input, Select, ReasonDialog } from "../../features/admin/ui";
 
 export const meta: Route.MetaFunction = () => [{ title: `新建信源 · ${SITE.name} 后台` }];
 
-const TEMPLATES: Record<string, Record<string, unknown>> = {
-  rss: { feedUrl: "https://example.com/feed.xml" },
-  web_list: { url: "https://example.com/blog", baseUrl: "https://example.com", itemSelector: "article", linkSelector: "a", titleSelector: "h2", allowUrlPrefixes: ["https://example.com/blog/"] },
-  json_list: { url: "https://example.com/api/posts", mode: "json_api", method: "GET", itemsPath: "data.items", titlePaths: ["title"], urlTemplate: "{raw:url}", summaryPaths: ["summary"] },
-  x_search: { query: "from:handle -filter:replies", searchType: "Latest" },
-  mp_account: { ghid: "gh_", nickname: "" },
-  external: {},
-};
 
 
 export default function NewSource() {
   const navigate = useNavigate();
   const { run, pending } = useAdminAction();
-  const [form, setForm] = useState({ id: "", name: "", kind: "rss", tier: "T2", participation_mode: "editorial", interval_minutes: SOURCE_DEFAULTS.intervalMinutes, first_party: false, site_fulltext: SOURCE_DEFAULTS.siteFulltext, tags: "" });
-  const [configs, setConfigs] = useState<Record<string, string>>({ rss: JSON.stringify(TEMPLATES.rss, null, 2) });
+  const initial = { id: "", name: "", kind: "rss", tier: "T2", participation_mode: "editorial", interval_minutes: SOURCE_DEFAULTS.intervalMinutes, first_party: false, site_fulltext: SOURCE_DEFAULTS.siteFulltext, tags: "" };
+  const [form, setForm] = useState(initial);
+  const [configs, setConfigs] = useState<Record<string, string>>({});
   const configInput = useSourceConfig();
+  const [creating,setCreating] = useState(false);
+  const error = sourceError(form);
+  const markSaved = useDraftGuard(JSON.stringify(form)!==JSON.stringify(initial) ||
+    Object.entries(configs).some(([kind,text])=>text!==templateFor(kind)));
   const [preview, setPreview] = useState<{ id: string; kind: string; config: string; mode: string; result: AdminSourcePreview } | null>(null);
   const [duplicate, setDuplicate] = useState<{ id: string; kind: string; config: string; result: { id: string; name: string } } | null>(null);
-  const config = configs[form.kind] ?? JSON.stringify(TEMPLATES[form.kind] ?? {}, null, 2);
+  const config = configs[form.kind] ?? templateFor(form.kind);
   const matchesCurrent = (entry: { id: string; kind: string; config: string }) =>
     entry.id === form.id && entry.kind === form.kind && entry.config === config;
   const currentPreview = preview && matchesCurrent(preview) && preview.mode === form.participation_mode ? preview.result : null;
@@ -40,7 +38,7 @@ export default function NewSource() {
       <div className="grid gap-5 xl:grid-cols-[1fr_420px]">
         <Card title="信源定义">
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="ID" hint="小写字母、数字和连字符，创建后不可改">
+            <Field label="ID" hint="3–80 位小写字母、数字和连字符，创建后不可改">
               <Input value={form.id} onChange={(e) => setForm({ ...form, id: e.target.value.toLowerCase() })} placeholder="openai-blog" />
             </Field>
             <Field label="名称">
@@ -84,13 +82,10 @@ export default function NewSource() {
             </div>
           </div>
           <div className="mt-4">
-            <Field label="采集配置（JSON）">
-              <Textarea className="font-mono !text-[12px]" rows={10} value={config} onChange={(e) => {
-                const value = e.target.value;
-                configInput.clear();
-                setConfigs((current) => ({ ...current, [form.kind]: value }));
-              }} spellCheck={false} />
-            </Field>
+            <ConfigFields key={form.kind} kind={form.kind} text={config} change={value=>{
+              configInput.clear();
+              setConfigs(current=>({...current,[form.kind]:value}));
+            }}/>
             {configInput.notice}
           </div>
           {currentDuplicate && (
@@ -98,12 +93,13 @@ export default function NewSource() {
               这个地址已经在监控：<Link className="font-medium text-accent" to={`/admin/sources/${encodeURIComponent(currentDuplicate.id)}`}>{currentDuplicate.name}</Link>（{currentDuplicate.id}）。没有新建。
             </div>
           )}
-          <div className="mt-5 flex justify-end gap-2">
-            <Button
+          {error && (form.id || form.name || form.interval_minutes!==initial.interval_minutes) && <p role="status" className="mt-3 text-sm text-hot">{error}</p>}
+          <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+            {supportsSourcePreview(form.kind) ? <Button
               busy={pending === "preview"}
               disabled={!!pending}
               onClick={async () => {
-                const c = configInput.parse(config);
+                const c = configInput.parse(config, form.kind);
                 if (!c) return;
                 const key = { id: form.id, kind: form.kind, config };
                 setPreview(null);
@@ -112,14 +108,18 @@ export default function NewSource() {
               }}
             >
               预览抓取
-            </Button>
-            <Button
-              tone="primary"
-              busy={pending === "create"}
-              disabled={!!pending || !form.id || !form.name}
-              onClick={async () => {
-                const c = configInput.parse(config);
-                if (!c) return;
+            </Button> : <span className="text-sm text-ink-3">此类型不支持预览</span>}
+            <Button tone="primary" disabled={!!pending || !!error} onClick={e=>{
+              if (!configInput.parse(config,form.kind)) return;
+              e.currentTarget.focus();
+              setCreating(true);
+            }}>创建</Button>
+            <ReasonDialog open={creating} onClose={()=>setCreating(false)} title={`创建信源「${form.name}」`}
+              description={`${form.id} · ${KIND_LABEL[form.kind]} · 每 ${form.interval_minutes} 分钟 · ${MODE_LABEL[form.participation_mode]}。创建后启用。 ${form.site_fulltext?"允许站内展示全文，请确认已获授权。":"公开页面只展示摘要和链接。"}`}
+              confirmLabel="确认创建" requireReason={false} showReason={false} busy={pending==="create"}
+              onSubmit={async () => {
+                const c = configInput.parse(config, form.kind);
+                if (!c || error) return false;
                 const key = { id: form.id, kind: form.kind, config };
                 const r = await run<AdminSourceCreated>(
                   "POST",
@@ -127,18 +127,18 @@ export default function NewSource() {
                   { ...form, tags: form.tags.split(/[,，]/).map((t) => t.trim()).filter(Boolean), config: c },
                   { label: "create", revalidate: false },
                 );
-                if (!r) return;
-                if (r.created) navigate(`/admin/sources/${encodeURIComponent(r.source.id)}`);
+                if (!r) return false;
+                if (r.created) { markSaved(); void navigate(`/admin/sources/${encodeURIComponent(r.source.id)}`); }
                 else setDuplicate({ ...key, result: r.duplicate });
-              }}
-            >
-              创建
-            </Button>
+                return true;
+              }}>
+              <pre className="max-h-40 overflow-auto whitespace-pre-wrap text-xs">{config}</pre>
+            </ReasonDialog>
           </div>
         </Card>
         <Card title={currentPreview ? `预览：${currentPreview.count} 条（${currentPreview.ms}ms）` : "预览"}>
           {!currentPreview ? (
-            <Empty>{preview ? "配置已变化，请重新预览。" : "填好配置后点“预览抓取”，这里显示将会采集到的条目（不入库）。"}</Empty>
+            <Empty>{preview ? "配置已变化，请重新预览。" : supportsSourcePreview(form.kind) ? "预览抓取使用当前草稿，不收录文章。外部请求可能产生费用。" : "此类型没有可预览的文章列表。"}</Empty>
           ) : currentPreview.items.length ? (
             <ul className="space-y-3">
               {currentPreview.items.map((i) => (

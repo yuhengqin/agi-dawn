@@ -139,6 +139,77 @@ test('a selected passage can be annotated privately and shared with a reader at 
   }finally{await browser.close();await web?.stop();}
 });
 
+test("library restores consecutive pages, deep article focus, filter focus and quick favorite failures",async()=>{
+  let fail=false,held=false,release=()=>{},starred=false,slowFilter=false;
+  const filterStarted=Promise.withResolvers<void>(),finishFilter=Promise.withResolvers<void>();
+  const pending=new Promise<void>(resolve=>release=resolve);
+  const web=await startWebServer(fakeApi(async(url,res,req)=>{
+    if(url.pathname==="/api/admin/me")return {name:"Owner",csrf:"fixture"};
+    if(url.pathname==="/api/admin/reader/views"||url.pathname==="/api/site/categories")return {items:[]};
+    if(url.pathname==="/api/site/topics")return {topics:[]};
+    const item=(index:number)=>({id:"page-book-"+index,title:"List item "+index,source:"Reading",topicSlugs:[],classificationVersion:0,
+      state:{articleId:"page-book-"+index,status:"reading",starred:index===27?starred:true,version:2},annotationCount:0,matches:[]});
+    if(url.pathname==="/api/admin/reader/library"){
+      if(slowFilter){filterStarted.resolve();await finishFilter.promise;}
+      const cursor=Number(url.searchParams.get("cursor")??1);
+      const count=Number(url.searchParams.get("limit")??40);
+      const items=Array.from({length:count},(_,i)=>item(i+1)).filter(row=>!url.searchParams.has("starred")||row.state.starred);
+      return {items,total:200,nextCursor:cursor<5?String(cursor+1):null,filters:{sources:[{id:"demo",name:"Reading"}],topics:[],categories:[]}};
+    }
+    if(url.pathname==="/api/admin/reader/articles/page-book-27")return {article:item(27),state:item(27).state,note:{text:"",version:0},currentSnapshot:null};
+    if(url.pathname==="/api/admin/reader/articles/page-book-27/state"){
+      let raw="";for await(const chunk of req)raw+=chunk;
+      const patch=JSON.parse(raw);
+      assert.deepEqual(patch,{starred:!starred,expectedVersion:2});
+      if(held)await pending;
+      if(fail){res.statusCode=409;return {detail:"版本冲突"};}
+      starred=patch.starred;return item(27).state;
+    }
+  }));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage({viewport:{width:1278,height:631}});
+    await page.context().addCookies([{name:"testowner",value:"1",url:web.origin}]);
+    await visit(page,web.origin+"/admin/reader?limit=8");
+    const link=(name:string)=>page.getByRole("link",{name,exact:true});
+    for(let i=2;i<=5;i++){await link("更早的文章").click();await expect(page).toHaveURL(new RegExp("cursor="+i+"$"));}
+    for(let i=4;i>=1;i--){
+      await link("上一页").click();
+      await expect.poll(()=>new URL(page.url()).searchParams.get("cursor")).toBe(i===1?null:String(i));
+      assert.equal(new URL(page.url()).searchParams.get("limit"),"8");
+    }
+    await visit(page,web.origin+"/admin/reader?sourceId=demo&status=reading");
+    await link("更早的文章").click();
+    const article=link("List item 27");
+    await article.evaluate(el=>el.scrollIntoView({block:"center"}));
+    await article.focus();const top=await page.evaluate(()=>scrollY);
+    assert.ok(top>1000);await article.press("Enter");
+    await link("分类与主题").click();
+    await page.getByRole("main").getByRole("link",{name:"私人书库",exact:true}).first().click();
+    await expect(article).toBeFocused();await expect(article).toBeInViewport({ratio:1});
+    assert.ok(Math.abs(top-await page.evaluate(()=>scrollY))<3);
+    await expect(link("上一页")).toHaveAttribute("href",/sourceId=demo&status=reading$/);
+    const star=page.getByRole("button",{name:/收藏 List item 27$/});
+    await star.press("Enter");await expect(star).toHaveAttribute("aria-pressed","true");await expect(star).toBeFocused();
+    fail=true;await star.press("Enter");await expect(page.getByRole("alert")).toBeInViewport();await expect(star).toBeFocused();
+    await link("移除来源：Reading").press("Enter");await expect(link("移除阅读状态：在读")).toBeFocused();
+    await link("移除阅读状态：在读").press("Enter");await expect(page.getByRole("searchbox",{name:"关键词"})).toBeFocused();
+    await visit(page,web.origin+"/admin/reader?starred=true");
+    fail=false;await star.press("Enter");
+    await expect(page.getByRole("button",{name:"取消收藏 List item 28",exact:true})).toBeFocused();
+    await visit(page,web.origin+"/admin/reader");
+    held=true;await star.press("Enter");await article.focus();release();
+    await expect(star).toHaveAttribute("aria-pressed","true");await expect(article).toBeFocused();
+    await visit(page,web.origin+"/admin/reader?sourceId=demo&status=reading");
+    slowFilter=true;
+    await link("移除来源：Reading").press("Enter");await filterStarted.promise;
+    const keyword=page.getByRole("searchbox",{name:"关键词"});
+    await keyword.fill("新的检索草稿");finishFilter.resolve();
+    await expect(link("移除来源：Reading")).toHaveCount(0);
+    await expect(keyword).toHaveValue("新的检索草稿");await expect(keyword).toBeFocused();
+  }finally{finishFilter.resolve();release();await browser.close();await web.stop();}
+});
+
 test('an earlier annotation locates a unique quote without replacing it or guessing among duplicates',async()=>{
   const id='earlier-quote',mark={id:'earlier',bodyKey:'9'.repeat(64),quote:'版本保留',start:0,end:4,color:'yellow',note:'旧笔记',version:1};
   const writes:string[]=[];
@@ -617,10 +688,10 @@ test('batch note download sends selected ids once and keeps classification and s
       if(req.method!=='GET')writes.push(req.method!);
     }));
     const context=await browser.newContext({viewport:{width:320,height:800},acceptDownloads:true});await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);const page=await context.newPage();await visit(page,web.origin+'/admin/reader');
-    await page.getByRole('checkbox',{name:'全选本页',exact:true}).check();await page.getByRole('checkbox',{name:'选择 Export c',exact:true}).uncheck();await page.getByRole('button',{name:'批量整理',exact:true}).click();let organizer=page.getByRole('dialog');await organizer.getByRole('combobox',{name:'Skills',exact:true}).selectOption('add');await organizer.getByRole('radio',{name:'收藏与阅读状态',exact:true}).check();await organizer.getByRole('combobox',{name:'批量阅读状态',exact:true}).selectOption('read');await organizer.getByRole('button',{name:'关闭',exact:true}).click();await expect(organizer).toHaveCount(0);
+    await page.getByRole('checkbox',{name:'全选本页',exact:true}).check();await page.getByRole('checkbox',{name:'选择 Export c',exact:true}).uncheck();await page.getByRole('button',{name:'批量整理',exact:true}).click();let organizer=page.getByRole('dialog');await organizer.getByRole('button',{name:'添加Skills',exact:true}).click();await organizer.getByRole('radio',{name:'收藏与阅读状态',exact:true}).check();await organizer.getByRole('combobox',{name:'批量阅读状态',exact:true}).selectOption('read');await organizer.getByRole('button',{name:'关闭',exact:true}).click();await expect(organizer).toHaveCount(0);
     const download=page.waitForEvent('download');await page.getByRole('button',{name:'导出所选整篇笔记 Markdown（ZIP）',exact:true}).click();await expect(page.getByRole('button',{name:'导出中…',exact:true})).toBeDisabled();await expect.poll(()=>requests.length).toBe(1);release!();const file=await download;assert.equal(file.suggestedFilename(),'reading-notes.zip');const stream=await file.createReadStream();assert(stream);let bytes='';for await(const part of stream)bytes+=part;assert.equal(bytes,'private zip bytes');
-    await expect(page.getByRole('checkbox',{name:'选择 Export a',exact:true})).toBeChecked();await page.getByRole('button',{name:'批量整理',exact:true}).click();organizer=page.getByRole('dialog');await expect(organizer.getByRole('combobox',{name:'批量阅读状态',exact:true})).toHaveValue('read');await organizer.getByRole('radio',{name:'分类与主题',exact:true}).check();await expect(organizer.getByRole('combobox',{name:'Skills',exact:true})).toHaveValue('add');await organizer.getByRole('button',{name:'关闭',exact:true}).click();assert.equal(reads,1);assert.deepEqual(requests,[{articleIds:['a','b']}]);assert.deepEqual(writes,[]);
-    fail=503;await page.getByRole('button',{name:'导出所选整篇笔记 Markdown（ZIP）',exact:true}).click();await expect(page.getByRole('alert')).toContainText('Batch download unavailable');await page.getByRole('button',{name:'批量整理',exact:true}).click();organizer=page.getByRole('dialog');await expect(organizer.getByRole('combobox',{name:'Skills',exact:true})).toHaveValue('add');await organizer.getByRole('button',{name:'关闭',exact:true}).click();await expect(page.getByRole('checkbox',{name:'选择 Export a',exact:true})).toBeChecked();
+    await expect(page.getByRole('checkbox',{name:'选择 Export a',exact:true})).toBeChecked();await page.getByRole('button',{name:'批量整理',exact:true}).click();organizer=page.getByRole('dialog');await expect(organizer.getByRole('combobox',{name:'批量阅读状态',exact:true})).toHaveValue('read');await organizer.getByRole('radio',{name:'分类与主题',exact:true}).check();await expect(organizer.getByRole('button',{name:'添加Skills',exact:true})).toHaveAttribute('aria-pressed','true');await organizer.getByRole('button',{name:'关闭',exact:true}).click();assert.equal(reads,1);assert.deepEqual(requests,[{articleIds:['a','b']}]);assert.deepEqual(writes,[]);
+    fail=503;await page.getByRole('button',{name:'导出所选整篇笔记 Markdown（ZIP）',exact:true}).click();await expect(page.getByRole('alert')).toContainText('Batch download unavailable');await page.getByRole('button',{name:'批量整理',exact:true}).click();organizer=page.getByRole('dialog');await expect(organizer.getByRole('button',{name:'添加Skills',exact:true})).toHaveAttribute('aria-pressed','true');await organizer.getByRole('button',{name:'关闭',exact:true}).click();await expect(page.getByRole('checkbox',{name:'选择 Export a',exact:true})).toBeChecked();
     fail=401;await page.getByRole('button',{name:'导出所选整篇笔记 Markdown（ZIP）',exact:true}).click();await expect(page).toHaveURL(/\/admin\/login/);assert.deepEqual(writes,[]);
   }finally{release?.();await browser.close();await web?.stop();}
 });
@@ -727,13 +798,16 @@ test('private library confirms only selected articles, submits topic deltas once
     await page.getByRole('checkbox',{name:'选择 Retained article',exact:true}).uncheck();
     await page.getByRole('button',{name:'批量整理',exact:true}).click();const organizer=page.getByRole('dialog');
     await organizer.getByRole('combobox',{name:'批量分类',exact:true}).selectOption('uncategorized');
-    await organizer.getByRole('combobox',{name:'MCP 与工具调用',exact:true}).selectOption('remove');await organizer.getByRole('combobox',{name:'Skills 与扩展',exact:true}).selectOption('add');
+    await organizer.getByRole('button',{name:'移除MCP 与工具调用',exact:true}).click();
+    await organizer.getByRole('searchbox',{name:'搜索主题'}).fill('Skills');
+    await expect(organizer.getByRole('button',{name:'移除MCP 与工具调用',exact:true})).toHaveCount(0);
+    await organizer.getByRole('button',{name:'添加Skills 与扩展',exact:true}).click();
     await organizer.getByRole('button',{name:'检查批量变更',exact:true}).press('Enter');
     await expect(organizer.getByRole('heading',{name:'确认整理2篇文章'})).toBeFocused();
     await page.keyboard.press('Enter');
     const review=organizer.getByRole('region',{name:'确认批量整理',exact:true});await expect(review).toContainText('Article A');await expect(review).toContainText('Article B');await expect(review).not.toContainText('Retained article');
     await expect(review).toContainText('待分类');await expect(review).toContainText('Skills 与扩展');await expect(review).toContainText('MCP 与工具调用');assert.equal(writes.length,0);
-    await organizer.getByRole('button',{name:'返回调整',exact:true}).click();await expect(organizer.getByRole('combobox',{name:'Skills 与扩展',exact:true})).toHaveValue('add');
+    await organizer.getByRole('button',{name:'返回调整',exact:true}).click();await expect(organizer.getByRole('button',{name:'添加Skills 与扩展',exact:true})).toHaveAttribute('aria-pressed','true');
     await organizer.getByRole('button',{name:'检查批量变更',exact:true}).click();await organizer.getByRole('button',{name:'确认整理2篇',exact:true}).click();
     await expect(organizer.getByRole('button',{name:'整理中…',exact:true})).toBeDisabled();await expect.poll(()=>writes.length).toBe(1);
     release!();await expect(page.getByRole('status').filter({hasText:'已整理2篇'})).toBeVisible();await expect(organizer).toHaveCount(0);await expect(page.getByRole('checkbox',{name:'选择 Article A',exact:true})).toHaveCount(0);
@@ -755,12 +829,12 @@ test('private bulk selection survives conflicts and clears on reload, filtering,
       if(url.pathname==='/api/admin/reader/classification'&&req.method==='PATCH'){version++;res.statusCode=409;return {detail:'分类已改变'};}
     }));
     const context=await browser.newContext({viewport:{width:320,height:700}});await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);const page=await context.newPage();await visit(page,web.origin+'/admin/reader');
-    const pick=page.getByRole('checkbox',{name:'选择 Selectable article',exact:true});await expect(page.getByRole('button',{name:'批量整理',exact:true})).toBeDisabled();await expect(page.getByRole('button',{name:'导出所选整篇笔记 Markdown（ZIP）',exact:true})).toBeDisabled();
-    await pick.check();await page.getByRole('button',{name:'批量整理',exact:true}).click();const organizer=page.getByRole('dialog'),action=organizer.getByRole('combobox',{name:'Skills 与扩展',exact:true});
-    await action.selectOption('add');await organizer.getByRole('button',{name:'检查批量变更',exact:true}).click();await organizer.getByRole('button',{name:'确认整理1篇',exact:true}).click();
+    const pick=page.getByRole('checkbox',{name:'选择 Selectable article',exact:true});await expect(page.getByRole('button',{name:'批量整理',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'导出所选整篇笔记 Markdown（ZIP）',exact:true})).toHaveCount(0);
+    await pick.check();await page.getByRole('button',{name:'批量整理',exact:true}).click();const organizer=page.getByRole('dialog'),action=organizer.getByRole('button',{name:'添加Skills 与扩展',exact:true});
+    await action.click();await organizer.getByRole('button',{name:'检查批量变更',exact:true}).click();await organizer.getByRole('button',{name:'确认整理1篇',exact:true}).click();
     await expect(organizer.getByRole('alert')).toContainText('整批未保存');await expect(organizer).toBeVisible();
-    await organizer.getByRole('button',{name:'返回调整',exact:true}).click();await expect(action).toHaveValue('add');
-    await organizer.getByRole('button',{name:'关闭',exact:true}).click();await expect(organizer).toHaveCount(0);await expect(pick).toBeChecked();await page.getByRole('button',{name:'批量整理',exact:true}).click();const reopened=page.getByRole('dialog');await expect(reopened.getByRole('combobox',{name:'Skills 与扩展',exact:true})).toHaveValue('add');
+    await organizer.getByRole('button',{name:'返回调整',exact:true}).click();await expect(action).toHaveAttribute('aria-pressed','true');
+    await organizer.getByRole('button',{name:'关闭',exact:true}).click();await expect(organizer).toHaveCount(0);await expect(pick).toBeChecked();await page.getByRole('button',{name:'批量整理',exact:true}).click();const reopened=page.getByRole('dialog');await expect(reopened.getByRole('button',{name:'添加Skills 与扩展',exact:true})).toHaveAttribute('aria-pressed','true');
     await reopened.getByRole('button',{name:'重新载入列表并清除选择',exact:true}).click();await expect(reopened).toHaveCount(0);await expect(pick).not.toBeChecked();
     await pick.check();await page.getByRole('link',{name:'更早的文章',exact:true}).click();await expect(page).toHaveURL(/cursor=next-page/);await expect(pick).not.toBeChecked();
     await pick.check();await page.getByRole('searchbox',{name:'关键词',exact:true}).fill('changed');await page.getByRole('searchbox',{name:'关键词',exact:true}).press('Enter');await expect(page).toHaveURL(/q=changed/);await expect(pick).not.toBeChecked();
@@ -811,7 +885,7 @@ test('private bulk state sends only the requested field and ignores inactive cla
     const context=await browser.newContext();await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);const page=await context.newPage();await visit(page,web.origin+'/admin/reader');
     const cases=[{field:'批量收藏',value:'true',version:3,patch:{starred:true}},{field:'批量收藏',value:'false',version:4,patch:{starred:false}},{field:'批量阅读状态',value:'to-read',version:5,patch:{status:'to-read'}},{field:'批量阅读状态',value:'reading',version:6,patch:{status:'reading'}},{field:'批量阅读状态',value:'read',version:7,patch:{status:'read'}}];
     for(const item of cases){
-      await page.getByRole('checkbox',{name:'选择 Single state',exact:true}).check();await page.getByRole('button',{name:'批量整理',exact:true}).click();const organizer=page.getByRole('dialog');await organizer.getByRole('combobox',{name:'Skills 与扩展',exact:true}).selectOption('add');await organizer.getByRole('radio',{name:'收藏与阅读状态',exact:true}).check();
+      await page.getByRole('checkbox',{name:'选择 Single state',exact:true}).check();await page.getByRole('button',{name:'批量整理',exact:true}).click();const organizer=page.getByRole('dialog');await organizer.getByRole('button',{name:'添加Skills 与扩展',exact:true}).click();await organizer.getByRole('radio',{name:'收藏与阅读状态',exact:true}).check();
       await organizer.getByRole('button',{name:'检查批量变更',exact:true}).click();await expect(organizer.getByRole('alert')).toBeVisible();assert.equal(writes.length,item.version-3);
       await organizer.getByRole('combobox',{name:item.field,exact:true}).selectOption(item.value);await organizer.getByRole('button',{name:'检查批量变更',exact:true}).click();await expect(organizer.getByRole('region',{name:'确认批量整理',exact:true})).toContainText('保留');
       await organizer.getByRole('button',{name:'确认整理1篇',exact:true}).click();await expect(organizer).toHaveCount(0);await expect(page.getByRole('checkbox',{name:'选择 Single state',exact:true})).not.toBeChecked();
@@ -994,6 +1068,15 @@ test('category management keeps drafts separate and recovers a stale rename in p
     await expect(row.getByRole('status')).toContainText('已保存');
     await expect(add).toHaveValue('新增分类草稿');
     assert.deepEqual(writes,[1,2]);
+    const filter=page.getByRole("searchbox",{name:"搜索分类"});
+    await filter.fill("Agent");
+    await row.getByRole("button",{name:"改名 Agent 工程"}).click();
+    await name.fill("智能体开发");
+    await name.press("Enter");
+    await expect(page.getByText(/不符合当前搜索条件/)).toBeVisible();
+    await expect(filter).toBeFocused();
+    await expect(filter).toHaveValue("Agent");
+    await expect(add).toHaveValue("新增分类草稿");
   }finally{await browser.close();await web?.stop();}
 });
 
@@ -1067,7 +1150,7 @@ test('topic management creates and renames topics and updates library, article a
     await existing.getByRole('textbox',{name:'主题名称',exact:true}).fill('工具与协议');await existing.getByRole('textbox',{name:'主题说明',exact:true}).fill('Revised tools description');await existing.getByRole('button',{name:'保存主题',exact:true}).click();
     const updated=page.getByRole('region',{name:'工具与协议',exact:true});await expect(updated).toContainText('Revised tools description');await updated.getByRole('link',{name:'查看2篇文章',exact:true}).click();await expect(page).toHaveURL(/topic=mcp/);
     await expect(page.getByRole('combobox',{name:'主题',exact:true})).toBeVisible();await expect(page.getByRole('combobox',{name:'主题',exact:true})).toHaveValue('mcp');await expect(page.getByRole('combobox',{name:'主题',exact:true}).getByRole('option',{name:'模型压缩',exact:true})).toHaveCount(1);
-    await page.getByRole('checkbox',{name:'选择 Topic article',exact:true}).check();await page.getByRole('button',{name:'批量整理',exact:true}).click();const organizer=page.getByRole('dialog');await organizer.getByRole('combobox',{name:'模型压缩',exact:true}).selectOption('add');await organizer.getByRole('button',{name:'关闭',exact:true}).click();await expect(organizer).toHaveCount(0);
+    await page.getByRole('checkbox',{name:'选择 Topic article',exact:true}).check();await page.getByRole('button',{name:'批量整理',exact:true}).click();const organizer=page.getByRole('dialog');await organizer.getByRole('button',{name:'添加模型压缩',exact:true}).click();await organizer.getByRole('button',{name:'关闭',exact:true}).click();await expect(organizer).toHaveCount(0);
     await page.getByRole('link',{name:'Topic article',exact:true}).click();await expect(page.getByRole('checkbox',{name:'工具与协议',exact:true})).toBeChecked();await expect(page.getByRole('checkbox',{name:'模型压缩',exact:true})).not.toBeChecked();
     await page.getByRole('link',{name:'新增或编辑主题',exact:true}).click();
     await expect(page).toHaveURL(/\/admin\/reader\/taxonomy#topics$/);

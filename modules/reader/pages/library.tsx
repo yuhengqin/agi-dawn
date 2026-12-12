@@ -5,9 +5,10 @@ import {keywordError,MAX_SEARCH_WORDS} from "@agidawn/contracts/search";
 import {SITE} from "@agidawn/site";
 import {IconCheck,IconChevronDown,IconFilter} from "../../../apps/web/app/components/icons.tsx";
 import {Menu} from "../../../apps/web/app/components/ui/Menu.tsx";
-import {adminGet} from "../../../apps/web/app/lib/admin.server.ts";
+import {LoadFailure} from "../../../apps/web/app/features/admin/draft.tsx";
+import {adminRead} from "../../../apps/web/app/lib/admin.server.ts";
 import {noteFilterLabels,type ReaderLibrary} from "../contracts.ts";
-import {librarySearch,noteReviewHref} from "../library-navigation.ts";
+import {librarySearch,libraryTrail,noteReviewHref} from "../library-navigation.ts";
 import LibraryOrganizer from "../components/LibraryOrganizer.tsx";
 import SavedViews,{describeLibraryQuery} from "../components/SavedViews.tsx";
 import LibraryDates from "../components/LibraryDates.tsx";
@@ -28,13 +29,14 @@ export async function loader({request}:LoaderFunctionArgs) {
     query.delete("q");
     query.delete("cursor");
   }
-  const library=await adminGet<ReaderLibrary>(request,"/api/admin/reader/library?"+query);
-  return {...library,query:Object.fromEntries(query),keywords,keywordError:error};
+  const library=await adminRead<ReaderLibrary>(request,"/api/admin/reader/library?"+query);
+  const empty:ReaderLibrary={items:[],nextCursor:null,total:null,filters:{sources:[],categories:[],topics:[]}};
+  return {...(library??empty),failed:!library,query:Object.fromEntries(query),keywords,keywordError:error};
 }
 
-const inputStyle="min-h-11 rounded-control border border-line bg-surface px-3 text-base focus-visible:outline-2 focus-visible:outline-accent";
+const inputStyle="min-h-9 rounded-control border border-line-strong bg-surface px-2 text-sm focus-visible:outline-2 focus-visible:outline-accent";
 const control=inputStyle+" mt-1 block w-full min-w-0";
-const action="inline-flex min-h-11 items-center text-sm text-accent underline underline-offset-4";
+const action="inline-flex min-h-9 items-center text-sm text-accent underline underline-offset-4";
 const keywordForm="library-keyword-search";
 const extraFilters=[
   {name:"starred",label:"收藏",width:"w-24",options:[["true","已收藏"],["false","未收藏"]]},
@@ -51,7 +53,7 @@ const sortOptions=[
 function LibrarySort({sort,onChange}:{sort:string;onChange:(sort:string)=>void}) {
   const current=sortOptions.find(option=>option.value===sort)??sortOptions[0]!;
   const label=`排序 · ${current.shortLabel}`;
-  return <Menu label={label} triggerClassName="group inline-flex min-h-11 items-center gap-2 whitespace-nowrap rounded-control border border-line bg-surface px-3 text-sm text-accent hover:bg-bg-sunk focus-visible:outline-2 focus-visible:outline-accent data-[state=open]:bg-accent/10"
+  return <Menu label={label} triggerClassName="group inline-flex min-h-9 items-center gap-2 whitespace-nowrap rounded-control border border-line bg-surface px-3 text-sm text-accent hover:bg-bg-sunk focus-visible:outline-2 focus-visible:outline-accent data-[state=open]:bg-accent/10"
     trigger={<><IconFilter size={16}/><span>{label}</span>
       <IconChevronDown size={16} className="group-data-[state=open]:rotate-180"/>
     </>}>
@@ -71,6 +73,12 @@ function KeywordSearch({page,onApply}:{
 }) {
   const [error,setError]=useState(page.keywordError);
   const keywords=useRef<HTMLInputElement>(null);
+  const applied=useRef(page.keywords);
+  useLayoutEffect(()=>{
+    // A pending filter change must not replace text typed after the click.
+    if(!page.keywords&&keywords.current?.value.trim()===applied.current.trim())keywords.current.value="";
+    applied.current=page.keywords;
+  },[page.keywords]);
   function validate(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const input=keywords.current;
@@ -80,14 +88,15 @@ function KeywordSearch({page,onApply}:{
     if (message) input.focus();
     else onApply({q:input.value.trim()});
   }
-  return <Form id={keywordForm} role="search" method="get" action="/admin/reader" onSubmit={validate} className="w-56 max-w-full">
+  return <Form id={keywordForm} role="search" method="get" action="/admin/reader" onSubmit={validate} className="w-60 max-w-full">
     {["limit","sort","dateField","dateFrom","dateTo"].map(key=>page.query[key]&&<input key={key} type="hidden" name={key} value={page.query[key]}/>)}
     <label htmlFor="library-keywords" className="block text-sm font-medium">关键词</label>
-    <input ref={keywords} id="library-keywords" type="search" name="q" defaultValue={page.keywords}
+    <div className="flex items-end gap-1.5"><input ref={keywords} id="library-keywords" type="search" name="q" defaultValue={page.keywords}
       maxLength={200} enterKeyHint="search" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false}
       placeholder="搜索私人书库" onChange={()=>{if (error) setError("");}}
       aria-invalid={error?true:undefined} aria-describedby={error?"library-keyword-error library-search-help":"library-search-help"}
       className={control+" placeholder:text-ink-4 aria-invalid:border-hot"}/>
+    <button type="submit" className="h-9 shrink-0 rounded-control bg-ink px-3 text-sm text-bg">搜索</button></div>
     {error&&<p id="library-keyword-error" role="alert" className="mt-2 text-sm text-hot">{error}</p>}
   </Form>;
 }
@@ -154,26 +163,24 @@ function LibrarySearch({page}:{page:Awaited<ReturnType<typeof loader>>}) {
   const secondary=extraFilters.map(({name,label,width,options})=><label key={name} className={width+" max-w-full text-sm"}>
     {label}<select {...select(name)}><option value="">全部</option>{options.map(([value,text])=><option key={value} value={value}>{text}</option>)}</select>
   </label>);
-  return <div className="mt-5" aria-busy={navigation.state!=="idle"}>
-    <div ref={toolbar} role="group" aria-label="筛选私人文章" className="flex flex-wrap items-start gap-x-3 gap-y-2">
+  return <div className="mt-3" aria-busy={navigation.state!=="idle"}>
+    <div ref={toolbar} role="group" aria-label="筛选私人文章" className="flex flex-wrap items-start gap-x-2 gap-y-2">
       <KeywordSearch key={draftRevision} page={page} onApply={apply}/>
       <label className="w-36 max-w-full text-sm">来源<select {...select("sourceId")}><option value="">全部来源</option>{page.filters.sources.map(source=><option key={source.id} value={source.id}>{source.name}</option>)}</select></label>
       <label className="w-40 max-w-full text-sm">主题<select {...select("topic")}><option value="">全部主题</option>{page.filters.topics.map(topic=><option key={topic.slug} value={topic.slug}>{topic.name}</option>)}</select></label>
       <label className="w-36 max-w-full text-sm">类别<select {...select("category")}><option value="">全部类别</option>{page.filters.categories.map(category=><option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
       {secondary.slice(0,visibleExtras)}
     </div>
-    <div className="mt-2 flex flex-wrap items-center justify-between gap-x-5 gap-y-2">
-      <p id="library-search-help" className="text-sm text-ink-3">按 Enter 搜索标题、摘要、已保存正文、划线摘录和笔记，最多 {MAX_SEARCH_WORDS} 个词，均需命中。</p>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <Link to="/admin/reader" className={action}>清除筛选</Link>
-        <LibraryDates key={draftRevision} query={page.query} onApply={apply}/>
-        <LibrarySort sort={query.get("sort")??"collected"} onChange={sort=>apply({sort})}/>
-      </div>
+    <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
+      {visibleExtras<secondary.length&&<details ref={more} className="min-w-0 open:w-full">
+        <summary className="w-fit cursor-pointer py-2 text-sm font-medium text-accent">更多筛选</summary>
+        <div className="flex flex-wrap gap-3 pb-3">{secondary.slice(visibleExtras)}</div>
+      </details>}
+      <p id="library-search-help" className="text-xs text-ink-3">标题、摘要、正文、划线与笔记 · 最多 {MAX_SEARCH_WORDS} 个词，均需命中</p>
+      <Link to="/admin/reader" className={action+" ml-auto"}>清除筛选</Link>
+      <LibrarySort sort={query.get("sort")??"collected"} onChange={sort=>apply({sort})}/>
+      <div className="ml-auto max-w-full"><LibraryDates key={draftRevision} query={page.query} onApply={apply}/></div>
     </div>
-    {visibleExtras<secondary.length&&<details ref={more}>
-      <summary className="min-h-11 w-fit cursor-pointer py-3 text-sm font-medium text-accent">更多筛选</summary>
-      <div className="flex flex-wrap gap-3 pb-3">{secondary.slice(visibleExtras)}</div>
-    </details>}
   </div>;
 }
 
@@ -183,26 +190,67 @@ export default function LibraryPage() {
   firstPageQuery.delete("cursor");
   const firstPageHref="/admin/reader"+(firstPageQuery.size?"?"+firstPageQuery:"");
   const hasCursor=!!page.query.cursor;
-  return <section className="mx-auto max-w-7xl px-5 py-7">
+  const review=pageName(page.query)==="私人笔记回顾";
+  const conditions=["q","sourceId","topic","category","starred","status","hasNote","dateFrom","dateTo"].filter(k=>page.query[k]);
+  const viewQuery=new URLSearchParams(firstPageQuery);
+  viewQuery.delete("hasNote");viewQuery.delete("sort");
+  const location=useLocation();
+  const trail=hasCursor?libraryTrail(location.state):[];
+  const previous=new URLSearchParams(firstPageQuery);
+  if(trail.at(-1))previous.set("cursor",trail.at(-1)!);
+  const controls=useRef<HTMLDivElement>(null);
+  const removing=useRef<{from:string;index:number}|null>(null);
+  useLayoutEffect(()=>{
+    const request=removing.current;
+    if(!request||request.from===location.key)return;
+    removing.current=null;
+    const frame=requestAnimationFrame(()=>{
+      if(document.activeElement!==document.body)return;
+      const links=controls.current?.querySelectorAll<HTMLElement>("[data-condition]");
+      const next=links?.[Math.min(request.index,links.length-1)]??document.getElementById("library-keywords");
+      next?.focus();
+    });
+    return ()=>cancelAnimationFrame(frame);
+  },[location.key]);
+  return <section className="mx-auto max-w-[1320px] px-4 pt-4 pb-14 sm:px-6 lg:px-8 [overflow-wrap:anywhere]">
     <div className="flex flex-wrap items-center justify-between gap-x-5">
       <h1 className="text-2xl font-semibold">{pageName(page.query)}</h1>
       <div className="flex flex-wrap gap-x-5">
         <Link to="/admin/reader/research" className={action}>书库研究</Link>
-        <Link to={noteReviewHref(page.query)} className={action}>笔记回顾</Link>
+        <Link to={review ? "/admin/reader?"+viewQuery : noteReviewHref(page.query)} className="inline-flex min-h-9 items-center rounded-control bg-accent-soft px-3 text-sm font-medium text-accent">{review?"返回文章列表":"笔记回顾"}</Link>
         <Link to="/admin/reader/taxonomy#topics" className={action}>管理主题</Link>
       </div>
     </div>
     <LibrarySearch page={page}/>
-    <details>
-      <summary className="min-h-11 w-fit cursor-pointer py-3 text-sm font-medium text-accent">常用视图</summary>
-      <SavedViews query={page.query} catalog={page.filters}/>
-    </details>
-    <p className="mb-3 mt-2 break-words text-sm text-ink-3">当前已应用条件：{describeLibraryQuery(page.query,page.filters)}</p>
-    <LibraryOrganizer key={JSON.stringify(page.query)} items={page.items} filters={page.filters} navigating={busy}
-      returnSearch={librarySearch(new URLSearchParams(page.query).toString())} hasCursor={hasCursor}/>
-    {(hasCursor||page.nextCursor)&&<nav aria-label="书库分页" className="mt-3 flex flex-wrap gap-x-6">
+    <div ref={controls} className="mb-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+      <details className="min-w-0 open:w-full">
+        <summary className="w-fit cursor-pointer py-1.5 font-medium text-accent">常用视图</summary>
+        {!page.failed&&<SavedViews query={page.query} catalog={page.filters}/>}
+      </details>
+      {conditions.map((key,index)=>{
+        const next=new URLSearchParams(firstPageQuery);
+        next.delete(key);
+        if(!next.has("dateFrom")&&!next.has("dateTo"))next.delete("dateField");
+        const name=key.startsWith("date")?(page.query.dateField==="note-updated"?"笔记更新":"收录")+(key==="dateFrom"?"自 ":"至 ")+page.query[key]:describeLibraryQuery({[key]:page.query[key]},page.filters);
+        return <Link key={key} data-condition="" preventScrollReset state={{libraryFilter:true}}
+          onBlur={event=>{if(event.relatedTarget)removing.current=null;}}
+          onClick={event=>{
+          if(document.activeElement===event.currentTarget&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey)
+            removing.current={from:location.key,index};
+        }} aria-label={"移除"+name} className="inline-flex min-h-7 max-w-full items-center gap-1 rounded-control bg-bg-sunk px-2 text-xs text-ink-2 hover:text-accent" to={"/admin/reader?"+next}>
+          <span className="max-w-64 truncate">{name}</span><span aria-hidden>×</span>
+        </Link>;
+      })}
+      {!page.failed&&<span aria-live="polite" className="ml-auto text-ink-3">{page.total!=null?`共匹配 ${page.total} 篇`:`本页匹配 ${page.items.length} 篇${page.nextCursor?" · 还有更多":""}`}</span>}
+    </div>
+    {page.failed?<LoadFailure>无法读取书库，请核对筛选条件或重试。{hasCursor&&<Link className={action} to={firstPageHref}>回到筛选结果首页</Link>}</LoadFailure>:
+    <LibraryOrganizer key={JSON.stringify(page.query)} items={page.items} filters={page.filters} navigating={busy} reviewNotes={review}
+      returnSearch={librarySearch(new URLSearchParams(page.query).toString())} hasCursor={hasCursor}/>}
+    {!page.failed&&(hasCursor||page.nextCursor)&&<nav aria-label="书库分页" className="mt-3 flex flex-wrap gap-x-6">
       {hasCursor&&<Link className={action} to={firstPageHref}>回到筛选结果首页</Link>}
-      {page.nextCursor&&<Link className={action} to={"/admin/reader?"+new URLSearchParams({...page.query,cursor:page.nextCursor})}>{page.query.sort==="note-updated"?"下一页":"更早的文章"}</Link>}
+      {hasCursor&&trail.length>0&&<Link className={action} to={"/admin/reader"+librarySearch(previous.toString())}
+        state={{libraryTrail:trail.slice(0,-1)}}>上一页</Link>}
+      {page.nextCursor&&<Link state={{libraryTrail:[...trail,page.query.cursor??""]}} className={action} to={"/admin/reader?"+new URLSearchParams({...page.query,cursor:page.nextCursor})}>{page.query.sort==="note-updated"?"下一页":"更早的文章"}</Link>}
     </nav>}
   </section>;
 }

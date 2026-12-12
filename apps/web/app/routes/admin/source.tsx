@@ -2,15 +2,15 @@ import { SITE } from "@agidawn/site";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { Route } from "./+types/source";
-import { REPLACEABLE_SOURCE_KINDS, type AdminSource, type AdminSourceDetail, type AdminSourcePreview, type AdminSourceUpdate } from "@agidawn/contracts/admin";
-import { adminGet } from "../../lib/admin.server";
+import { supportsSourcePreview, REPLACEABLE_SOURCE_KINDS, type AdminSource, type AdminSourceDetail, type AdminSourcePreview, type AdminSourceUpdate } from "@agidawn/contracts/admin";
+import { adminRead } from "../../lib/admin.server";
 import { takeTextareaDraft } from "../../lib/hydration";
 import { useAdminAction } from "../../features/admin/action";
 import { bj, duration, num } from "../../features/admin/format";
 import { HEALTH_LABEL, KIND_LABEL, MODE_LABEL, TIER_LABEL, VISIBILITY_LABEL, PROCESSING_LABEL, RUN_LABEL } from "../../features/admin/labels";
-import { useAdminDraft, useAdminRecord } from "../../features/admin/draft";
-import { useSourceConfig } from "../../features/admin/source-config";
-import { AdminPage, Badge, Button, Card, DataTable, Dot, Empty, Field, healthTone, Input, Json, KV, ReasonDialog, Select, Stat, Textarea, Time } from "../../features/admin/ui";
+import { AdminRecord, useDraftGuard, useAdminDraft, useAdminRecord } from "../../features/admin/draft";
+import { ConfigFields, sourceError, templateFor, useSourceConfig } from "../../features/admin/source-config";
+import { AdminPage, Badge, Button, Card, DataTable, Dot, Empty, Field, healthTone, Input, Json, KV, ReasonDialog, Select, Stat, Time } from "../../features/admin/ui";
 
 
 /** X runs: pages read, and older stretches still to read (backlog) or given up (dropped). */
@@ -18,7 +18,7 @@ import { AdminPage, Badge, Button, Card, DataTable, Dot, Empty, Field, healthTon
 
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  return adminGet<AdminSourceDetail>(request, `/api/admin/sources/${encodeURIComponent(params.id)}`);
+  return adminRead<AdminSourceDetail>(request, `/api/admin/sources/${encodeURIComponent(params.id)}`);
 }
 
 export const meta: Route.MetaFunction = ({ loaderData }) => [{ title: `${loaderData?.source.name ?? "信源"} · ${SITE.name} 后台` }];
@@ -44,8 +44,8 @@ const fieldLabels: Record<keyof Draft, string> = {
   first_party: "一手信源", site_fulltext: "站内全文", tags: "标签", config: "采集配置",
 };
 
-export default function SourceDetail({ loaderData }: Route.ComponentProps) {
-  return <SourceEditor key={loaderData.source.id} loaderData={loaderData} />;
+export default function SourceDetail({ loaderData, params }: Route.ComponentProps) {
+  return <AdminRecord key={params.id} value={loaderData}>{record => <SourceEditor loaderData={record} />}</AdminRecord>;
 }
 
 function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
@@ -74,9 +74,24 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
         if (value !== draft[key]) edits[key] = value;
       }
     }
+    const feed = settings.current?.querySelector<HTMLInputElement>('[name="feedUrl"]');
+    if (feed && feed.value !== String(s.config.feedUrl ?? "") && edits.config === undefined)
+      edits.config = JSON.stringify({...s.config,feedUrl:feed.value},null,2);
     if (Object.keys(edits).length) setDraft({ ...draft, ...edits });
   }, []);
   const configInput = useSourceConfig();
+  const [alternatives,setAlternatives] = useState<Record<string,string>>({});
+  const error = sourceError(draft);
+  function initialConfig(kind:string) {
+    if (kind === s.kind) return draftOf(s).config;
+    return templateFor(kind,s.config.publishedAfter);
+  }
+  function switchKind(kind:string) {
+    configInput.clear();
+    const fallback = initialConfig(kind);
+    setAlternatives(current=>({...current,[draft.kind]:draft.config}));
+    setDraft({...draft,kind,config:alternatives[kind] ?? fallback});
+  }
   const editablePreview = (REPLACEABLE_SOURCE_KINDS as readonly string[]).includes(draft.kind);
   const previewKey = JSON.stringify([s.id, draft.kind, draft.config, draft.participation_mode, editablePreview ? null : s.updated_at]);
   const [lastPreview, setPreview] = useState<{ key: string; result: AdminSourcePreview } | null>(null);
@@ -85,7 +100,7 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
   const base = `/api/admin/sources/${encodeURIComponent(s.id)}`;
 
   const patch = (): AdminSourceUpdate["patch"] | null => {
-    const config = configInput.parse(draft.config);
+    const config = configInput.parse(draft.config, draft.kind);
     if (!config) return null;
     const next: Record<string, unknown> = {
       ...draft,
@@ -104,6 +119,9 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
   };
   const fields = Object.keys(patchPreview(draft, s)) as Array<keyof Draft>;
   const changes = fields.length;
+  const otherEdits = Object.entries(alternatives).some(([kind,text])=>kind!==draft.kind && text !== initialConfig(kind));
+  useDraftGuard(changes > 0 || otherEdits);
+  function discard() { reset(); setAlternatives({}); configInput.clear(); }
 
   return (
     <AdminPage
@@ -117,12 +135,13 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
       subtitle={<span className="font-mono text-[12px]">{s.id}</span>}
       actions={
         <>
-          <Button
+          {supportsSourcePreview(draft.kind) && <Button
             busy={pending === "preview"}
             disabled={busy}
             onClick={async () => {
-              const config = editablePreview ? configInput.parse(draft.config) : s.config;
+              const config = editablePreview ? configInput.parse(draft.config, draft.kind) : s.config;
               if (!config) return;
+              if (draft.kind !== s.kind && s.config.publishedAfter) config.publishedAfter ??= s.config.publishedAfter;
               setPreview(null);
               const r = editablePreview
                 ? await run<AdminSourcePreview>("POST", "/api/admin/sources/preview", { id: s.id, kind: draft.kind, config, participation_mode: draft.participation_mode }, { label: "preview", revalidate: false })
@@ -131,16 +150,17 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
             }}
           >
             {editablePreview ? "预览当前配置" : "预览已保存配置"}
-          </Button>
-          <Button disabled={busy} busy={pending === "fetch"} onClick={() => run("POST", `${base}/fetch`, undefined, { label: "fetch", success: "已加入采集队列" })}>
-            立即采集
-          </Button>
+          </Button>}
+          {s.kind !== "external" && <Button disabled={busy} busy={pending === "fetch"} onClick={() => run("POST", `${base}/fetch`, undefined, { label: "fetch", success: "已加入采集队列" })}>
+            按已保存配置采集
+          </Button>}
           <Button disabled={busy} tone={s.enabled ? "danger" : "primary"} onClick={event => { event.currentTarget.focus({ preventScroll: true }); setDialog("toggle"); }}>
             {s.enabled ? "暂停" : "恢复"}
           </Button>
         </>
       }
     >
+      <p className="mb-3 text-sm text-ink-3">{editablePreview?"预览使用当前草稿，不收录文章，可能产生费用。":supportsSourcePreview(s.kind)?"预览只读取已保存配置。":"此类型不支持预览。"}{s.kind!=="external" && "手动采集使用已保存配置，可能产生费用。"}</p>
       <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-3">
         <Stat
           label="健康"
@@ -185,7 +205,7 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
               </Field>
               {(REPLACEABLE_SOURCE_KINDS as readonly string[]).includes(s.kind) && (
                 <Field label="采集方式" hint="调整后保留信源与历史内容；请填写对应的完整配置并预览">
-                  <Select name="kind" value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value })}>
+                  <Select name="kind" value={draft.kind} onChange={(e) => switchKind(e.target.value)}>
                     {REPLACEABLE_SOURCE_KINDS.map(kind => <option key={kind} value={kind}>{KIND_LABEL[kind]}</option>)}
                   </Select>
                 </Field>
@@ -218,16 +238,15 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
               </div>
             </div>
             <div className="mt-4">
-              <Field label="采集配置（JSON）">
-                <Textarea name="config" data-preserve-draft className="font-mono !text-[12px]" rows={Math.min(18, draft.config.split("\n").length + 1)} value={draft.config} onChange={(e) => { configInput.clear(); setDraft({ ...draft, config: e.target.value }); }} spellCheck={false} />
-              </Field>
+              <ConfigFields key={draft.kind} kind={draft.kind} text={draft.config} change={config=>{configInput.clear();setDraft({...draft,config});}}/>
+              {error && <p role="alert" className="text-sm text-hot">{error}</p>}
               {configInput.notice}
             </div>
             {notice}
             <div className="mt-4 flex items-center justify-end gap-2">
               {changes > 0 && <span className="text-[12.5px] text-ink-3">{changes} 项改动未保存</span>}
-              <Button tone="ghost" disabled={!changes || busy} onClick={() => { reset(); configInput.clear(); }}>还原</Button>
-              <Button tone="primary" disabled={!changes || conflict || busy} onClick={event => { if (patch()) { event.currentTarget.focus({ preventScroll: true }); setDialog("save"); } }}>保存</Button>
+              <Button tone="ghost" disabled={(!changes && !otherEdits) || busy} onClick={discard}>还原</Button>
+              <Button tone="primary" disabled={!changes || conflict || busy || !!error} onClick={event => { if (patch()) { event.currentTarget.focus({ preventScroll: true }); setDialog("save"); } }}>保存</Button>
             </div>
           </Card>
 
@@ -241,7 +260,7 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
                   key: "t",
                   label: "标题",
                   render: (r) => (
-                    <Link to={`/admin/content/${r.id}`} className="line-clamp-2 min-w-[260px] text-ink hover:text-accent">{r.public_title}</Link>
+                    <Link to={`/admin/content/${r.id}`} className="line-clamp-2 text-ink hover:text-accent">{r.public_title || r.title}</Link>
                   ),
                 },
                 { key: "s", label: "状态", render: (r) => <span className="flex gap-1">{r.visibility && r.visibility !== "public" && <Badge tone="warn">{VISIBILITY_LABEL[r.visibility]}</Badge>}<Badge>{PROCESSING_LABEL[r.processing_state] ?? r.processing_state}</Badge></span> },
@@ -270,19 +289,19 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
               rowKey={(r) => r.id}
               empty="还没有采集记录"
               columns={[
-                { key: "at", label: "时间", render: (r) => <span className="num whitespace-nowrap">{bj(r.started_at)}</span> },
+                { key: "at", label: "时间", render: (r) => <span className="num [overflow-wrap:normal]">{bj(r.started_at)}</span> },
                 {
                   key: "st",
                   label: "结果",
                   render: (r) => (
-                    <span className="inline-flex gap-1">
+                    <span className="inline-flex flex-wrap gap-1">
                       <Badge tone={r.status === "ok" ? "ok" : r.status === "failed" ? "bad" : "muted"} title={r.error ?? undefined}>{RUN_LABEL[r.status] ?? r.status}</Badge>
                       {!!r.detail?.dropped && <Badge tone="bad" title="有一段更早的帖子没能读完，其中的内容可能漏采">可能漏采</Badge>}
                       {!r.detail?.dropped && !!r.detail?.backlog && <Badge tone="warn" title="帖子多于一轮能读的页数，余下的在后面几轮接着读">续读 {r.detail.backlog} 段</Badge>}
                     </span>
                   ),
                 },
-                { key: "n", label: "发现/新增", align: "right", render: (r) => `${r.found_count ?? "—"}/${r.new_count ?? "—"}` },
+                { key: "n", label: "发现 / 新增", align: "right", render: (r) => `${r.found_count ?? "—"}/${r.new_count ?? "—"}` },
                 { key: "ms", label: "耗时", align: "right", render: (r) => duration(r.started_at, r.finished_at) },
               ]}
             />
@@ -308,8 +327,20 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
         key={JSON.stringify(fields.map(field => [field, draft[field]]))}
         open={dialog === "save"}
         retainFailedReason={changes > 0}
-        title="保存信源设置"
-        description={`${draft.kind !== s.kind ? `采集方式由 ${KIND_LABEL[s.kind]} 调整为 ${KIND_LABEL[draft.kind]}，保留历史内容。` : ""}将修改：${fields.map(key => fieldLabels[key]).join("、") || "无"}`}
+        title={`保存「${s.name}」的设置`}
+        description={<>
+          <ul className="max-h-48 space-y-2 overflow-auto">
+            {fields.map(key => {
+              const labels = key==="kind"?KIND_LABEL:key==="tier"?TIER_LABEL:key==="participation_mode"?MODE_LABEL:null;
+              const describe = (v:Draft[keyof Draft]) => typeof v==="boolean" ? v?"是":"否" : labels?.[String(v)] ?? (String(v) || "空");
+              return <li key={key}><strong>{fieldLabels[key]}</strong>　{describe(draftOf(s)[key])} → {describe(draft[key])}</li>;
+            })}
+          </ul>
+          {draft.kind!==s.kind && <p>切换采集方式将保留历史内容和已有发布时间下限。</p>}
+          {otherEdits && <p>仅保存当前方式，其他采集方式的草稿会丢弃。</p>}
+          {draft.site_fulltext!==s.site_fulltext && <p>{draft.site_fulltext?"将允许站内展示全文、译文和图片，请确认已获授权。":"公开页将停止提供全文、译文和图片。"}</p>}
+          {draft.participation_mode!==s.participation_mode && <p>{draft.participation_mode==="editorial"?"符合条件的文章可公开展示。":"该来源将退出公开文章列表。"}</p>}
+        </>}
         confirmDisabled={conflict || !changes}
         busy={pending === "save"}
         onClose={() => setDialog(null)}
@@ -318,14 +349,14 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
           if (!p) return false;
           const body: AdminSourceUpdate = { patch: p, version: new Date(s.updated_at).toISOString(), reason };
           const r = await run("PATCH", base, body, { label: "save", success: "已保存" });
-          if (r !== null) reset();
+          if (r !== null) discard();
           else failed();
           return r !== null;
         }}
       />
       <ReasonDialog
         open={dialog === "toggle"}
-        title={s.enabled ? "暂停这个信源" : "恢复这个信源"}
+        title={(s.enabled ? "暂停" : "恢复") + `信源「${s.name}」`}
         description={s.enabled ? "暂停后不再采集，已有内容和历史保留。" : "恢复后会立即排队采集一次。"}
         danger={s.enabled}
         confirmLabel={s.enabled ? "暂停" : "恢复"}

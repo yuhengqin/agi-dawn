@@ -2,17 +2,20 @@ import {useState} from "react";
 import {Link} from "react-router";
 import type {Route} from "./+types/content-item";
 import type {AdminContentChain} from "@agidawn/contracts/admin";
-import {adminGet} from "../../lib/admin.server";
+import {adminRead} from "../../lib/admin.server";
 import {useAdminAction} from "../../features/admin/action";
-import {useAdminDraft,useAdminRecord} from "../../features/admin/draft";
+import {AdminRecord, useDraftGuard, useAdminDraft,useAdminRecord} from "../../features/admin/draft";
 import {BODY_LABEL,PROCESSING_LABEL,VISIBILITY_LABEL} from "../../features/admin/labels";
 import {SITE} from "@agidawn/site";
-import {AdminPage,Button,Card,Input,Json,Time} from "../../features/admin/ui";
-export const loader=({request,params}:Route.LoaderArgs)=>adminGet<AdminContentChain>(request,"/api/admin/content/"+params.id);
+import {AdminPage,Button,Card,Input,Json,ReasonDialog,Time} from "../../features/admin/ui";
+export const loader=({request,params}:Route.LoaderArgs)=>adminRead<AdminContentChain>(request,"/api/admin/content/"+params.id);
 export const headers=()=>({"Cache-Control":"no-store"});
 export const shouldRevalidate=()=>true;
 export const meta=()=>[{title:`内容详情 · ${SITE.name} 后台`}];
-export default function ContentItem({loaderData:chain}:Route.ComponentProps){
+export default function ContentItem({loaderData,params}:Route.ComponentProps){
+  return <AdminRecord key={params.id} value={loaderData}>{chain=><ContentRecord chain={chain}/>}</AdminRecord>;
+}
+function ContentRecord({chain}:{chain:AdminContentChain}){
   const {record,reload}=useAdminRecord(chain, "/api/admin/content/"+encodeURIComponent(chain.article.id));
   return <ContentEditor key={chain.article.id} chain={record} reload={reload} />;
 }
@@ -22,6 +25,14 @@ function ContentEditor({chain,reload}:{chain:AdminContentChain;reload:()=>Promis
   const correction=useAdminDraft(reload,saved,{title:"标题",summary:"来源摘要",tags:"主题标签"});
   const {draft,update,dirty}=correction;
   const [editReason,setEditReason]=useState("");
+  useDraftGuard(dirty || !!reason || !!editReason);
+  const [target,setTarget] = useState<string|null>(null);
+  const current = publication ? VISIBILITY_LABEL[publication.visibility] ?? publication.visibility : "尚未发布";
+  const decision = chain.override?.visibility;
+  const restricted = publication?.eligible === false;
+  const impact = target==="withdrawn"?"文章将从公开列表、搜索和文章页撤下。重新采集不会恢复公开。":
+    target==="summary-only"?"公开页只提供摘要和原文链接，不展示正文、译文及其图片。":
+    "符合发布条件后可公开阅读。正文、译文和图片仍受当前来源许可限制。";
   async function save(){
     if(!dirty||busy||correction.conflict||!editReason.trim())return;
     const fields={
@@ -32,15 +43,23 @@ function ContentEditor({chain,reload}:{chain:AdminContentChain;reload:()=>Promis
     const result=await run("POST","/api/admin/content/"+article.id+"/override",{version,reason:editReason,fields},{success:"修正已保存"});
     if(result!==null){correction.reset();setEditReason("");}else correction.failed();
   }
-  return <AdminPage title={article.title} subtitle={article.id}>
+  return <AdminPage title={saved.title} subtitle={article.id}>
     <div className="mb-5 flex flex-wrap gap-5 text-sm text-accent"><Link to={"/admin/sources/"+article.source_id}>来源：{article.source_name}</Link><Link to={"/items/"+article.id}>公开页面</Link><a href={article.url} target="_blank" rel="noreferrer">原文</a><Link to={"/admin/reader/articles/"+article.id}>私人阅读、笔记与分类</Link></div>
     <div className="grid gap-5 xl:grid-cols-2"><Card title="公开状态">
-      <p className="mb-4 text-sm text-ink-3">当前：{publication?VISIBILITY_LABEL[publication.visibility]??publication.visibility:"尚未发布"} · {article.site_fulltext?"来源允许全文":"来源只展示摘要和链接"}</p>
+      <p className="mb-4 text-sm text-ink-3">当前：{current} · 人工决定：{decision ? VISIBILITY_LABEL[decision] : "未设置"} · {article.site_fulltext?"来源允许全文":"来源只展示摘要和链接"}</p>
+      {restricted&&<p className="mb-3 text-sm text-amber-ink">目前不符合公开条件。恢复资格后将按人工决定展示。</p>}
       <label className="block text-sm">状态修改原因<Input className="mt-2" required disabled={busy} value={reason} onChange={event=>setReason(event.target.value)} placeholder="说明更正或下架原因"/></label>
-      <div className="mt-4 flex flex-wrap gap-3">{Object.entries(VISIBILITY_LABEL).map(([visibility,label])=><Button key={visibility} disabled={busy||!reason.trim()} onClick={async()=>{
-        const result=await run("POST","/api/admin/content/"+article.id+"/visibility",{visibility,version,reason},{success:"公开状态已更新"});
-        if(result!==null)setReason("");else correction.failed();
-      }}>{visibility==="withdrawn"?"下架":label}</Button>)}</div>
+      <div className="mt-4 flex flex-wrap gap-3">{Object.entries(VISIBILITY_LABEL).map(([visibility,label])=><Button key={visibility}
+        disabled={busy||!reason.trim()||decision===visibility} tone={visibility==="withdrawn"?"danger":"secondary"}
+        onClick={e=>{e.currentTarget.focus();setTarget(visibility);}}>{visibility==="withdrawn"?"下架":visibility==="public"?"恢复公开":label}</Button>)}</div>
+      <ReasonDialog open={target!==null} title={`更改「${saved.title}」的公开状态`} requireReason={false} showReason={false}
+        description={<>{article.id} · {restricted?"人工决定："+(decision?VISIBILITY_LABEL[decision]:"未设置"):current} → {VISIBILITY_LABEL[target??""]}<p>{impact}</p>{restricted&&<p>当前仍不可见，恢复资格后按此决定展示。</p>}<p>原因　{reason}</p></>}
+        danger={target==="withdrawn"} confirmLabel={target==="withdrawn"?"确认下架":"确认更改"} busy={busy} onClose={()=>setTarget(null)}
+        onSubmit={async()=>{
+          const result=await run("POST","/api/admin/content/"+article.id+"/visibility",{visibility:target,version,reason},{success:"公开状态已更新"});
+          if(result!==null)setReason("");else correction.failed();
+          return result!==null;
+        }}/>
       <p className="mt-4 text-sm text-ink-3">下架决定会保留；重新采集或重新提取正文不会自动恢复。</p>
     </Card><Card title="正文处理"><p className="text-sm">状态：{BODY_LABEL[article.body_status]??article.body_status} · 修订 {article.body_revision??"无"} · {PROCESSING_LABEL[article.processing_state]??article.processing_state}</p>
       {article.processing_error&&<p className="my-3 break-words text-sm text-hot">{article.processing_error}</p>}

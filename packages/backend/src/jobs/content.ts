@@ -1,4 +1,6 @@
 // Body processing is independent of automatic collection and never invokes a model.
+import type { AdminRuns, BeforeJson, RetryScope } from "@agidawn/contracts/admin";
+import { audit, Conflict } from "../audit.ts";
 import type { PgBoss } from "pg-boss";
 import { sql, type Db, type Tx } from "../db.ts";
 import { extractArticleBody, pageFetchable, usableJinaBody } from "../content/extract.ts";
@@ -85,16 +87,39 @@ export async function resumeAfterRelease(receipt: { purpose: string; subject: st
   return !!a && !!(await queueProcessing(id, { db }));
 }
 
-export const failureGroupSql = (column = "processing_error") =>
-  sql.unsafe(`regexp_replace(left(coalesce(${column}, '(no message)'), 120), '[0-9a-f]{8,}|[0-9]{4,}', '…', 'g')`);
+// Bind the confirmation to the article versions, including replacements with identical counts.
+// The overview only returns fingerprints. The command also needs the row identities for its update.
+function failures(withIds: boolean) {
+  return sql`
+    SELECT regexp_replace(left(coalesce(processing_error, '(no message)'), 120), '[0-9a-f]{8,}|[0-9]{4,}', '…', 'g') AS error,
+      count(*)::int AS n, max(discovered_at) AS last,
+      (array_agg(id ORDER BY discovered_at DESC, id))[1] AS example,
+      encode(sha256(convert_to(jsonb_agg(jsonb_build_array(id,xmin::text) ORDER BY id)::text,'UTF8')), 'hex') AS version
+      ${withIds ? sql`, array_agg(id ORDER BY id) AS ids, array_agg(xmin::text ORDER BY id) AS revisions` : sql``}
+    FROM articles WHERE processing_state='failed' AND discovered_at > now() - interval '30 days' AND discovered_at <= now()
+    GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 20`;
+}
 
-export async function requeueFailed(group: string | null): Promise<{ requeued: number }> {
-  const ids = await sql.begin(async tx => {
-    const rows = await tx<{id:string}[]>`UPDATE articles SET processing_state='new', processing_attempts=0,
-      processing_retry_at=NULL, processing_error=NULL WHERE processing_state='failed'
-      AND (${group}::text IS NULL OR ${failureGroupSql()} = ${group}) RETURNING id`;
-    const ids = rows.map(row => row.id);
-    if (!ids.length) return ids;
+export async function failureGroups() {
+  return sql<BeforeJson<AdminRuns["errors"]>>`${failures(false)}`;
+}
+
+export async function requeueFailed(group: string | null, command?: { groups: RetryScope["groups"]; actor: string; reason: string }) {
+  return sql.begin(async tx => {
+    const selected = await tx<Array<RetryScope["groups"][number] & {ids:string[]; revisions:string[]}>>`
+      SELECT * FROM (${failures(true)}) visible WHERE (${group}::text IS NULL OR error=${group}) ORDER BY n DESC, error`;
+    const changed = () => new Conflict("失败列表已变化，请刷新后重新确认范围。");
+    if (command && (selected.length !== command.groups.length || selected.some(({error,n,version}, index) => {
+      const expected = command.groups[index]!;
+      return error !== expected.error || n !== expected.n || version !== expected.version;
+    }))) throw changed();
+    const ids = selected.flatMap(row => row.ids);
+    const revisions = selected.flatMap(row => row.revisions);
+    const rows = await tx`UPDATE articles a SET processing_state='new', processing_attempts=0,
+      processing_retry_at=NULL, processing_queued_at=NULL, processing_error=NULL
+      FROM unnest(${tx.array(ids)}::text[], ${tx.array(revisions)}::text[]) AS target(id, revision)
+      WHERE a.id=target.id AND a.xmin::text=target.revision AND a.processing_state='failed'`;
+    if (rows.count !== ids.length) throw changed();
 
     // A failed job may never have read its paid answer. Inspect the matching task or the daily
     // receipt it would adopt. Stream the bodies while we still own the updated article rows.
@@ -116,8 +141,12 @@ export async function requeueFailed(group: string | null): Promise<{ requeued: n
     });
     if (refresh.length) await tx`UPDATE articles SET body_refresh_requested_at=clock_timestamp()
       WHERE id=ANY(${tx.array(refresh)}::text[])`;
-    return ids;
+    // The usual sweep picks up the remaining rows, including any already active singleton.
+    let queued = 0;
+    for (const id of ids.slice(0, 500)) if (await queueProcessing(id, { db: tx })) queued++;
+    const result = { requeued: ids.length, queued };
+    if (command) await audit(command.actor, "processing.requeue", group === null ? "failure:all" : "failure:" + group.slice(0, 80),
+      command.reason, { days: 30, groups: command.groups.map(({error,n}) => ({error,n})) }, result, { db: tx });
+    return result;
   });
-  for (const id of ids.slice(0, 500)) await queueProcessing(id);
-  return { requeued: ids.length };
 }

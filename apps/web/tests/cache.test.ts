@@ -96,7 +96,9 @@ test("admin data and actions never become public cache entries", async () => {
   assert.equal(admin.status, 202);
   assert.equal(admin.headers.get("Cache-Control"), "private, no-store");
   assert.equal(admin.headers.get("X-Accel-Expires"), "0");
-  assert.match(await admin.text(), /api\/auth\/login/);
+  const signIn = await admin.text();
+  assert.match(signIn, /api\/auth\/login\?return=%2Fadmin%2Fsources"/);
+  assert.doesNotMatch(signIn, /\.data|_routes/);
   const action = await fetch(`${origin}/_.data`, { method: "POST" });
   assert.equal(action.status, 405);
   assert.equal(action.headers.get("Cache-Control"), "private, no-store");

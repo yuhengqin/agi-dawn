@@ -16,7 +16,9 @@ function highlightedNote(text:string,returnSearch:string){
 }
 
 /** Inline expandable whole-article note view for the private library list. */
-export default function LibraryNote({articleId,snippet,updatedAt,returnSearch,hit}:{
+export default function LibraryNote({articleId,snippet,updatedAt,returnSearch,hit,articleState,remember}:{
+  articleState:{libraryKey:string;libraryTrail:string[]};
+  remember:(id:string)=>void;
   articleId:string;
   snippet:string;
   updatedAt:string;
@@ -41,16 +43,16 @@ export default function LibraryNote({articleId,snippet,updatedAt,returnSearch,hi
     return ()=>abort.abort();
   },[articleId,open,attempt,expireSession]);
 
-  return <div className="mt-3 text-sm leading-relaxed">
-    {!open&&<p className="break-words"><span className="font-medium">{hit?'整篇笔记（命中关键词）':'整篇笔记'}：</span>{hit?highlightedNote(hit.snippet,returnSearch):snippet}</p>}
+  return <div className="mt-1 flex flex-wrap items-center gap-x-4 text-sm leading-relaxed">
+    {!open&&<p className="w-full break-words"><span className="font-medium">{hit?'整篇笔记（命中关键词）':'整篇笔记'}：</span>{hit?highlightedNote(hit.snippet,returnSearch):snippet}</p>}
     <p className="mt-1 text-ink-3">笔记保存：<time dateTime={updatedAt}>{fullDateTime(updatedAt)}</time></p>
-    <details className="mt-1" onToggle={event=>{const shown=event.currentTarget.open;setOpen(shown);if(!shown)setNote(null);}}>
+    <details className="mt-1 open:w-full" onToggle={event=>{const shown=event.currentTarget.open;setOpen(shown);if(!shown)setNote(null);}}>
       <summary className="w-fit cursor-pointer py-1 text-sm font-medium text-accent">展开整篇笔记</summary>
       {open&&(error?<p role="alert" className="mt-2 text-hot">整篇笔记载入失败。 <button type="button" className="text-accent underline" onClick={()=>setAttempt(n=>n+1)}>重试</button></p>
         :!note?<p role="status" className="mt-2 text-ink-3">正在载入笔记…</p>
         :note.text.trim()?<Suspense fallback={<p className="mt-2 text-ink-3">正在加载排版…</p>}><NoteMarkdown className="mt-2" text={note.text}/></Suspense>
         :<p className="mt-2 text-ink-3">这篇笔记已清空。</p>)}
     </details>
-    <Link className="mt-1 inline-block text-sm text-accent underline" to={withLibrarySearch("/admin/reader/articles/"+articleId,returnSearch)+"#note-editor"}>编辑笔记</Link>
+    <Link state={articleState} onClick={()=>remember(articleId)} className="mt-1 inline-block text-sm text-accent underline" to={withLibrarySearch("/admin/reader/articles/"+articleId,returnSearch)+"#note-editor"}>编辑笔记</Link>
   </div>;
 }

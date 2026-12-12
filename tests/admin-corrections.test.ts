@@ -6,7 +6,7 @@ import { after, test } from "node:test";
 import { sql, closeDb } from "@agidawn/backend/db";
 import { createSource, updateSource } from "@agidawn/backend/admin/sources";
 import { updateBudget } from "@agidawn/backend/admin/settings";
-import { rerun } from "@agidawn/backend/admin/content";
+import { rerun, searchContent } from "@agidawn/backend/admin/content";
 import { overrideFields, setSeoIndexed, setVisibility } from "@agidawn/backend/operations/editorial";
 import { upsertMaterial } from "@agidawn/backend/content/materials";
 import { publishArticle } from "@agidawn/backend/publication/publish";
@@ -23,6 +23,21 @@ after(async () => { await app.close(); await stopBoss(); await closeDb(); });
 async function article() {
   return (await upsertMaterial({ sourceId, url: `https://example.com/${tag()}`, title: "审查材料", bodyText: "正文", bodyStatus: "ok", via: "fetch", publishedAt: new Date() })).articleId;
 }
+
+test("diagnostics find a correction, normalized identity, original title and exceptional states",async()=>{
+  const id=await article();
+  await publishArticle(id);
+  await overrideFields(id,{fields:{title:"校订_100%标题"},version:0,reason:"核对"},"test");
+  const [articleRow]=await sql`SELECT url FROM articles WHERE id=${id}`;
+  for(const q of ["校订_100%","审查材料",articleRow!.url+"?utm_source=diagnostic#part"]) {
+    assert.ok((await searchContent(q)).some(r=>r.id===id&&r.title==="校订_100%标题"));
+  }
+  await sql`UPDATE articles SET processing_state='failed' WHERE id=${id}`;
+  assert.ok((await searchContent("", "failed")).some(r=>r.id===id));
+  assert.equal((await searchContent("其他标题", "failed")).length,0);
+  await setVisibility(id,{visibility:"withdrawn",version:1,reason:"撤下"},"test");
+  assert.ok((await searchContent("", "withdrawn")).some(r=>r.id===id));
+});
 
 test("concurrent source intake creates one source for the same feed", async () => {
   const blocker = await sql.reserve();
@@ -153,8 +168,18 @@ test("bad admin input is a client error and never starts processing", async () =
   const binding = createHmac("sha256", process.env.SESSION_SECRET!).update(JSON.stringify(["admin-session-v1", "feishu", claims])).digest("hex");
   await sql`INSERT INTO admin_sessions (id_hash, user_id, csrf_token, expires_at, auth_method, auth_binding, auth_claims) VALUES (${sha256(token)}, ${user!.id}, 'review-csrf', now() + interval '1 hour', 'feishu', ${binding}, ${sql.json(claims)})`;
   const headers = { cookie: `agidawn_admin=${token}`, "x-csrf-token": "review-csrf", "idempotency-key": `invalid-${T}` };
+  const legacy={group:null,reason:"older client"};
+  const oldPath=await app.inject({method:"POST",url:"/api/admin/processing/requeue",headers,payload:legacy});
+  assert.equal(oldPath.statusCode,404);
+  const unconfirmed=await app.inject({method:"POST",url:"/api/admin/processing/requeue-confirmed",headers,payload:legacy});
+  assert.equal(unconfirmed.statusCode,400);
   const source = await app.inject({ method: "POST", url: "/api/admin/sources", headers, payload: { id: "bad" } });
   assert.equal(source.statusCode, 400);
+  for (const kind of ["mp_account","external","unknown"]) {
+    const preview=await app.inject({method:"POST", url:"/api/admin/sources/preview", headers, payload:{id:"sample",kind,config:{}}});
+    assert.equal(preview.statusCode,400);
+    assert.match(preview.json().detail,/不支持预览/);
+  }
   const id = await article();
   await sql`UPDATE articles SET processing_state = 'skipped' WHERE id = ${id}`;
   const response = await app.inject({ method: "POST", url: `/api/admin/content/${id}/rerun`, headers, payload: { step: "typo" } });

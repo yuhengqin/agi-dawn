@@ -20,7 +20,7 @@ test("each receipt needs a fresh billing choice and reason, including after canc
   const commands:unknown[]=[];
   const web=await startWebServer(fakeApi(async(url,res,req)=>{
     if(url.pathname==="/api/admin/runs")return {checkedAt:stamp,queues:[],processes:[],jobs:[],failedJobs:[],lagging:[],errors:[],retrying:{count:0},timeline:[],ingest:[],modules:{},
-      receipts:{counts:{unknown:2},issues:[1,2].map(id=>({id,status:"unknown",service:"model",purpose:"translation",error:"E".repeat(170)}))}};
+      receipts:{awaiting:2,counts:{unknown:2},issues:[1,2].map(id=>({id,status:"unknown",service:"model",purpose:"translation",error:"E".repeat(170)}))}};
     if(url.pathname.endsWith("/release")){commands.push(await jsonBody(req));res.statusCode=409;return {detail:"需要核对"};}
     return owner(url);
   }));
@@ -47,6 +47,226 @@ test("each receipt needs a fresh billing choice and reason, including after canc
   }finally{await browser.close();await web.stop();}
 });
 
+test("an expired session during filtering clears edits and signs back into the filtered HTML page",async()=>{
+  let expired=false;
+  const web=await startWebServer(fakeApi(async(url,res,req)=>{
+    if(url.pathname==="/api/auth/options")return {password:true,feishu:false};
+    if(url.pathname==="/api/auth/password"&&req.method==="POST"){
+      let body="";
+      for await(const chunk of req)body+=chunk;
+      expired=false;
+      res.writeHead(303,{Location:new URLSearchParams(body).get("return")??"/admin"});
+      return res.end();
+    }
+    if(expired&&url.pathname.startsWith("/api/admin/")){res.statusCode=401;return {};}
+    if(url.pathname==="/api/admin/feedback")return {rows:[{id:7,content:"Private sample",note:"",status:"new",created_at:stamp,updated_at:stamp}],counts:{new:1},bans:[],page:1};
+    return owner(url);
+  }));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage();await visit(page,web.origin+"/admin/feedback");
+    await page.getByLabel("处理备注").fill("Private draft");
+    expired=true;
+    await page.getByRole("link",{name:/新反馈/}).click();
+    await expect(page).toHaveURL(/\/admin\/login\?/);
+    const password=page.getByLabel("管理员密码",{exact:true});
+    await expect(password).toBeVisible();
+    assert.ok(!(await page.content()).includes("Private draft"));
+    const target="/admin/feedback?status=new";
+    assert.equal(new URL(page.url()).searchParams.get("return"),target);
+    const documentTarget=target+"&q=a%26b";
+    const direct=await page.request.get(web.origin+documentTarget,{maxRedirects:0});
+    const login=new URL(direct.headers().location!,web.origin);
+    assert.equal(login.pathname,"/api/auth/login");
+    assert.equal(login.searchParams.get("return"),documentTarget);
+    await password.fill(crypto.randomUUID());
+    await page.getByRole("button",{name:"登录",exact:true}).click();
+    await expect(page).toHaveURL(web.origin+target);
+    await expect(page.getByRole("main")).toBeVisible();
+    await expect(page.getByLabel("处理备注")).toHaveValue("");
+  }finally{await browser.close();await web.stop();}
+});
+
+test("temporary identity failure keeps feedback edits and a failed refresh cannot revive erased details",async()=>{
+  let meOffline=false,unavailable=false;
+  const web=await startWebServer(fakeApi(async(url,res)=>{
+    if(url.pathname==="/api/admin/me"&&meOffline){res.statusCode=503;return {};}
+    if(url.pathname==="/api/admin/feedback/7/erase"){unavailable=true;return {erased:true};}
+    if(url.pathname==="/api/admin/feedback"){
+      if(unavailable){res.statusCode=503;return {};}
+      return {rows:[{id:7,content:"Private sample",email:"sample@example.org",note:"",status:"new",created_at:stamp,updated_at:stamp}],counts:{new:1},bans:[],page:1};
+    }
+    return owner(url);
+  }));
+  const browser=await chromium.launch();
+  try {
+    const page=await browser.newPage();
+    await visit(page,web.origin+"/admin/feedback");
+    const note=page.getByLabel("处理备注"),retry=page.getByRole("button",{name:"重试加载"});
+    await note.fill("核对中的草稿");
+    meOffline=true;
+    await page.getByRole("link",{name:/新反馈/}).click();
+    await expect(retry).toBeVisible();
+    await expect(page.getByRole("navigation",{name:"后台导航"})).toBeVisible();
+    await expect(note).toBeHidden();
+    meOffline=false;await retry.click();await expect(note).toBeVisible();await expect(note).toHaveValue("核对中的草稿");
+    await page.getByText("更多操作",{exact:true}).click();
+    await page.getByRole("button",{name:"删除资料"}).click();
+    const dialog=page.getByRole("dialog");
+    await expect(dialog).toContainText("#7");
+    await dialog.getByRole("textbox").fill("fixture");
+    await dialog.getByRole("button",{name:"删除",exact:true}).click();
+    await expect(retry).toBeVisible();
+    await expect(page.getByText("Private sample")).toHaveCount(0);
+    await expect(page.getByText("sample@example.org")).toHaveCount(0);
+    await expect(note).toHaveValue("核对中的草稿");
+  }finally{await browser.close();await web.stop();}
+});
+
+test("temporarily restricted publications can still be explicitly withdrawn",async()=>{
+  const commands:unknown[]=[];
+  const web=await startWebServer(fakeApi(async(url,res,req)=>{
+    if(url.pathname==="/api/admin/content/limited")return {article:{id:"limited",title:"受限文章",body_issues:[]},
+      publication:{title:"受限文章",tags:[],visibility:"withdrawn",eligible:false},override:{visibility:commands.length?"withdrawn":null,version:3}};
+    if(url.pathname.endsWith("/visibility")){commands.push(await jsonBody(req));return {ok:true};}
+    return owner(url);
+  }));
+  const browser=await chromium.launch();
+  try {
+    const page=await browser.newPage();await visit(page,web.origin+"/admin/content/limited");
+    const withdraw=page.getByRole("button",{name:"下架",exact:true});
+    await page.getByLabel("状态修改原因").fill("编辑决定");await withdraw.click();
+    await expect(page.getByRole("dialog")).toContainText("未设置 → 已下架");
+    await page.getByRole("button",{name:"确认下架"}).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByText(/当前：已下架 · 人工决定：已下架/)).toBeVisible();
+    assert.deepEqual(commands,[{visibility:"withdrawn",version:3,reason:"编辑决定"}]);
+  }finally{await browser.close();await web.stop();}
+});
+
+test("five admin editors protect departure, recover failed filters and forget drafts on expiry",async()=>{
+  let fail=false,expired=false;
+  const web=await startWebServer(fakeApi(async(url,res,req)=>{
+    const path=url.pathname;
+    if(expired&&path==="/api/admin/me"){res.statusCode=401;return {};}
+    if(path==="/api/admin/content/art")return {article:{id:"art",title:"原题",source_id:"demo",body_issues:[]}};
+    if(path==="/api/admin/sources/demo")return {source:{id:"demo",name:"示例",kind:"rss",tags:[],tier:"T2",participation_mode:"editorial",
+      interval_minutes:15,config:{feedUrl:"https://example.org/rss"},updated_at:stamp},items:[],runs:[],history:[],stats:{total:0,last7d:0}};
+    if(path==="/api/admin/feedback"){
+      if(fail){res.statusCode=503;return {};}
+      return {rows:[{id:1,created_at:stamp,updated_at:stamp,status:"new",content:"反馈正文"}],counts:{new:1},bans:[],page:1};
+    }
+    if(path==="/api/admin/settings")return {contact:{},budgets:[{service:"test",per_minute:1,per_hour:2,per_day:3,updated_at:stamp}]};
+    if(path==="/api/admin/audit")return {rows:[],page:1};
+    if(path==="/api/admin/sources"&&req.method==="POST")return {created:true,source:{id:"demo"}};
+    return owner(url);
+  }));
+  const browser=await chromium.launch();
+  try{
+    for(const [path,label,value] of [["content/art","标题","编辑标题"],["sources/new","名称","新来源"],["sources/demo","名称","草稿名称"],["settings","test 每分钟","15"],["feedback","处理备注","处理草稿"]] as const){
+      const page=await browser.newPage();
+      await visit(page,web.origin+"/admin/"+path);
+      const field=page.getByLabel(label,{exact:true});
+      await field.fill(value);
+      await expect.poll(()=>page.evaluate(()=>!window.dispatchEvent(new Event("beforeunload",{cancelable:true})))).toBe(true);
+      const dismissed=page.waitForEvent("dialog").then(async d=>{assert.equal(d.type(),"confirm");await d.dismiss();});
+      await page.getByRole("link",{name:"审计记录"}).click();await dismissed;
+      await expect(field).toHaveValue(value);
+      if(path==="sources/new"){
+        await page.getByLabel("ID",{exact:false}).first().fill("demo");
+        await page.getByLabel("RSS 订阅地址").fill("https://example.org/rss");
+        await page.getByRole("button",{name:"创建",exact:true}).click();
+        await page.getByRole("button",{name:"确认创建"}).click();
+        await expect(page).toHaveURL(/sources\/demo$/);
+        await expect.poll(()=>page.evaluate(()=>window.dispatchEvent(new Event("beforeunload",{cancelable:true})))).toBe(true);
+      }
+      if(path==="feedback"){
+        fail=true;
+        await page.getByLabel("搜索反馈").fill("关键字");
+        await page.getByRole("link",{name:/处理中/}).click();
+        await expect(page.getByRole("button",{name:"重试加载"})).toBeVisible();
+        await expect(page.getByLabel("搜索反馈")).toHaveValue("关键字");
+        await expect(field).toHaveValue(value);
+        fail=false;
+        await page.getByRole("button",{name:"重试加载"}).click();
+        await expect(page.getByRole("button",{name:"重试加载"})).toHaveCount(0);
+        await expect(field).toHaveValue(value);
+        expired=true;
+        await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+        await expect(page).toHaveURL(/admin\/login/);
+        assert.ok(!(await page.content()).includes(value));
+      }
+      await page.close();
+    }
+  }finally{await browser.close();await web.stop();}
+});
+
+test("retry stays disabled without group versions and never falls back to the old command after rollback",async()=>{
+  let version:string|undefined;
+  const writes:string[]=[];
+  const web=await startWebServer(fakeApi(async(url,res,req)=>{
+    if(url.pathname==="/api/admin/runs")return {checkedAt:stamp,queues:[],processes:[],jobs:[],failedJobs:[],lagging:[],
+      errors:[{error:"same error",n:3,example:"demo",last:stamp,version}],retrying:{count:0},timeline:[],ingest:[],modules:{},receipts:{counts:{},issues:[]}};
+    if(req.method==="POST"){
+      writes.push(url.pathname);
+      if(url.pathname==="/api/admin/processing/requeue")return {requeued:99};
+      res.statusCode=404;return {};
+    }
+    return owner(url);
+  }));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage();
+    const all=page.getByRole("button",{name:"重试所列全部",exact:true}),single=page.getByRole("button",{name:"重新处理",exact:true});
+    for(version of [undefined,"","xyz","z".repeat(64)]){
+      await visit(page,web.origin+"/admin/runs");
+      await expect(all).toBeDisabled();await expect(single).toBeDisabled();
+      await expect(page.getByRole("alert")).toContainText("刷新页面");
+    }
+    assert.deepEqual(writes,[]);
+    version="a".repeat(64);await visit(page,web.origin+"/admin/runs");
+    await all.click();
+    version=undefined;
+    const dialog=page.getByRole("dialog"),confirm=dialog.getByRole("button",{name:"重新处理"});
+    await dialog.getByRole("textbox").fill("核对范围");await confirm.click();
+    await expect(dialog.getByRole("alert")).toContainText("刷新页面");await expect(confirm).toBeDisabled();
+    assert.deepEqual(writes,["/api/admin/processing/requeue-confirmed"]);
+  }finally{await browser.close();await web.stop();}
+});
+
+test("run totals and retry confirmation are independent of the forty receipt details", async () => {
+  const groups = [{error:"E".repeat(120),n:3,version:"a".repeat(64)}, {error:"",n:1,version:"b".repeat(64)}];
+  const commands:unknown[]=[];
+  const web=await startWebServer(fakeApi(async(url,_res,req)=>{
+    if(url.pathname==="/api/admin/nav-counts")return {runs:43};
+    if(url.pathname==="/api/admin/runs")return {checkedAt:stamp,queues:[],processes:[],jobs:[],failedJobs:[],lagging:[],errors:groups,
+      retrying:{count:0},timeline:[],ingest:[],modules:{},receipts:{counts:{unknown:7},awaiting:43,issues:Array.from({length:40},(_,id)=>({id,status:"unknown",service:"model",purpose:"translation"}))}};
+    if(url.pathname==="/api/admin/processing/requeue-confirmed"){commands.push(await jsonBody(req));return {requeued:4,queued:3};}
+    return owner(url);
+  }));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage({viewport:{width:1280,height:760}});
+    await visit(page,web.origin+"/admin/runs");
+    await expect(page.getByRole("link",{name:/运行.*43/})).toBeVisible();
+    await expect(page.getByText("待核对回执").locator("..")).toContainText("43");
+    const retry=page.getByRole("button",{name:"重新处理",exact:true}).last();
+    await retry.scrollIntoViewIfNeeded();
+    await expect(retry).toBeInViewport({ratio:1});
+    await retry.click();
+    const dialog=page.getByRole("dialog");
+    await expect(dialog).toContainText("1 组、1 篇");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button",{name:"重试所列全部"}).click();
+    await expect(dialog).toContainText("2 组、4 篇");
+    await expect(dialog).toContainText("可能产生费用");
+    await dialog.getByRole("textbox").fill("确认");
+    await dialog.getByRole("button",{name:"重新处理"}).click();
+    await expect(page.getByText(/已重置 4 篇，其中 3 篇/)).toBeVisible();
+    assert.deepEqual(commands,[{group:null,groups,reason:"确认"}]);
+  }finally{await browser.close();await web.stop();}
+});
+
 test("changing visibility keeps corrections, uses the new version and requires checking concurrent edits",async()=>{
   let version=1,title="原题",conflict=false;
   const commands:unknown[]=[];
@@ -68,6 +288,11 @@ test("changing visibility keeps corrections, uses the new version and requires c
     const field=page.getByLabel("标题",{exact:true}),reason=page.getByLabel("状态修改原因"),save=page.getByRole("button",{name:"保存修正"});
     await field.fill("校正标题");await page.getByLabel("修正原因").fill("核实原题");
     await reason.fill("范围调整");await page.getByRole("button",{name:"仅摘要"}).click();
+    const confirmation=page.getByRole("dialog");
+    await expect(confirmation).toContainText("原题");
+    await expect(confirmation).toContainText("公开 → 仅摘要");
+    assert.equal(version,1);
+    await confirmation.getByRole("button",{name:"确认更改"}).click();
     await expect(page.getByText(/当前：仅摘要/)).toBeVisible();
     await expect(field).toHaveValue("校正标题");await expect(reason).toHaveValue("");
     await save.click();await expect(save).toBeDisabled();await expect(page.getByLabel("修正原因")).toHaveValue("");
@@ -146,6 +371,7 @@ for (const engine of [chromium, webkit]) for (const edit of ["config", "mixed", 
       const config = page.getByLabel("采集配置（JSON）"), save = page.getByRole("button",{name:"保存",exact:true});
       const value = {feedUrl:"https://example.org/new"};
       const draft = edit === "invalid" ? '{\n"feedUrl":,}' : JSON.stringify(value);
+      await page.getByText("高级配置（JSON）",{exact:true}).click();
       await config.fill(draft);
       if (edit === "mixed") {
         await page.getByLabel("标签（逗号分隔）").fill("news, source");
@@ -191,6 +417,7 @@ test("source preview follows the submitted settings and pausing never writes or 
     const pause=page.getByRole("button",{name:"暂停",exact:true}),preview=page.getByRole("button",{name:"预览当前配置"});
     await preview.click();await expect(pause).toBeDisabled();
     const draft='{"feedUrl":"https://example.org/b"}';
+    await page.getByText("高级配置（JSON）",{exact:true}).click();
     await config.fill(draft);release();await expect(page.getByText("配置已变化，请重新预览。")).toBeVisible();
     await expect(page.getByText("配置甲")).toHaveCount(0);
     await name.fill("草稿名");await interval.fill("21");await pause.click();
@@ -284,9 +511,10 @@ test('source drafts are labelled, survive a type switch and discard a stale prev
     const page=await browser.newPage({viewport:{width:390,height:844}});
     await visit(page,web.origin+'/admin/sources/new');
     const config=page.getByRole('textbox',{name:'采集配置（JSON）'}),kind=page.getByRole('combobox',{name:'采集方式'});
+    await page.getByText('高级配置（JSON）',{exact:true}).click();
     await page.getByText('采集配置（JSON）',{exact:true}).click();await expect(config).toBeFocused();
     const rss='{"feedUrl":"https://example.org/saved.xml"}';
-    await config.fill(rss);await kind.selectOption('web_list');await kind.selectOption('rss');await expect(config).toHaveValue(rss);
+    await config.fill(rss);await kind.selectOption('web_list');await kind.selectOption('rss');await page.getByText('高级配置（JSON）',{exact:true}).click();await expect(config).toHaveValue(rss);
     await page.getByRole('button',{name:'预览抓取'}).click();await config.fill('{"feedUrl":"https://example.org/changed.xml"}');
     release();await expect(page.getByText('配置已变化，请重新预览。')).toBeVisible();
     await expect(page.getByRole('link',{name:'原配置预览'})).toHaveCount(0);

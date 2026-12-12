@@ -1,5 +1,5 @@
 import { motion, MotionConfig } from "motion/react";
-import { Suspense,useEffect,useState } from "react";
+import { Suspense,useEffect,useMemo,useState } from "react";
 import { SITE } from "@agidawn/site";
 import { Await, Link, Outlet, useLocation, useNavigation, type ShouldRevalidateFunction } from "react-router";
 import type { Route } from "./+types/layout";
@@ -8,13 +8,14 @@ import { NavigationProgress } from "../../components/shell/Chrome";
 import {ReaderPopover} from "../../components/ui/Popover";
 import { ADMIN_SESSION_ENDED, type AdminMe, type AdminNavCounts } from "@agidawn/contracts/admin";
 import { Toaster } from "../../features/admin/toast";
-import { adminGet } from "../../lib/admin.server";
+import { AdminRecord } from "../../features/admin/draft";
+import { adminGet, adminRead } from "../../lib/admin.server";
 import type { AdminNavEntry } from "../../modules";
 import { webModules } from "../../site-modules";
 
 export async function loader({ request }: Route.LoaderArgs) {
   const counts = adminGet<AdminNavCounts>(request, "/api/admin/nav-counts").catch((): AdminNavCounts => ({}));
-  const me = await adminGet<AdminMe>(request, "/api/admin/me");
+  const me = await adminRead<AdminMe>(request, "/api/admin/me");
   // Reset the badge boundaries so a navigation transition never keeps the old page waiting on them.
   return { me, counts, countsKey: crypto.randomUUID() };
 }
@@ -74,9 +75,16 @@ function NavItem({ to, label, count, counts, countsKey, tone, active }: AdminNav
 }
 
 export default function AdminLayout({ loaderData }: Route.ComponentProps) {
-  const { me, counts, countsKey } = loaderData;
+  return <AdminRecord value={loaderData.me}>{me =>
+    <Authenticated key={me.csrf} me={me} counts={loaderData.counts} countsKey={loaderData.countsKey} unavailable={!loaderData.me}/>
+  }</AdminRecord>;
+}
+
+function Authenticated({me,counts,countsKey,unavailable}:Counts & {me:AdminMe;unavailable:boolean}) {
   const navigation = useNavigation();
   const location = useLocation();
+  // Per-session navigation state lives only in this authenticated layout.
+  const sessionViews = useMemo(()=>new Map<string,unknown>(),[me.csrf]);
   const [expired,setExpired]=useState(false);
   useEffect(()=>{
     const abort=new AbortController();
@@ -103,7 +111,7 @@ export default function AdminLayout({ loaderData }: Route.ComponentProps) {
           <RingMark className="size-6 text-accent" />
           <span className="text-[15px] font-semibold tracking-tight text-ink">{`${SITE.name} 后台`}</span>
         </a>
-        <nav className="scrollbar-thin flex-1 space-y-4 overflow-y-auto">
+        <nav aria-label="后台导航" className="scrollbar-thin flex-1 space-y-4 overflow-y-auto">
           {groups.map((g) => (
             <div key={g.group}>
               <div className="mb-1 px-3 text-[11.5px] font-medium tracking-wide text-ink-4">{g.group}</div>
@@ -121,7 +129,7 @@ export default function AdminLayout({ loaderData }: Route.ComponentProps) {
             {me.dev && <span className="rounded-mark bg-amber/15 px-1.5 text-[11px] font-medium text-amber">开发</span>}
           </div>
           <form method="post" action="/api/auth/logout" className="mt-1.5">
-            <button type="submit" className="text-ink-4 hover:text-ink-2">退出登录</button>
+            <button type="submit" className="min-h-7 text-ink-3 hover:text-ink">退出登录</button>
           </form>
         </div>
       </aside>
@@ -148,8 +156,8 @@ export default function AdminLayout({ loaderData }: Route.ComponentProps) {
             })}
           </nav>
         </div>
-        <main className="min-w-0 flex-1">
-          <Outlet context={{expireSession:()=>setExpired(true)}} />
+        <main hidden={unavailable} className="min-w-0 flex-1">
+          <Outlet context={{sessionViews,expireSession:()=>setExpired(true)}} />
         </main>
       </div>
       <Toaster />

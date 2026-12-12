@@ -26,12 +26,12 @@ export default function TaxonomyPage(){
   useEffect(()=>{
     if(hash==="#categories"||hash==="#topics")document.getElementById(hash.slice(1))?.focus({preventScroll:true});
   },[hash,key]);
-  return <div className="mx-auto max-w-4xl space-y-6 px-5 py-8">
-    <header>
+  return <div className="mx-auto max-w-[1320px] space-y-5 px-6 pb-16 lg:px-8">
+    <header className="sticky top-0 z-10 flex flex-wrap items-center gap-5 border-b border-line bg-bg py-4">
       <h1 className="text-2xl font-semibold">分类与主题管理</h1>
-      <nav aria-label="管理区块" className="mt-2 flex flex-wrap gap-x-5">
-        <Link to="#categories" className="inline-flex min-h-9 items-center text-accent underline">分类</Link>
-        <Link to="#topics" className="inline-flex min-h-9 items-center text-accent underline">主题</Link>
+      <nav aria-label="管理区块" className="flex flex-wrap gap-2">
+        <Link to="#categories" aria-current={hash!=="#topics"?"location":undefined} className="inline-flex min-h-9 items-center rounded-control px-4 text-sm text-accent aria-[current=location]:bg-ink aria-[current=location]:text-bg">分类</Link>
+        <Link to="#topics" aria-current={hash==="#topics"?"location":undefined} className="inline-flex min-h-9 items-center rounded-control px-4 text-sm text-accent aria-[current=location]:bg-ink aria-[current=location]:text-bg">主题</Link>
       </nav>
     </header>
     <CategoryCatalog categories={categories} track={track}/>

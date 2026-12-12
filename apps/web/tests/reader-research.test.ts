@@ -71,6 +71,41 @@ test('topic review is opt-in, selects evidence, follows duplicates and stops sta
   }finally{await browser.close();await web.stop();}
 });
 
+test('research restores only session-local search context, checked references and the open topic',async()=>{
+  const topic={id:'saved',question:'为什么保存检查点',pins:[],memo:'核对专题',version:1,tracking:true,unread:0,createdAt:stamp,updatedAt:stamp};
+  let searches=0;
+  const web=await startWebServer(fakeApi((url,res,req)=>{
+    if(url.pathname==='/api/admin/me')return {name:'Owner',csrf:'fixture'};
+    if(url.pathname===root+'/research'){
+      if(req.method==='POST'){searches++;return {items:[hit],model:'absent',total:1,indexed:0};}
+      return {questions:[{...topic,pinCount:0}],recent:[],local:false,answers:true};
+    }
+    if(url.pathname===base+'/saved')return {question:topic,pinned:[],inbox:[]};
+    if(url.pathname==='/api/admin/audit')return {rows:[],page:1};
+  }));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage();await visit(page,web.origin+'/admin/reader/research');
+    const input=page.getByRole('searchbox',{name:'研究问题'}),pick=page.getByRole('checkbox',{name:'选用材料 1'});
+    await input.fill('私有检索样例');await input.press('Enter');await pick.uncheck();
+    await page.getByLabel('材料排序').selectOption('date');
+    await page.getByRole('button',{name:/为什么保存检查点/}).click();
+    await expect(page.getByRole('button',{name:'已收录 0'})).toHaveAttribute('aria-pressed','true');
+    await expect(input).toHaveValue('私有检索样例');
+    await page.getByRole('link',{name:'审计记录'}).click();
+    await expect(page.getByRole('heading',{name:'审计记录'})).toBeVisible();
+    assert.ok(!(await page.content()).includes('私有检索样例'));
+    await page.goBack();
+    await expect(page.getByRole('button',{name:'已收录 0'})).toHaveAttribute('aria-pressed','true');
+    await page.getByRole('button',{name:'检索结果'}).click();
+    await expect(input).toHaveValue('私有检索样例');await expect(pick).toBeVisible();await expect(pick).not.toBeChecked();
+    await expect(page.getByLabel('材料排序')).toHaveValue('date');
+    assert.equal(searches,2);
+    assert.equal(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage,history.state,location.href]).includes('私有检索样例')),false);
+    await page.reload();await expect(input).toHaveValue("");assert.equal(searches,2);
+  }finally{await browser.close();await web.stop();}
+});
+
 test('private research keeps citations across tabs, resolves stale drafts and clears content when the session ends',async()=>{
   let authenticated=true,stored:ResearchQuestion|null=null;
   const workspace=()=>({question:stored,pinned:stored!.pins.map(()=>hit),inbox:stored!.unread?[hit]:[]});

@@ -16,6 +16,9 @@ import {jinaRead} from "@agidawn/backend/providers/jina";
 import {config} from "@agidawn/backend/config";
 import {queueProcessing,processArticle,requeueFailed} from '@agidawn/backend/jobs/content';
 
+import { runsOverview, requeueFailedArticles } from "@agidawn/backend/admin/runs";
+import { navCounts } from "@agidawn/backend/admin/navigation";
+
 const T = tag();
 const SOURCE = `recovery-${T}`;
 
@@ -207,6 +210,47 @@ async function article(name: string) {
 
 /** Queues extraction jobs in the past so they can be fetched immediately, even if the VM clock steps back. */
 const queuedMinuteAgo = () => sql`UPDATE pgboss.job SET start_after = start_after - interval '1 minute' WHERE name = ${QUEUES.extractBody} AND state = 'created'`;
+
+test("the runs page retries only confirmed visible groups and counts all actionable receipts", async () => {
+  await getBoss();
+  await sql`INSERT INTO receipts (logical_key, service, purpose, status, created_at)
+    SELECT 'scope-'||i,'jina','body_fallback','unknown', now()-interval '8 days' FROM generate_series(1,43) i`;
+  await sql`INSERT INTO receipts (logical_key, service, purpose, status, request)
+    VALUES ('with-backup','jina','body_fallback','unknown','{"fallbackReceiptId":123}')`;
+  const old = await article("old");
+  const fresh = await article("fresh");
+  const other = await article("replacement");
+  await sql`UPDATE articles SET processing_state='failed',processing_error='A',discovered_at=now()-interval '29 days'
+    WHERE id IN (${fresh}, ${old})`;
+  await sql`UPDATE articles SET discovered_at=now()-interval '31 days' WHERE id=${old}`;
+  const overview = await runsOverview();
+  assert.equal(overview.receipts.issues.length, 40);
+  assert.equal(overview.receipts.awaiting, 43);
+  assert.equal((await navCounts()).runs, 43);
+  const groups = overview.errors.filter(g => g.error === "A");
+  assert.equal(groups[0]?.n, 1);
+  const retry = (group: string | null, groups: typeof overview.errors) =>
+    requeueFailedArticles({ group, groups, reason: "verified" }, "scope");
+  await assert.rejects(requeueFailedArticles({group:null,reason:"legacy"}, "scope"));
+  await sql`UPDATE articles SET processing_state='failed',processing_error='A' WHERE id=${other}`;
+  await assert.rejects(retry("A", groups), /列表已变化/);
+  await sql`UPDATE articles SET processing_state='skipped' WHERE id=${fresh}`;
+  await assert.rejects(retry(null, overview.errors), /列表已变化/);
+  const one = await retry("A", (await runsOverview()).errors.filter(g => g.error === "A"));
+  assert.equal(one.requeued, 1);
+  assert.equal((await sql`SELECT processing_state FROM articles WHERE id=${old}`)[0]!.processing_state, "failed");
+  for (let i=0; i<21; i++) {
+    const id = await article("group-" + i);
+    await sql`UPDATE articles SET processing_state='failed',processing_error=${"group-" + i} WHERE id=${id}`;
+  }
+  const visible = (await runsOverview()).errors;
+  assert.equal(visible.length, 20);
+  const result = await retry(null, visible);
+  assert.equal(result.requeued, visible.reduce((sum,g) => sum+g.n, 0));
+  assert.equal((await sql`SELECT 1 FROM articles WHERE processing_state='failed' AND processing_error LIKE 'group-%'`).length, 1);
+  assert.equal((await sql`SELECT processing_state FROM articles WHERE id=${old}`)[0]!.processing_state, "failed");
+  assert.equal((await sql`SELECT 1 FROM audit_log WHERE actor='scope'`).length, 2);
+});
 
 test("a failed audit rolls back the receipt release and the processing job", async () => {
   const id = await article("atomic");

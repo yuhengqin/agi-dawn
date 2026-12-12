@@ -12,6 +12,17 @@ export function librarySearch(value: string) {
   return query.size ? "?" + query : "";
 }
 
+// Only cursor values cross page boundaries. Destinations always use the current allowlisted filters.
+export function libraryTrail(state: unknown): string[] {
+  const trail = (state as {libraryTrail?:unknown} | null)?.libraryTrail;
+  return Array.isArray(trail) && trail.every(value=>typeof value==="string" && /^[\w.-]{0,1000}$/.test(value)) ? trail : [];
+}
+
+export function libraryReturn(state: unknown) {
+  const key = (state as {libraryKey?:unknown} | null)?.libraryKey;
+  return typeof key==="string" ? {libraryKey:key,libraryTrail:libraryTrail(state)} : undefined;
+}
+
 export function withLibrarySearch(path: string, search: string) {
   return search ? path + "?" + new URLSearchParams({library: search}) : path;
 }

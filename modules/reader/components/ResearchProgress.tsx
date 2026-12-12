@@ -1,4 +1,5 @@
 import {useLayoutEffect,useRef,useState} from 'react';
+import {useOutletContext} from 'react-router';
 import {readerDate} from '../../../apps/web/app/lib/format.ts';
 import {IconArrowUpRight} from '../../../apps/web/app/components/icons.tsx';
 import {ownerDownload,ownerRequest,OwnerRequestError} from '../client.ts';
@@ -16,6 +17,11 @@ export default function ResearchProgress({id,disabled}:{id:string;disabled:boole
   const path='/api/admin/reader/questions/'+id+'/progress';
   const [report,setReport]=useState<Progress|null>(null);
   const [chosen,setChosen]=useState<number[]>([]);
+  const {sessionViews}=useOutletContext<{sessionViews:Map<string,unknown>}>();
+  const selectionKey="reader.progress."+id;
+  useLayoutEffect(()=>{
+    if(report)sessionViews.set(selectionKey,{fingerprint:report.fingerprint,chosen});
+  },[report,chosen,sessionViews,selectionKey]);
   const [error,setError]=useState('');
   const [busy,setBusy]=useState<'load'|'download'|null>('load');
   const active=useRef<AbortController|null>(null),url=useRef<string|null>(null);
@@ -33,7 +39,8 @@ export default function ResearchProgress({id,disabled}:{id:string;disabled:boole
       const data=await ownerRequest<Progress>(path,'GET',undefined,{signal:abort.signal});
       if(abort.signal.aborted)return;
       setReport(data);
-      setChosen(data.materials.filter(m=>!m.sameAs&&m.group!=='seen').map(m=>m.number));
+      const prior=sessionViews.get(selectionKey) as {fingerprint:string;chosen:number[]}|undefined;
+      setChosen(prior?.fingerprint===data.fingerprint?prior.chosen:data.materials.filter(m=>!m.sameAs&&m.group!=='seen').map(m=>m.number));
     }catch{
       if(!abort.signal.aborted)setError('未能读取研究材料，请刷新重试。');
     }finally{if(!abort.signal.aborted){active.current=null;setBusy(null);}}
@@ -58,6 +65,7 @@ export default function ResearchProgress({id,disabled}:{id:string;disabled:boole
     }catch(err){
       if(abort.signal.aborted)return;
       if(err instanceof OwnerRequestError&&err.status===409){
+        sessionViews.delete(selectionKey);
         setReport(null);setChosen([]);
         setError('专题材料已经变化。本次没有下载，请刷新材料后重新选择。');
       }else setError('未能下载研究材料，已保留选择，请重试。');

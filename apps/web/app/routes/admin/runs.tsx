@@ -1,19 +1,21 @@
 import { useState } from "react";
 import { SITE } from "@agidawn/site";
-import { Link, useFetcher } from "react-router";
+import { Link, useRevalidator } from "react-router";
 import { useEffect } from "react";
 import type { Route } from "./+types/runs";
-import type { AdminReceiptIssue, AdminRuns } from "@agidawn/contracts/admin";
-import { adminGet } from "../../lib/admin.server";
+import { CONFIRMED_RETRY_PATH, RETRY_VERSION, type AdminRetryResult, type AdminReceiptIssue, type AdminRuns, type RetryScope } from "@agidawn/contracts/admin";
+import { AdminRecord } from "../../features/admin/draft";
+import { adminRead } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
 import { HEALTH_LABEL, RECEIPT_LABEL, RUN_LABEL } from "../../features/admin/labels";
 import { ago, bj, duration, num } from "../../features/admin/format";
 import { AdminPage, Badge, Button, Card, DataTable, Dot, Empty, Field, Json, ReasonDialog, Select, Stat, Time } from "../../features/admin/ui";
+import { toast } from "../../features/admin/toast";
 import { loadParts } from "../../site-modules";
 
 
 export async function loader({ request }: Route.LoaderArgs) {
-  return adminGet<AdminRuns>(request, "/api/admin/runs");
+  return adminRead<AdminRuns>(request, "/api/admin/runs");
 }
 
 export const meta: Route.MetaFunction = () => [{ title: `运行 · ${SITE.name} 后台` }];
@@ -23,17 +25,34 @@ const STATE_LABEL: Record<string, string> = { created: "排队", retry: "等待�
 const PARTS = await loadParts((m) => m.admin?.runs);
 
 export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
-  const refresh = useFetcher<typeof loader>();
-  const r = refresh.data ?? loaderData;
+  return <AdminRecord value={loaderData}>{r=><Overview r={r}/>}</AdminRecord>;
+}
+
+function Overview({r}:{r:AdminRuns}) {
+  const refresh = useRevalidator();
   const { run, pending } = useAdminAction();
   const [receipt, setReceipt] = useState<AdminReceiptIssue | null>(null);
   const [billed, setBilled] = useState("");
-  // Failure group to put back into processing ("" = every failure of the last 30 days).
-  const [requeue, setRequeue] = useState<string | null>(null);
+  const [requeue, setRequeue] = useState<RetryScope | null>(null);
+  const [retryFailed, setRetryFailed] = useState(false);
+  const hasVersions = r.errors.length <= 20 && r.errors.every(e =>
+    typeof e.error === "string" && Number.isSafeInteger(e.n) && e.n > 0 &&
+    typeof e.version === "string" && RETRY_VERSION.test(e.version));
+  const current = requeue && r.errors.filter(e => requeue.group === null || e.error === requeue.group);
+  const unchanged = hasVersions && current && current.length === requeue.groups.length && current.every((entry,index)=>{
+    const expected = requeue.groups[index]!;
+    return expected.error === entry.error && expected.n === entry.n && expected.version === entry.version;
+  });
+  function confirmRetry(group: string | null) {
+    if (!hasVersions) return;
+    setRetryFailed(false);
+    const groups = r.errors.filter(e => group === null || e.error === group).map(({error,n,version}) => ({error,n,version}));
+    setRequeue({ group, groups });
+  }
 
   // Live view: refresh every 20 s while visible.
   useEffect(() => {
-    const t = setInterval(() => document.visibilityState === "visible" && refresh.state === "idle" && refresh.load("/admin/runs"), 20_000);
+    const t = setInterval(() => document.visibilityState === "visible" && refresh.state === "idle" && refresh.revalidate(), 20_000);
     return () => clearInterval(t);
   }, [refresh]);
 
@@ -53,11 +72,11 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
         />
         <Stat label="队列积压" value={num(queued)} tone={queued > 500 ? "warn" : undefined} hint="排队与等待重试" />
         <Stat label="失败的定时任务" value={num(failing.length)} tone={failing.length ? "bad" : "ok"} hint="最近一次运行失败" />
-        <Stat label="回执结果未知" value={num(r.receipts.issues.filter((x) => x.status === "unknown").length)} tone={r.receipts.issues.some((x) => x.status === "unknown") ? "bad" : "ok"} hint={`7 天 ${num(Object.values(r.receipts.counts).reduce((a, b) => a + b, 0))} 次付费请求`} />
+        <Stat label="待核对回执" value={num(r.receipts.awaiting)} tone={r.receipts.awaiting ? "bad" : "ok"} hint="与导航一致 · 全部待放行的未知回执" />
       </div>
 
 
-      <div className="grid gap-5 xl:grid-cols-2">
+      <div className="grid gap-5 2xl:grid-cols-2">
         <Card title="队列" pad={false} scrollable>
           <DataTable
             dense
@@ -109,7 +128,8 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
       )}
 
       <div className="mt-5">
-        <Card title="需要核对的付费回执" right={<span>{Object.entries(r.receipts.counts).map(([k, v]) => `${RECEIPT_LABEL[k] ?? k} ${v}`).join(" · ")}</span>} pad={false} scrollable>
+        <Card title="付费回执" right={<span>近 7 天创建 · {Object.entries(r.receipts.counts).map(([k, v]) => `${RECEIPT_LABEL[k] ?? k} ${v}`).join(" · ")}</span>} pad={false} scrollable>
+          <p className="px-4 py-2 text-xs text-ink-3">最多显示 40 条，待放行优先，另含近 3 天失败、等待超过 15 分钟的请求。</p>
           <DataTable
             dense
             rows={r.receipts.issues}
@@ -127,7 +147,7 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
         </Card>
       </div>
 
-      <div className="mt-5 grid gap-5 xl:grid-cols-2">
+      <div className="mt-5 grid gap-5 2xl:grid-cols-2">
         <Card title="延迟或失败的信源" right={<Link className="text-accent" to="/admin/sources?health=failing">全部失败信源</Link>} pad={false} scrollable>
           <DataTable
             dense
@@ -135,7 +155,7 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
             rowKey={(s) => s.id}
             empty="信源都按时采集"
             columns={[
-              { key: "n", label: "信源", render: (s) => <Link className="text-ink hover:text-accent" to={`/admin/sources/${encodeURIComponent(s.id)}`}>{s.name}</Link> },
+              { key: "n", label: "信源", className: "min-w-24", render: (s) => <Link className="text-ink hover:text-accent" to={`/admin/sources/${encodeURIComponent(s.id)}`}>{s.name}</Link> },
               { key: "h", label: "健康", render: (s) => <Badge tone={s.health === "failing" ? "bad" : s.health === "degraded" ? "warn" : "muted"}>{HEALTH_LABEL[s.health] ?? s.health}</Badge> },
               { key: "ok", label: "上次成功", render: (s) => <Time at={s.last_ok_at} /> },
               { key: "nx", label: "应抓", render: (s) => <Time at={s.next_fetch_at} /> },
@@ -144,26 +164,27 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
           />
         </Card>
         <Card
-          title="处理失败（30 天，按错误归类）"
+          title="近 30 天收录的处理失败文章（最多 20 组）"
           right={
             <span className="flex items-center gap-3">
               {r.retrying.count > 0 && <span>等待重试 {num(r.retrying.count)} 条 · 下一次 <Time at={r.retrying.next} /></span>}
-              {r.errors.length > 0 && <Button size="sm" onClick={event => { event.currentTarget.focus({ preventScroll: true }); setRequeue(""); }}>全部重新处理</Button>}
+              {r.errors.length > 0 && <Button size="sm" disabled={!hasVersions} onClick={event => { event.currentTarget.focus({ preventScroll: true }); confirmRetry(null); }}>重试所列全部</Button>}
             </span>
           }
           pad={false} scrollable
         >
+          {!hasVersions && <p role="alert" className="px-4 py-2 text-sm text-hot">无法核对文章范围，已停用重试。请刷新页面，若仍不可用，请等待服务更新完成。</p>}
           <DataTable
             dense
             rows={r.errors}
             rowKey={(e) => e.error}
             empty="没有处理失败"
             columns={[
-              { key: "e", label: "错误", render: (e) => <span className="font-mono text-[11.5px] text-ink-2">{e.error}</span> },
+              { key: "e", label: "错误", render: (e) => <span className="font-mono text-[11.5px] text-ink-2">{e.error || "（空错误信息）"}</span> },
               { key: "n", label: "条数", align: "right", render: (e) => num(e.n) },
-              { key: "x", label: "示例", render: (e) => <Link className="text-accent" to={`/admin/content/${e.example}`}>查看</Link> },
+              { key: "x", label: "示例", className: "whitespace-nowrap", render: (e) => <Link className="text-accent" to={`/admin/content/${e.example}`}>查看</Link> },
               { key: "l", label: "最近", render: (e) => <Time at={e.last} /> },
-              { key: "a", label: "", align: "right", render: (e) => <Button size="sm" onClick={event => { event.currentTarget.focus({ preventScroll: true }); setRequeue(e.error); }}>重新处理</Button> },
+              { key: "a", label: "操作", align: "right", className: "sticky right-0 bg-surface", render: (e) => <Button size="sm" disabled={!hasVersions} onClick={event => { event.currentTarget.focus({ preventScroll: true }); confirmRetry(e.error); }}>重新处理</Button> },
             ]}
           />
         </Card>
@@ -171,7 +192,7 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
 
       {PARTS.map(({ name, part: Part }) => (r.modules[name] != null ? <Part key={name} data={r.modules[name]} /> : null))}
 
-      <div className="mt-5 grid gap-5 xl:grid-cols-2">
+      <div className="mt-5 grid gap-5 2xl:grid-cols-2">
         <Card title="任务时间线" pad={false} scrollable>
           <DataTable
             dense
@@ -240,13 +261,26 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
       </ReasonDialog>
       <ReasonDialog
         open={requeue !== null}
-        title={requeue ? "重新处理这一类失败" : "重新处理全部失败"}
-        description="这些文章会重新进入正文处理队列。已配置的付费提取服务受后台预算限制；供应商拒绝的内容可能再次失败。"
+        title={requeue?.group === null ? "重试所列全部失败" : "重新处理这一类失败"}
+        description={requeue && <>近 30 天收录，本次共 {requeue.groups.length} 组、{num(requeue.groups.reduce((sum,g) => sum + g.n, 0))} 篇。
+          {requeue.group !== null && <strong className="block [overflow-wrap:anywhere]">{requeue.group || "（空错误信息）"}</strong>}
+          重新提取正文可能产生费用，受后台预算限制。若名单变化，请刷新后重新确认。</>}
+        confirmDisabled={!unchanged || retryFailed}
         confirmLabel="重新处理"
         busy={pending === "requeue"}
         onClose={() => setRequeue(null)}
-        onSubmit={async (reason) => (await run("POST", "/api/admin/processing/requeue", { group: requeue || null, reason }, { label: "requeue", success: "已重新排队" })) !== null}
-      />
+        onSubmit={async reason => {
+          if (!requeue || !unchanged || retryFailed) return false;
+          const result = await run<AdminRetryResult>("POST", CONFIRMED_RETRY_PATH,
+            { ...requeue, reason }, { label: "requeue" });
+          if (result) toast(`已重置 ${result.requeued} 篇，其中 ${result.queued} 篇已新建队列任务`, "ok");
+          else setRetryFailed(true);
+          return result !== null;
+        }}
+      >
+        {retryFailed ? <p role="alert" className="text-sm text-hot">未能确认重试结果。请关闭对话框并刷新页面，核对处理记录后再操作。</p>
+          : requeue && !unchanged ? <p role="alert" className="text-sm text-hot">文章范围已变化，请关闭对话框并刷新页面后重新确认。</p> : null}
+      </ReasonDialog>
     </AdminPage>
   );
 }

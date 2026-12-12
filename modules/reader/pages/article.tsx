@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { SITE } from "@agidawn/site";
-import { Link, useLoaderData, useSearchParams, type LoaderFunctionArgs } from "react-router";
+import { Link, useLocation, useLoaderData, useSearchParams, type LoaderFunctionArgs } from "react-router";
 import { adminGet } from "../../../apps/web/app/lib/admin.server.ts";
 import OwnerTools from "../components/OwnerTools.tsx";
 import type {
@@ -12,7 +12,7 @@ import type {
 import SnapshotReading from "../components/SnapshotReading.tsx";
 import ClassificationForm from "../components/ClassificationForm.tsx";
 import ResearchSource from "../components/ResearchSource.tsx";
-import { librarySearch } from "../library-navigation.ts";
+import { libraryReturn, librarySearch } from "../library-navigation.ts";
 export const headers = () => ({ "Cache-Control": "no-store" });
 export const meta = () => [{ title: `私人文章 · ${SITE.name} 后台` }];
 export const shouldRevalidate = () => true;
@@ -27,22 +27,24 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 }
 export default function ArticlePage() {
   const [classificationDirty, setClassificationDirty] = useState(false);
+  const back = libraryReturn(useLocation().state);
   const data = useLoaderData<typeof loader>(),
     [params] = useSearchParams(),
     from = librarySearch(params.get("library") ?? "");
   return (
-    <section className="private-reading-page mx-auto break-words px-5 py-8">
-      <Link to={"/admin/reader" + from} className="text-accent">
+    <section className="private-reading-page mx-auto break-words px-5 py-5">
+      <Link state={back} to={"/admin/reader" + from} className="text-accent">
         私人书库
       </Link>
-      <h1 className="mt-5 text-2xl font-semibold">{data.article.title}</h1>
-      <div className="mt-3 flex flex-wrap gap-5">
+      <h1 className="mt-3 text-2xl font-semibold">{data.article.title}</h1>
+      <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm">
         <Link className="text-accent" to={"/items/" + data.article.id}>
           公开文章页
         </Link>
         <a className="text-accent" href="#private-notes">
-          笔记与收藏
+          阅读状态、收藏与笔记
         </a>
+        <a className="text-accent" href="#classification">分类与主题</a>
         <Link className="text-accent" to={'/admin/reader/research?article='+encodeURIComponent(data.article.id)}>查找关联文章</Link>
       </div>
       <ResearchSource articleId={data.article.id}/>
@@ -57,7 +59,7 @@ export default function ArticlePage() {
           查看原因或重新提取。
         </p>
       )}
-      <div id="private-notes">
+      <div id="private-notes" tabIndex={-1}>
         <OwnerTools
           key={data.article.id}
           initial={{ state: data.state, note: data.note }}

@@ -119,6 +119,9 @@ test('note review groups article notes and passages, including existing highligh
   assert.equal((await list({limit:'1'})).items[0].id,plain);
   const first=await list({limit:'1'}),second=await list({limit:'1',cursor:first.nextCursor}),third=await list({limit:'1',cursor:second.nextCursor});
   assert.deepEqual([first,second,third].map(p=>p.items[0].id),[plain,both,whole]);
+  assert.deepEqual([first.total,second.total,third.total],[3,3,3]);
+  assert.ok(first.items[0].discoveredAt);
+  assert.equal(first.items[0].bodyStatus,"pending");
   assert.equal(third.nextCursor,null);assert.equal(second.items[0].annotationCount,2);
   assert.equal(first.items[0].note,null);assert.ok(first.items[0].annotationUpdatedAt);
   const hits=await list({q:'rare thought'});assert.deepEqual(hits.items.map((i:{id:string})=>i.id),[both]);
@@ -580,6 +583,8 @@ test('note review composes every library filter, previews saved text and pages a
   for(const patch of [{hasNote:'false'},{sort:'collected'}] as Array<Record<string,string>>)assert.equal((await get({...patch,limit:'1',cursor:first.json().nextCursor})).statusCode,400);
   const readAll=async(extra:Record<string,string>)=>{const found:any[]=[];let cursor:string|null=null;do{const response=await get({...extra,...(cursor?{cursor}:{})});assert.equal(response.statusCode,200,response.body);const data=response.json();found.push(...data.items);cursor=data.nextCursor;assert(found.length<=105);}while(cursor);return found;};
   const all=await readAll({limit:'2'});assert.deepEqual(all.map(r=>r.id),rows.slice(0,102).reverse().map(r=>r.id));
+  assert.equal((await get({q:'review-sentinel',limit:'1'})).json().total,null);
+  assert.equal(first.json().total,102);
   const matches=await readAll({q:'review-sentinel',limit:'1'});assert.deepEqual(matches.map(r=>r.id),rows.slice(0,3).reverse().map(r=>r.id),'keyword scanning reaches notes after the first100 candidates');
   assert(matches[0].note.snippet.startsWith('Review-sentinel <script>saved</script>'));assert([...matches[0].note.snippet].length<=160);assert.equal(matches[0].note.updatedAt,'2026-10-28T12:00:00.123Z');
   const absent=await readAll({hasNote:'false',limit:'1'});assert.deepEqual(absent.map(r=>r.id),rows.slice(102).reverse().map(r=>r.id));assert(absent.every(r=>r.note===null));

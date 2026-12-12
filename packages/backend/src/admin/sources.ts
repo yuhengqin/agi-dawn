@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { SOURCE_DEFAULTS } from "@agidawn/site";
 import type { AdminSource, AdminSourceCreated, AdminSourceDetail, AdminSourcePreview, AdminSourceRow, AdminSources, BeforeJson } from "@agidawn/contracts/admin";
-import { REPLACEABLE_SOURCE_KINDS } from "@agidawn/contracts/admin";
+import { REPLACEABLE_SOURCE_KINDS, supportsSourcePreview } from "@agidawn/contracts/admin";
 import { audit, auditHistory, Conflict } from "../audit.ts";
 import { sql, type Db } from "../db.ts";
 import { enqueue, QUEUES } from "../jobs/queue.ts";
@@ -81,6 +81,7 @@ export async function previewStoredSource(id: string): Promise<BeforeJson<AdminS
 }
 
 export async function previewSource(draft: Pick<SourceRow, "id" | "kind" | "config"> & Partial<SourceRow>): Promise<BeforeJson<AdminSourcePreview>> {
+  if (!supportsSourcePreview(draft.kind)) throw new UnsupportedConfig("该采集方式不支持预览。");
   const source = { name: draft.id, enabled: true, cursor: null, tier: "T2", participation_mode: "editorial", ...draft } as SourceRow;
   assertSupportedConfig(source.kind, source.config);
   const started = performance.now();
@@ -88,8 +89,7 @@ export async function previewSource(draft: Pick<SourceRow, "id" | "kind" | "conf
   if (source.kind === "rss") found = (await fetchRss(source, { force: true })).candidates;
   else if (source.kind === "web_list") found = await fetchWebList(source);
   else if (source.kind === "json_list") found = await fetchJsonList(source);
-  else if (source.kind === "x_search") found = (await fetchXSearch(source)).candidates;
-  else throw new Error(`preview is not available for ${source.kind} sources`);
+  else found = (await fetchXSearch(source)).candidates;
   // The listing and its detail pages as collection reads them, within the fixed publication boundary;
   // the limits of a first import and of later runs depend on the source's runs and are not previewed.
   let candidates = await listingEntries(source, found);
