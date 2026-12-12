@@ -1,4 +1,4 @@
-import {useEffect,useRef,type ReactNode,type Ref} from "react";
+import {useEffect,useLayoutEffect,useRef,type ReactNode,type Ref} from "react";
 import {useLocation} from "react-router";
 import {IconChevronDown} from "../icons";
 
@@ -28,7 +28,13 @@ export function ReaderPopover({label,triggerLabel,triggerRef,children,className=
       panel.style.maxHeight=style.maxHeight==='none'?available:`min(${style.maxHeight}, ${available})`;
     }
   };
-  useEffect(()=>{if(ref.current)ref.current.open=false;},[location.key]);
+  const previousPage=useRef(location.key);
+  useLayoutEffect(()=>{
+    // A native disclosure may already be open when the server document hydrates.
+    if(previousPage.current===location.key)fitPanel();
+    else if(ref.current)ref.current.open=false;
+    previousPage.current=location.key;
+  },[location.key]);
   useEffect(()=>{
     const details=ref.current!;
     const outside=(event:PointerEvent)=>{if(!details.contains(event.target as Node))details.open=false;};

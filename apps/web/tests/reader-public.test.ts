@@ -1213,6 +1213,27 @@ async function datePickerServer(onRead:()=>void=()=>{}){
   }));
 }
 
+for(const engine of [chromium,webkit])test(`date picker opened from the server document stays open after hydration (${engine.name()})`,async()=>{
+  const web=await datePickerServer(),browser=await engine.launch();
+  let release=()=>{};
+  const scripts=new Promise<void>(resolve=>release=resolve);
+  try{
+    const page=await browser.newPage({viewport:{width:1280,height:800}});
+    await page.route('**/*.js',async route=>{await scripts;await route.continue();});
+    await page.goto(web.origin+'/?from=2026-10-01',{waitUntil:'commit'});
+    const trigger=page.locator('summary').filter({hasText:'2026-10-01'});
+    const input=page.getByLabel('起始日期',{exact:true});
+    // Native activation while WebKit still waits for the blocked module scripts to load.
+    await trigger.evaluate(element=>(element as HTMLElement).click());
+    assert.equal(await trigger.evaluate(element=>element.closest("details")?.open),true);
+    release();
+    await expect(page.getByRole('button',{name:'主题切换'})).toBeVisible();
+    await expect(input).toBeVisible();
+    await input.focus();await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+  }finally{release();await browser.close();await web.stop();}
+});
+
 for(const engine of [chromium,webkit])test(`date drafts validate after editing, normalize input and retain keyboard navigation (${engine.name()})`,async()=>{
   const browser=await engine.launch();let web:WebServer|undefined;let reads=0;
   try{
