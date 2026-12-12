@@ -43,6 +43,7 @@ export async function overrideFieldsTx(tx:Tx,id:string,input:{fields:unknown;cle
 export async function setSeoIndexed(id:string,input:{indexed:boolean;reason:string},actor:string){
   z.object({indexed:z.boolean(),reason}).strict().parse(input);
   return sql.begin(async tx=>{
+    if (!(await tx`SELECT 1 FROM articles WHERE id=${id} FOR UPDATE`).length) return null;
     const [before]=await tx`SELECT indexable FROM publications WHERE article_id=${id} FOR UPDATE`;if(!before)return null;
     const result=await setSeoDecision(tx,id,input.indexed);
     await audit(actor,"content.seo","content:"+id,input.reason,{indexed:before.indexable},{indexed:input.indexed},{db:tx});return result;

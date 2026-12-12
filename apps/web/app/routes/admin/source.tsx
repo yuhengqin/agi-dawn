@@ -7,7 +7,7 @@ import { adminGet } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
 import { bj, duration, num } from "../../features/admin/format";
 import { HEALTH_LABEL, KIND_LABEL, MODE_LABEL, TIER_LABEL, VISIBILITY_LABEL, PROCESSING_LABEL, RUN_LABEL } from "../../features/admin/labels";
-import { useAdminDraft } from "../../features/admin/draft";
+import { useAdminDraft, useAdminRecord } from "../../features/admin/draft";
 import { useSourceConfig } from "../../features/admin/source-config";
 import { AdminPage, Badge, Button, Card, DataTable, Dot, Empty, Field, healthTone, Input, Json, KV, ReasonDialog, Select, Stat, Textarea, Time } from "../../features/admin/ui";
 
@@ -48,9 +48,10 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
 }
 
 function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
-  const { source: s, runs, items, stats, history } = loaderData;
+  const {record, reload} = useAdminRecord(loaderData, "/api/admin/sources/" + encodeURIComponent(loaderData.source.id));
+  const { source: s, runs, items, stats, history } = record;
   const { run, pending, busy } = useAdminAction();
-  const { draft, update: setDraft, conflict, reset, notice, failed } = useAdminDraft(draftOf(s), fieldLabels, {
+  const { draft, update: setDraft, conflict, reset, notice, failed } = useAdminDraft(reload, draftOf(s), fieldLabels, {
     kind: KIND_LABEL, participation_mode: MODE_LABEL, tier: TIER_LABEL,
   });
   const configInput = useSourceConfig();

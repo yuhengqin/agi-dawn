@@ -6,7 +6,7 @@ import type { Route } from "./+types/layout";
 import { RingMark } from "@agidawn/site/brand/Logo.tsx";
 import { NavigationProgress } from "../../components/shell/Chrome";
 import {ReaderPopover} from "../../components/ui/Popover";
-import type { AdminMe, AdminNavCounts } from "@agidawn/contracts/admin";
+import { ADMIN_SESSION_ENDED, type AdminMe, type AdminNavCounts } from "@agidawn/contracts/admin";
 import { Toaster } from "../../features/admin/toast";
 import { adminGet } from "../../lib/admin.server";
 import type { AdminNavEntry } from "../../modules";
@@ -80,6 +80,7 @@ export default function AdminLayout({ loaderData }: Route.ComponentProps) {
   const [expired,setExpired]=useState(false);
   useEffect(()=>{
     const abort=new AbortController();
+    window.addEventListener(ADMIN_SESSION_ENDED, () => setExpired(true), {signal: abort.signal});
     const verify=async()=>{if(document.visibilityState==='hidden')return;try{const response=await fetch('/api/admin/me',{credentials:'same-origin',cache:'no-store',signal:abort.signal});if(response.status===401&&!abort.signal.aborted)setExpired(true);}catch{/* A temporary network failure does not assert a different identity. */}};
     window.addEventListener('focus',verify);window.addEventListener('pageshow',verify);document.addEventListener('visibilitychange',verify);
     return()=>{abort.abort();window.removeEventListener('focus',verify);window.removeEventListener('pageshow',verify);document.removeEventListener('visibilitychange',verify);};

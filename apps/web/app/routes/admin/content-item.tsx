@@ -4,7 +4,7 @@ import type {Route} from "./+types/content-item";
 import type {AdminContentChain} from "@agidawn/contracts/admin";
 import {adminGet} from "../../lib/admin.server";
 import {useAdminAction} from "../../features/admin/action";
-import {useAdminDraft} from "../../features/admin/draft";
+import {useAdminDraft,useAdminRecord} from "../../features/admin/draft";
 import {BODY_LABEL,PROCESSING_LABEL,VISIBILITY_LABEL} from "../../features/admin/labels";
 import {SITE} from "@agidawn/site";
 import {AdminPage,Button,Card,Input,Json,Time} from "../../features/admin/ui";
@@ -13,12 +13,13 @@ export const headers=()=>({"Cache-Control":"no-store"});
 export const shouldRevalidate=()=>true;
 export const meta=()=>[{title:`内容详情 · ${SITE.name} 后台`}];
 export default function ContentItem({loaderData:chain}:Route.ComponentProps){
-  return <ContentEditor key={chain.article.id} chain={chain}/>;
+  const {record,reload}=useAdminRecord(chain, "/api/admin/content/"+encodeURIComponent(chain.article.id));
+  return <ContentEditor key={chain.article.id} chain={record} reload={reload} />;
 }
-function ContentEditor({chain}:{chain:AdminContentChain}){
+function ContentEditor({chain,reload}:{chain:AdminContentChain;reload:()=>Promise<void>}){
   const {run,busy}=useAdminAction(),[reason,setReason]=useState(""),article=chain.article,publication=chain.publication,version=chain.override?.version??0;
   const saved={title:publication?.title??article.title,summary:publication?.summary??"",tags:publication?.tags.join(", ")??""};
-  const correction=useAdminDraft(saved,{title:"标题",summary:"来源摘要",tags:"主题标签"});
+  const correction=useAdminDraft(reload,saved,{title:"标题",summary:"来源摘要",tags:"主题标签"});
   const {draft,update,dirty}=correction;
   const [editReason,setEditReason]=useState("");
   async function save(){

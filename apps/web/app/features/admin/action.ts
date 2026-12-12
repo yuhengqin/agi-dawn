@@ -2,7 +2,7 @@
 // stable Idempotency-Key per submitted command, and a revalidation of the page's loaders on success.
 import { useCallback, useRef, useState } from "react";
 import { useRevalidator, useRouteLoaderData } from "react-router";
-import type { AdminMe } from "@agidawn/contracts/admin";
+import { ADMIN_SESSION_ENDED, type AdminMe } from "@agidawn/contracts/admin";
 import { toast } from "./toast";
 
 /** A command the api refused; the message is its explanation. */
@@ -43,7 +43,7 @@ export function useAdminAction() {
           body: body === undefined ? undefined : JSON.stringify(body),
         });
         if (res.status === 401) {
-          window.location.href = `/api/auth/login?return=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+          window.dispatchEvent(new Event(ADMIN_SESSION_ENDED));
           return null;
         }
         const text = await res.text();

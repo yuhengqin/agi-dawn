@@ -3,15 +3,16 @@ import {createPortal} from "react-dom";
 import type {ArticlePassages} from '@agidawn/web/modules';
 import {Link,useBlocker,useLocation} from "react-router";
 import {IconDoc} from "../../../apps/web/app/components/icons.tsx";
+import {onDownloadDeparture} from "./download-departure.ts";
 import {OwnerRequestError,hasOwnerSession,OWNER_SESSION_ENDED,ownerRequest,ownerDownload} from "../client.ts";
-import type {ReaderState,ReaderNote} from "../contracts.ts";
+import type {ReaderState,ReaderNote,PersonalReading} from "../contracts.ts";
 import {withLibrarySearch} from "../library-navigation.ts";
 import NoteWindow,{type NoteWindowMode} from "./NoteWindow.tsx";
 import "./notes.css";
 const button="min-h-11 rounded-control border border-line px-4 text-sm hover:bg-bg-sunk disabled:opacity-50";
 const PassageTools=lazy(()=>import('./PassageTools.tsx'));
 const NoteMarkdown=lazy(()=>import('./NoteMarkdown.tsx'));
-export default function OwnerTools({articleId,libraryReturnSearch="",passages,classificationDirty=false}:{articleId:string;libraryReturnSearch?:string;passages?:ArticlePassages;classificationDirty?:boolean}) {
+export default function OwnerTools({articleId,initial,libraryReturnSearch="",passages,classificationDirty=false}:{articleId:string;initial?:PersonalReading;libraryReturnSearch?:string;passages?:ArticlePassages;classificationDirty?:boolean}) {
   const [saved,setSaved]=useState<{state:ReaderState;note:ReaderNote}|null>(null),[draft,setDraft]=useState(""),[message,setMessage]=useState(""),[error,setError]=useState("");
   const [checking,setChecking]=useState(true),[busy,setBusy]=useState(false),[serverNote,setServerNote]=useState<string|null>(null);
   const [passageDirty,setPassageDirty]=useState(false);
@@ -28,7 +29,11 @@ export default function OwnerTools({articleId,libraryReturnSearch="",passages,cl
     invalidateDownload();savedRef.current=null;setSaved(null);setDraft('');setServerNote(null);setMessage('');setError('');
     setWindowMode("closed");setView("read");focusEditor.current=false;openerRef.current=null;hashHandled.current="";
   };
-  useEffect(()=>()=>invalidateDownload(),[articleId]);
+  const departing = useRef(false);
+  useEffect(() => {
+    const unsubscribe = onDownloadDeparture(invalidateDownload, () => { departing.current = true; });
+    return () => { unsubscribe(); invalidateDownload(); };
+  }, [articleId]);
   const dirty=!!saved&&draft!==saved.note.text;
   const unsaved=dirty||passageDirty||classificationDirty;
   const blocker=useBlocker(({currentLocation,nextLocation})=>unsaved&&(currentLocation.pathname!==nextLocation.pathname||currentLocation.search!==nextLocation.search));
@@ -37,13 +42,14 @@ export default function OwnerTools({articleId,libraryReturnSearch="",passages,cl
   useEffect(()=>{
     let active=true;const abort=new AbortController();
     let loading:Promise<{state:ReaderState;note:ReaderNote}>|null=null;
-    const read=()=>loading??=(ownerRequest<{state:ReaderState;note:ReaderNote}>(base,'GET',undefined,{signal:abort.signal}).finally(()=>{loading=null;}));
+    const read=()=>loading??=(ownerRequest<PersonalReading>(base+"?view=personal",'GET',undefined,{signal:abort.signal}).finally(()=>{loading=null;}));
     const accept=(value:{state:ReaderState;note:ReaderNote},started:number)=>{
       if(!active||started!==generation.current||savedRef.current)return;
       savedRef.current=value;setSaved(value);setDraft(value.note.text);
     };
     clear();setChecking(true);const started=generation.current;
-    hasOwnerSession().then(async authenticated=>authenticated&&active?read():null).then(value=>{if(value)accept(value,started);}).catch(error=>{if(active&&!(error instanceof OwnerRequestError&&error.status===401))setError("私人空间暂不可用");}).finally(()=>{if(active)setChecking(false);});
+    if (initial) { accept(initial, started); setChecking(false); }
+    else hasOwnerSession().then(async authenticated=>authenticated&&active?read():null).then(value=>{if(value)accept(value,started);}).catch(error=>{if(active&&!(error instanceof OwnerRequestError&&error.status===401))setError("私人空间暂不可用");}).finally(()=>{if(active)setChecking(false);});
     const verify=async()=>{if(document.visibilityState==="hidden")return;setChecking(true);const checkingGeneration=generation.current;try{if(!await hasOwnerSession(true)){if(active)clear();}else if(active&&!savedRef.current)accept(await read(),checkingGeneration);}catch(error){if(active&&error instanceof OwnerRequestError&&error.status===401)clear();}finally{if(active)setChecking(false);}};
     const expired=()=>{if(active){clear();setChecking(false);}};window.addEventListener(OWNER_SESSION_ENDED,expired);
     window.addEventListener("focus",verify);window.addEventListener("pageshow",verify);document.addEventListener("visibilitychange",verify);
@@ -101,10 +107,11 @@ export default function OwnerTools({articleId,libraryReturnSearch="",passages,cl
     setSaved({...saved,note});setServerNote(null);setMessage("笔记已保存");setView("read");
   });
   const loadServerNote=()=>command(async()=>{
-    const fresh=await ownerRequest<{state:ReaderState;note:ReaderNote}>(base);
+    const fresh=await ownerRequest<PersonalReading>(base+"?view=personal");
     setSaved(fresh);setServerNote(fresh.note.text);setMessage("已载入服务端版本，当前草稿保持不变。");
   });
   const exportNote=()=>command(async()=>{
+    if(departing.current)return;
     const started=generation.current,blob=await ownerDownload(base+'/note.md');
     if(started!==generation.current)return;
     if(downloadUrl.current)URL.revokeObjectURL(downloadUrl.current);

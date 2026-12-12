@@ -1,6 +1,6 @@
 import {sql,type Db} from "@agidawn/backend/db";
 import {materialRepresentationHash,type MaterialCapture} from "@agidawn/backend/modules";
-import type {ArchiveSnapshot} from "../contracts.ts";
+import type {ArchiveSnapshot, SnapshotSummary} from "../contracts.ts";
 import {storedMaterial} from '@agidawn/backend/content/capture';
 
 type SnapshotRow = {
@@ -16,9 +16,11 @@ export async function readSnapshot(id:string,db:Db=sql):Promise<ArchiveSnapshot|
   const [row]=await db<SnapshotRow[]>`SELECT * FROM reader_snapshots WHERE id=${id}`;
   return row ? snapshotFromRow(row) : null;
 }
-export async function listSnapshots(articleId:string):Promise<ArchiveSnapshot[]> {
-  const rows=await sql<SnapshotRow[]>`SELECT * FROM reader_snapshots WHERE article_id=${articleId} ORDER BY created_at DESC,id DESC`;
-  return rows.map(snapshotFromRow);
+export async function listSnapshots(articleId: string): Promise<SnapshotSummary[]> {
+  const rows = await sql<Array<Omit<SnapshotSummary, "createdAt"> & {createdAt: Date}>>`
+    SELECT id, body_revision AS "bodyRevision", data->>'title' AS title, status, created_at AS "createdAt"
+    FROM reader_snapshots WHERE article_id=${articleId} ORDER BY created_at DESC, id DESC`;
+  return rows.map(row => ({...row, createdAt: row.createdAt.toISOString()}));
 }
 export async function currentSnapshot(articleId:string,db:Db=sql):Promise<ArchiveSnapshot|null>{
   const capture=await storedMaterial(db,articleId);if(!capture)return null;

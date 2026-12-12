@@ -1,15 +1,50 @@
-import { useState } from "react";
-import { useRevalidator } from "react-router";
+import { useEffect, useRef, useState } from "react";
+import { useOutletContext } from "react-router";
 import { Button } from "./ui";
+
+// A failed comparison must not replace the editor with a route error boundary.
+export function useAdminRecord<T>(initial: T, path: string) {
+  const { expireSession } = useOutletContext<{ expireSession: () => void }>();
+  const [fresh, setFresh] = useState<{ initial: T; value: T }>();
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), [initial, path]);
+  async function reload() {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    const response = await fetch(path, {
+      cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]),
+    });
+    if (controller.signal.aborted) return;
+    if (response.status === 401) return expireSession();
+    if (!response.ok) throw new Error("无法读取已保存的内容");
+    const value = await response.json() as T;
+    if (!controller.signal.aborted) setFresh({ initial, value });
+  }
+  return { record: fresh && fresh.initial === initial ? fresh.value : initial, reload };
+}
 
 // The parent is keyed by record ID. Revalidation may change the version without changing
 // any editable fields (e.g. pausing a source). Keep only edits, never a stale copy of the row.
 export function useAdminDraft<T extends Record<string, string | number | boolean>>(
-  saved: T, labels: Record<keyof T, string>, options?: Partial<Record<keyof T, Record<string, string>>>
+  reload: () => Promise<void>, saved: T, labels: Record<keyof T, string>, options?: Partial<Record<keyof T, Record<string, string>>>
 ) {
   const [edits, setEdits] = useState<Partial<{ [K in keyof T]: { before: T[K]; value: T[K] } }>>({});
   const [failed, setFailed] = useState(false);
-  const revalidator = useRevalidator();
+  const [checking, setChecking] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
+  async function compare() {
+    setChecking(true);
+    setUnavailable(false);
+    try {
+      await reload();
+      setFailed(false);
+    } catch {
+      setUnavailable(true);
+    } finally {
+      setChecking(false);
+    }
+  }
   const draft = { ...saved };
   const keys = Object.keys(saved) as Array<keyof T>;
   const conflicts: Array<keyof T> = [];
@@ -61,8 +96,9 @@ export function useAdminDraft<T extends Record<string, string | number | boolean
     </div>
   ) : failed ? (
     <div role="status" className="my-2 text-sm">输入已保留。请核对已保存的内容后再试。
-      <Button tone="ghost" busy={revalidator.state !== "idle"} onClick={() => void revalidator.revalidate()}>重新载入核对</Button>
+      {unavailable && <span>核对失败，稍后可重试。</span>}
+      <Button type="button" tone="ghost" busy={checking} onClick={compare}>重新载入核对</Button>
     </div>
   ) : null;
-  return { draft, dirty, update, reset, conflict, notice, failed: () => setFailed(true) };
+  return { draft, dirty, update, reset, conflict: conflict || checking, notice, failed: () => { setUnavailable(false); setFailed(true); } };
 }

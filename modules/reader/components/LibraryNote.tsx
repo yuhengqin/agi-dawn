@@ -31,7 +31,7 @@ export default function LibraryNote({articleId,snippet,updatedAt,returnSearch,hi
     if(!open)return;
     const abort=new AbortController();
     setNote(null);setError(false);
-    ownerRequest<{state:ReaderState;note:ReaderNote}>('/api/admin/reader/articles/'+articleId,'GET',undefined,{signal:abort.signal})
+    ownerRequest<{state:ReaderState;note:ReaderNote}>('/api/admin/reader/articles/'+articleId+'?view=personal','GET',undefined,{signal:abort.signal})
       .then(value=>{if(!abort.signal.aborted)setNote(value.note);})
       .catch(err=>{
         if(abort.signal.aborted)return;

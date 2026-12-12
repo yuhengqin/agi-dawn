@@ -1,7 +1,8 @@
 import { ADMIN, SITE } from "@agidawn/site";
 import { useId, useRef, useState } from "react";
 import type { Route } from "./+types/settings";
-import type { AdminSettings } from "@agidawn/contracts/admin";
+import { useAdminRecord, useAdminDraft } from "../../features/admin/draft";
+import type { BudgetUpdate, AdminSettings } from "@agidawn/contracts/admin";
 import { adminGet } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
 import { num } from "../../features/admin/format";
@@ -49,10 +50,12 @@ function QrSlot({ slot, label, src }: { slot: "wechatQr" | "feishuQr"; label: st
   );
 }
 
-function BudgetRow({ b }: { b: AdminSettings["budgets"][number] }) {
+function BudgetRow({ b, reload }: { reload: () => Promise<void>; b: AdminSettings["budgets"][number] }) {
   const { run, pending } = useAdminAction();
   const id = useId();
-  const [v, setV] = useState({ perMinute: String(b.per_minute), perHour: String(b.per_hour), perDay: String(b.per_day) });
+  const {draft: v, update: setV, failed, conflict, notice} = useAdminDraft(reload,
+    { perMinute: String(b.per_minute), perHour: String(b.per_hour), perDay: String(b.per_day) },
+    { perMinute: "每分钟", perHour: "每小时", perDay: "每天" });
   const [open, setOpen] = useState(false);
   const windows = [
     { key: "perMinute", label: "每分钟", before: b.per_minute },
@@ -64,7 +67,7 @@ function BudgetRow({ b }: { b: AdminSettings["budgets"][number] }) {
   const changes = windows.filter(({ key, before }) => isValid(v[key]) && Number(v[key]) !== before);
   const stopsService = changes.some(({ key, before }) => before !== 0 && Number(v[key]) === 0);
   return (
-    <tr className="border-b border-line/70 last:border-0">
+    <><tr className="border-b border-line/70 last:border-0">
       <td className="px-3 py-2 font-mono text-[12.5px]">{b.service}</td>
       {windows.map(({ key, label }) => {
         const invalid = !isValid(v[key]);
@@ -78,7 +81,7 @@ function BudgetRow({ b }: { b: AdminSettings["budgets"][number] }) {
       })}
       <td className="num px-3 py-2 text-right text-ink-3">{num(b.used_hour)} / {num(b.used_day)}</td>
       <td className="px-3 py-2 text-right">
-        <Button size="sm" tone="primary" disabled={!valid || changes.length === 0} onClick={event => { event.currentTarget.focus({ preventScroll: true }); setOpen(true); }}>保存</Button>
+        <Button size="sm" tone="primary" disabled={conflict || !valid || changes.length === 0} onClick={event => { event.currentTarget.focus({ preventScroll: true }); setOpen(true); }}>保存</Button>
         <ReasonDialog
           open={open}
           className="text-right text-[13px]"
@@ -87,14 +90,23 @@ function BudgetRow({ b }: { b: AdminSettings["budgets"][number] }) {
           confirmLabel="保存"
           busy={pending === "budget"}
           onClose={() => setOpen(false)}
-          onSubmit={async (reason) => valid && (await run("PUT", `/api/admin/budgets/${encodeURIComponent(b.service)}`, { perMinute: Number(v.perMinute), perHour: Number(v.perHour), perDay: Number(v.perDay), reason }, { label: "budget", success: "上限已更新" })) !== null}
+          onSubmit={async reason => {
+            if (!valid || conflict) return false;
+            const body: BudgetUpdate = { version: b.updated_at, perMinute: Number(v.perMinute),
+              perHour: Number(v.perHour), perDay: Number(v.perDay), reason };
+            const result = await run("PUT", `/api/admin/budgets/${encodeURIComponent(b.service)}`, body,
+              { label: "budget", success: "上限已更新" });
+            if (result === null) failed();
+            return result !== null;
+          }}
         />
       </td>
-    </tr>
+    </tr>{notice && <tr><td className="px-3" colSpan={6}>{notice}</td></tr>}</>
   );
 }
 
-export default function SettingsAdmin({ loaderData: s }: Route.ComponentProps) {
+export default function SettingsAdmin({ loaderData }: Route.ComponentProps) {
+  const {record: s, reload} = useAdminRecord(loaderData, "/api/admin/settings");
   return (
     <AdminPage title="设置" subtitle="不改代码即可替换的运营设置。每次修改都写入审计记录。">
       <Card title="联系二维码">
@@ -117,7 +129,7 @@ export default function SettingsAdmin({ loaderData: s }: Route.ComponentProps) {
                 <th />
               </tr>
             </thead>
-            <tbody>{s.budgets.map((b) => <BudgetRow key={`${b.service}-${b.updated_at}`} b={b} />)}</tbody>
+            <tbody>{s.budgets.map((b) => <BudgetRow key={b.service} reload={reload} b={b} />)}</tbody>
           </table>
         </div>
       </Card>

@@ -1,5 +1,6 @@
 import {useId,useLayoutEffect,useRef,useState} from 'react';
 import {useOutletContext} from 'react-router';
+import {onDownloadDeparture} from "./download-departure.ts";
 import {ownerDownload,OwnerRequestError} from '../client.ts';
 import type {ReaderLibrary} from '../contracts.ts';
 
@@ -16,10 +17,7 @@ export default function NoteBatchExport({ids,result,blocked,onBusy}:{ids:string[
   },[key,result,blocked,onBusy]);
   useLayoutEffect(()=>{
     const cancel=()=>{invalidate();setRunning(false);onBusy(false);};
-    // Native logout keeps this document alive until its POST redirect arrives.
-    const logout=(event:SubmitEvent)=>{const form=event.target;if(form instanceof HTMLFormElement&&form.method.toLowerCase()==='post'&&new URL(form.action).origin===location.origin&&new URL(form.action).pathname==='/api/auth/logout'){departing.current=true;setLeaving(true);cancel();}};
-    document.addEventListener('submit',logout,true);window.addEventListener('pagehide',cancel);
-    return()=>{document.removeEventListener('submit',logout,true);window.removeEventListener('pagehide',cancel);};
+    return onDownloadDeparture(cancel, () => { departing.current=true; setLeaving(true); });
   },[onBusy]);
   const download=async()=>{
     if(blocked||departing.current||pending.current||!ids.length)return;

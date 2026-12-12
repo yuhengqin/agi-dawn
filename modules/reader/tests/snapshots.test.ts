@@ -30,7 +30,9 @@ test("snapshot captures and archive jobs commit with their exact material",async
   assert.equal(revised.find(row=>row.id===original.id)!.data.bodyHtml,input.bodyHtml,"old versions are immutable");
   const history=await listSnapshots(original.article_id);
   assert.deepEqual(history.map(snapshot=>snapshot.id),revised.map(row=>row.id).reverse());
-  assert.deepEqual(history,await Promise.all(history.map(snapshot=>readSnapshot(snapshot.id))));
+  assert.equal(history[0]!.title,input.title);
+  assert.ok(history.every(snapshot=>!("bodyHtml" in snapshot)));
+  assert.equal((await readSnapshot(original.id))!.bodyHtml,input.bodyHtml);
   await assert.rejects(sql.begin(async tx=>{
     await upsertMaterial({...input,url:"https://example.com/rolled-back",title:"Rolled back"},tx);
     throw new Error("intentional rollback");

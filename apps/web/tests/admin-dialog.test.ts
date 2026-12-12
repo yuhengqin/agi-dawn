@@ -51,6 +51,7 @@ test("changing visibility keeps corrections, uses the new version and requires c
   let version=1,title="原题",conflict=false;
   const commands:unknown[]=[];
   const web=await startWebServer(fakeApi(async(url,res,req)=>{
+    if(url.pathname==="/api/admin/content/art"&&conflict&&version===4){version++;res.statusCode=503;return {};}
     if(url.pathname==="/api/admin/content/art")return {article:{id:"art",title:"原题",source_id:"demo",body_issues:[],body_status:"ok",processing_state:"new"},
       publication:{title,summary:"摘要",tags:[],visibility:version===1?"public":"summary-only"},override:{version}};
     if(url.pathname.endsWith("/visibility")){version++;return {ok:true};}
@@ -72,6 +73,9 @@ test("changing visibility keeps corrections, uses the new version and requires c
     await save.click();await expect(save).toBeDisabled();await expect(page.getByLabel("修正原因")).toHaveValue("");
     assert.deepEqual(commands,[{version:2,reason:"核实原题",fields:{title:"校正标题"}}]);
     conflict=true;await field.fill("第二稿");await page.getByLabel("修正原因").fill("再核实");await save.click();
+    await page.getByRole("button",{name:"重新载入核对"}).click();
+    await expect(page.getByText(/核对失败/)).toBeVisible();
+    await expect(field).toHaveValue("第二稿");
     await page.getByRole("button",{name:"重新载入核对"}).click();
     await expect(page.getByText(/标题（已保存）/)).toContainText("他人修改");
     await expect(field).toHaveValue("第二稿");await expect(save).toBeDisabled();
@@ -302,7 +306,7 @@ for (const engine of [chromium, webkit]) test(`reason dialog contains focus and 
     await expect.poll(() => commands.length).toBe(1);
     await expect(save).toBeDisabled();
     await expect(dialog).toBeVisible();
-    assert.deepEqual(commands[0], { perMinute: 20, perHour: 100, perDay: 1000, reason: "核实后调整预算" });
+    assert.deepEqual(commands[0], { perMinute: 20, perHour: 100, perDay: 1000, version: settings.budgets[0]!.updated_at, reason: "核实后调整预算" });
     release!();
     await expect(save).toBeEnabled();
     await expect(dialog).toBeVisible();

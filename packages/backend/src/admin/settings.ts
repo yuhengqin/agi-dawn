@@ -9,7 +9,8 @@ import { config } from "../config.ts";
 import { sql } from "../db.ts";
 import { sha256 } from "../lib/ids.ts";
 import { loadContact, type ContactSettings } from "../site/contact.ts";
-import { audit } from "../audit.ts";
+import { z } from "zod";
+import { audit, Conflict } from "../audit.ts";
 
 const MAX_QR_BYTES = 2 * 1024 * 1024;
 
@@ -46,14 +47,25 @@ export async function listBudgets(): Promise<BeforeJson<AdminBudget>[]> {
     FROM budgets b ORDER BY b.service`;
 }
 
-export async function updateBudget(service: string, input: { perMinute: number; perHour: number; perDay: number; reason: string }, actor: string) {
-  if (!input.reason?.trim()) throw new Error("reason is required");
-  for (const v of [input.perMinute, input.perHour, input.perDay]) if (!Number.isInteger(v) || v < 0) throw new Error("budgets are non-negative integers (0 stops the service)");
-  const [before] = await sql`SELECT per_minute, per_hour, per_day FROM budgets WHERE service = ${service}`;
-  const [after] = await sql`
-    INSERT INTO budgets (service, per_minute, per_hour, per_day, note) VALUES (${service}, ${input.perMinute}, ${input.perHour}, ${input.perDay}, ${input.reason})
-    ON CONFLICT (service) DO UPDATE SET per_minute = EXCLUDED.per_minute, per_hour = EXCLUDED.per_hour, per_day = EXCLUDED.per_day, note = EXCLUDED.note, updated_at = now()
-    RETURNING service, per_minute, per_hour, per_day`;
-  await audit(actor, "budget.update", `budget:${service}`, input.reason, before ?? null, after);
-  return after;
+const limit = z.number().int().min(0).max(2147483647);
+const budgetUpdate = z.object({
+  version: z.iso.datetime(), perMinute: limit, perHour: limit, perDay: limit,
+  reason: z.string().trim().min(1).max(2000),
+}).strict();
+
+export async function updateBudget(service: string, raw: unknown, actor: string) {
+  const input = budgetUpdate.parse(raw);
+  return sql.begin(async tx => {
+    const [before] = await tx`SELECT per_minute, per_hour, per_day, updated_at FROM budgets
+      WHERE service = ${service} FOR UPDATE`;
+    if (!before || before.updated_at.toISOString() !== input.version) {
+      throw new Conflict("预算已变化，请关闭对话框并重新载入核对");
+    }
+    const [after] = await tx`UPDATE budgets SET per_minute = ${input.perMinute}, per_hour = ${input.perHour},
+      per_day = ${input.perDay}, note = ${input.reason},
+      updated_at = greatest(clock_timestamp(), updated_at + interval '1 millisecond')
+      WHERE service = ${service} RETURNING service, per_minute, per_hour, per_day, updated_at`;
+    await audit(actor, "budget.update", `budget:${service}`, input.reason, before, after, { db: tx });
+    return after;
+  });
 }

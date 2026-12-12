@@ -261,6 +261,16 @@ export interface AdminBudget {
   used_hour: number;
 }
 
+export const ADMIN_SESSION_ENDED = "admin-session-ended";
+
+export interface BudgetUpdate {
+  version: Timestamp;
+  perMinute: number;
+  perHour: number;
+  perDay: number;
+  reason: string;
+}
+
 export interface AdminSettings {
   contact: { wechatQr: string | null; feishuQr: string | null };
   budgets: AdminBudget[];

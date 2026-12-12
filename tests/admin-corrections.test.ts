@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { sql, closeDb } from "@agidawn/backend/db";
 import { createSource, updateSource } from "@agidawn/backend/admin/sources";
+import { updateBudget } from "@agidawn/backend/admin/settings";
 import { rerun } from "@agidawn/backend/admin/content";
 import { overrideFields, setSeoIndexed, setVisibility } from "@agidawn/backend/operations/editorial";
 import { upsertMaterial } from "@agidawn/backend/content/materials";
@@ -72,6 +73,13 @@ test("content corrections, public projection and audit either commit together or
     BEGIN IF NEW.actor = 'test-refuse-audit' THEN RAISE EXCEPTION 'audit unavailable'; END IF; RETURN NEW; END $$`);
   await sql.unsafe("CREATE TRIGGER refuse_admin_audit BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION refuse_admin_audit()");
   try {
+    const [before] = await sql`SELECT * FROM budgets WHERE service='jina'`;
+    const input = { perMinute: 0, perHour: 100, perDay: 200, reason: "暂停", version: before!.updated_at.toISOString() };
+    await assert.rejects(updateBudget("jina", input, "test-refuse-audit"), /audit unavailable/);
+    assert.deepEqual((await sql`SELECT * FROM budgets WHERE service='jina'`)[0], before);
+    await updateBudget("jina", input, "test");
+    await assert.rejects(updateBudget("jina", { ...input, perMinute: 10, perDay: 300 }, "test"), { code: "conflict" });
+    assert.equal((await sql`SELECT per_minute FROM budgets WHERE service='jina'`)[0]!.per_minute, 0);
     for (const write of [
       () => overrideFields(id, { fields: { title: "更正标题" }, version: 0, reason: "校正" }, "test-refuse-audit"),
       () => setVisibility(id, { visibility: "withdrawn", version: 0, reason: "校正" }, "test-refuse-audit"),

@@ -1361,3 +1361,67 @@ test('private library expands formatted whole notes inline, handles 401 expiry a
     await expect(page.getByText('Library note article',{exact:true})).toHaveCount(0);
   }finally{await browser.close();await web?.stop();}
 });
+
+test("private article reuses its loader, discards downloads during logout and unmounts on a write 401", async () => {
+  const browser = await chromium.launch();
+  const base = "/api/admin/reader/articles/session";
+  const file = Promise.withResolvers<void>(), logout = Promise.withResolvers<void>();
+  let articleReads = 0, downloads = 0, expired = false;
+  const web = await startWebServer(fakeApi(async (url, res) => {
+    if (url.pathname === "/api/site/categories") return {items: []};
+    if (url.pathname === "/api/site/topics") return {topics: []};
+    if (expired) { res.statusCode = 401; return {}; }
+    if (url.pathname === "/api/admin/me") return {name: "Owner", csrf: "test"};
+    if (url.pathname === base + "/snapshots") return {items: []};
+    if (url.pathname === base) {
+      articleReads++;
+      return {article: {id: "session", title: "Private fixture", classificationVersion: 0, category: null, topicSlugs: []},
+        state: {starred: false, status: "to-read", version: 0}, note: {text: "private note", version: 1}, currentSnapshot: null};
+    }
+    if (url.pathname === base + "/note.md") {
+      await file.promise;
+      res.setHeader("Content-Type", "text/markdown");
+      res.end("private note");
+    }
+    if (url.pathname === "/api/auth/logout") {
+      await logout.promise;
+      res.statusCode = 204;
+      res.end();
+    }
+    if (url.pathname === base + "/state") { expired = true; res.statusCode = 401; return {}; }
+  }));
+  try {
+    const context = await browser.newContext();
+    await context.addCookies([{name: "testowner", value: "1", url: web.origin}]);
+    const page = await context.newPage();
+    const url = web.origin + "/admin/reader/articles/session";
+    await visit(page, url);
+    const download = page.getByRole("button", {name: "导出整篇笔记 Markdown", exact: true});
+    await expect(download).toBeEnabled();
+    assert.equal(articleReads, 1);
+    page.on("download", () => downloads++);
+    const requested = page.waitForRequest("**/session/note.md");
+    await download.click();
+    await requested;
+    const submitted = page.waitForRequest("**/api/auth/logout");
+    await page.evaluate(() => document.querySelector<HTMLFormElement>('form[action="/api/auth/logout"]')!.requestSubmit());
+    await submitted;
+    const received = page.waitForResponse("**/session/note.md");
+    file.resolve();
+    await (await received).finished();
+    // Locator actions wait for the outstanding native navigation, which must remain pending.
+    await page.waitForTimeout(500);
+    assert.equal(downloads, 0);
+    const done = page.waitForResponse("**/api/auth/logout");
+    logout.resolve();
+    await done;
+    assert.equal(downloads, 0);
+    await visit(page, url);
+    await page.getByRole("button", {name: "收藏文章", exact: true}).click();
+    await expect(page).toHaveURL(u => u.pathname === "/admin/login");
+    await expect(page.getByText("Private fixture")).toHaveCount(0);
+  } finally {
+    file.resolve(); logout.resolve();
+    await browser.close(); await web.stop();
+  }
+});

@@ -25,12 +25,14 @@ export async function contentChain(id:string){
     a.body_status,a.processing_state,a.processing_error,a.body_refresh_requested_at,s.name AS source_name,s.kind AS source_kind,s.site_fulltext
     FROM articles a JOIN sources s ON s.id=a.source_id WHERE a.id=${id}`;
   if(!article)return null;
-  const [discoveries,revisions,publication,overrides,history]=await Promise.all([
+  const [discoveries,revisions,[decision],history]=await Promise.all([
     sql`SELECT source_id,via,discovered_at FROM article_discoveries WHERE article_id=${id} ORDER BY discovered_at`,
     sql`SELECT revision,title,content_hash,created_at FROM article_revisions WHERE article_id=${id} ORDER BY revision DESC LIMIT 10`,
-    sql`SELECT * FROM publications WHERE article_id=${id}`,
-    sql`SELECT fields,visibility,reason,version,updated_by,updated_at FROM editorial_overrides WHERE article_id=${id}`,
+    sql`SELECT to_jsonb(p) AS publication, to_jsonb(o) - 'article_id' AS override
+        FROM articles a LEFT JOIN publications p ON p.article_id=a.id
+        LEFT JOIN (SELECT article_id,fields,visibility,reason,version,updated_by,updated_at FROM editorial_overrides) o
+          ON o.article_id=a.id WHERE a.id=${id}`,
     auditHistory("content:"+id),
   ]);
-  return {article,discoveries,revisions,publication:publication[0]??null,override:overrides[0]??null,history};
+  return {article,discoveries,revisions,publication:decision?.publication??null,override:decision?.override??null,history};
 }

@@ -71,6 +71,8 @@ export interface ArchiveSnapshot {
   sourceId: string; sourceName: string; bodyHtml: string; quality: "ready" | "partial"; issues: BodyIssue[];
   createdAt: string; completedAt: string | null; formatVersion: number; status: "pending" | "partial" | "complete";
 }
+export type SnapshotSummary = Pick<ArchiveSnapshot, "id" | "bodyRevision" | "title" | "status" | "createdAt">;
+export type PersonalReading = {state: ReaderState; note: ReaderNote};
 export interface ArchiveManifest {
   formatVersion: number; snapshotId: string; articleId: string; bodyRevision: number; representationHash: string;
   savedAt: string; source: { id: string; name: string }; originalUrl: string; quality: ArchiveSnapshot["quality"];

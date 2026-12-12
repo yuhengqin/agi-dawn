@@ -1,11 +1,11 @@
 import { ADMIN, SITE } from "@agidawn/site";
 import { useCallback, useEffect, useState } from "react";
-import { Form, Link } from "react-router";
+import { Form, Link, useLocation } from "react-router";
 import type { Route } from "./+types/feedback";
 import type { AdminFeedback, AdminFeedbackRow } from "@agidawn/contracts/admin";
 import { adminGet } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
-import { useAdminDraft } from "../../features/admin/draft";
+import { useAdminDraft, useAdminRecord } from "../../features/admin/draft";
 import { bj } from "../../features/admin/format";
 import { FEEDBACK_STATUS } from "../../features/admin/labels";
 import { AdminPage, Badge, Button, Card, Empty, FilterChips, Input, Pager, ReasonDialog, Select, Textarea, Time, useAdminFilters } from "../../features/admin/ui";
@@ -22,13 +22,14 @@ const TONE: Record<string, "accent" | "warn" | "ok" | "muted"> = { new: "accent"
 
 type Baseline = Pick<AdminFeedbackRow, "id" | "status" | "note" | "updated_at">;
 
-function FeedbackCard({ row, baseline, track }: {
+function FeedbackCard({ row, baseline, track, reload }: {
+  reload: () => Promise<void>;
   row?: AdminFeedbackRow;
   baseline: Baseline;
   track: (baseline: Baseline, dirty: boolean) => void;
 }) {
   const { run, pending, busy } = useAdminAction();
-  const { draft, dirty, update, reset, conflict, notice, failed } = useAdminDraft(
+  const { draft, dirty, update, reset, conflict, notice, failed } = useAdminDraft(reload,
     { status: baseline.status, note: baseline.note ?? "" }, { status: "处理状态", note: "处理备注" }, { status: FEEDBACK_STATUS }
   );
   useEffect(() => { track(baseline, dirty); }, [baseline, dirty, track]);
@@ -123,7 +124,8 @@ function FeedbackCard({ row, baseline, track }: {
 }
 
 export default function FeedbackAdmin({ loaderData }: Route.ComponentProps) {
-  const { rows, counts, bans, page } = loaderData;
+  const {record, reload} = useAdminRecord(loaderData, "/api/admin/feedback" + useLocation().search);
+  const { rows, counts, bans, page } = record;
   const { sp, formKey, filtering } = useAdminFilters();
   const { run } = useAdminAction();
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
@@ -152,7 +154,7 @@ export default function FeedbackAdmin({ loaderData }: Route.ComponentProps) {
         </Form>
       </div>
       <div className="space-y-3">
-        {editors.map(item => <FeedbackCard key={item.id} baseline={item} row={byId.get(item.id)} track={track} />)}
+        {editors.map(item => <FeedbackCard reload={reload} key={item.id} baseline={item} row={byId.get(item.id)} track={track} />)}
         {!rows.length && <Card><Empty>没有符合条件的反馈</Empty></Card>}
       </div>
       <Pager page={page} hasMore={rows.length === 50} />
