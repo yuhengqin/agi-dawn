@@ -444,3 +444,26 @@ test('reading time follows the current translation in the list, detail and relat
   await sql`UPDATE reader_translations SET source_html='<p>Earlier version</p>' WHERE article_id=${articleId}`;
   assert.deepEqual(await times(),[1,1,1,1]);
 });
+
+test('citation evidence uses original anchors only and never guesses a missing translated duplicate',async()=>{
+  const destination=input(),unrelated=input();
+  const target=await upsertMaterial(destination),other=await upsertMaterial(unrelated);
+  const anchor=(url:string,text:string)=>'<a href="'+url+'">'+text+'</a>';
+  const from=await upsertMaterial(input('<p>First '+anchor(destination.url,'study')+' and '+anchor(destination.url,'again')+'</p>'));
+  const translated='<p>'+anchor(unrelated.url,'新增链接')+anchor(destination.url,'研究')+anchor(destination.url,'再次提及')+'</p>';
+  await sql`UPDATE reader_translations SET status='translated',body_html=${translated},complete=true WHERE article_id=${from.articleId}`;
+  const initial=await detail(from.articleId);
+  assert.equal(initial.body.language,'translation');
+  assert.deepEqual(initial.references.outgoing.map((row:{id:string})=>row.id),[target.articleId]);
+  assert.deepEqual((await detail(other.articleId)).references.incoming,[]);
+  const base='/api/site/items/'+from.articleId+'/references/';
+  assert.equal((await app.inject(base+other.articleId)).statusCode,404);
+  const evidence=(await app.inject(base+target.articleId)).json().contexts;
+  assert.deepEqual(evidence.map((row:{anchor:string})=>row.anchor),['study','again']);
+  const indices=(positions:Record<string,number>)=>evidence.map((row:{key:string})=>positions[row.key]);
+  assert.deepEqual(indices(initial.references.positions),[1,2]);
+  await sql`UPDATE reader_translations SET body_html=${'<p>'+anchor(destination.url,'只剩一处')+'</p>'} WHERE article_id=${from.articleId}`;
+  assert.deepEqual((await detail(from.articleId)).references.positions,{});
+  await sql`UPDATE reader_translations SET source_html='<p>Earlier version</p>' WHERE article_id=${from.articleId}`;
+  assert.deepEqual(indices((await detail(from.articleId)).references.positions),[0,1]);
+});

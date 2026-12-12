@@ -30,24 +30,96 @@ test('continued reading follows public links in both directions and never expose
   const {articleId:citing}=await save(a,'https://example.org/'+tag(),'Citing article',
     '<p>See <a href="'+address+'?utm_source=source#details">a study</a>.</p>');
   for(let i=0;i<4;i++)await save(a,'https://example.org/'+tag(),'More recent '+i,'<p>Other work.</p>');
-  const related=async(id:string)=>(await detail(id)).json().related as {id:string;relation:{kind:string}}[];
-  assert.equal((await related(citing))[0]?.id,linked);
-  assert.equal((await related(citing))[0]?.relation.kind,'references');
-  assert.equal((await related(linked))[0]?.relation.kind,'referenced-by');
-  assert.equal((await related(citing))[1]?.relation.kind,'source');
-  assert.doesNotMatch((await detail(linked)).body,/identity_key|link_index|utm_source/);
+  const refs=async(id:string)=>(await detail(id)).json().references;
+  const evidence=()=>app.inject('/api/site/items/'+citing+'/references/'+linked);
+  assert.equal((await refs(citing)).outgoing[0]?.id,linked);
+  assert.equal((await refs(linked)).incoming[0]?.id,citing);
+  const {related}= (await detail(citing)).json();
+  assert.equal(related.length,3);
+  assert.ok(related.every((item:{relation:{kind:string}})=>item.relation.kind==='source'));
+  assert.doesNotMatch((await detail(linked)).body,/identity_key|link_index|utm_source|a study/);
+  const response=await evidence();
+  assert.equal(response.headers['cache-control'],'no-store');
+  const context=response.json().contexts[0];
+  assert.deepEqual(context,{key:context.key,before:'See ',anchor:'a study',after:'.',fragment:'#details'});
+  assert.equal((await refs(citing)).positions[context.key],0);
   await sql`UPDATE sources SET site_fulltext=false WHERE id=${a}`;
-  assert.ok(!(await related(citing)).some(item=>item.id===linked));
-  assert.ok(!(await related(linked)).some(item=>item.id===citing));
+  assert.deepEqual((await refs(citing)).outgoing,[]);
+  assert.deepEqual((await refs(linked)).incoming,[]);
+  assert.equal((await evidence()).statusCode,404);
   await sql`UPDATE sources SET site_fulltext=true WHERE id=${a}`;
   await sql`UPDATE publication_reading SET link_index=NULL WHERE article_id=${citing}`;
-  assert.equal((await related(linked)).length,0);
+  assert.equal((await refs(linked)).incoming[0]?.id,citing,'read legacy rows without writing a new index');
   await refreshPublishedReading(sql.options.database);
-  assert.equal((await related(linked))[0]?.id,citing);
+  assert.equal((await refs(linked)).incoming[0]?.id,citing);
   await sql`UPDATE articles SET body_html='<p>Without links.</p>' WHERE id=${citing}`;
-  assert.equal((await related(linked)).length,0,'an obsolete projection must not be used for a backlink');
+  assert.deepEqual((await refs(linked)).incoming,[],'an obsolete projection must not be used for a backlink');
+  assert.equal((await evidence()).statusCode,404);
+  await sql`UPDATE articles SET body_html=${'<p>See <a href="'+address+'">revised</a></p>'} WHERE id=${citing}`;
+  assert.notEqual((await evidence()).json().contexts[0].key,context.key);
   await setVisibility(linked,{visibility:'withdrawn',version:0,reason:'withdrawn for test'},'test');
-  assert.ok(!(await related(citing)).some(item=>item.id===linked));
+  assert.deepEqual((await refs(citing)).outgoing,[]);
+  assert.equal((await evidence()).statusCode,404);
+});
+
+test('citations preserve both directions, fragment identity, repeated occurrences and image-only links beyond recommendation limits',async()=>{
+  const root='https://example.org/'+tag()+'/';
+  const save=async(path:string,html:string,section=false)=>(await upsertMaterial({sourceId:source,url:root+path,
+    identityKey:section?'url:'+root+path:undefined,title:path,bodyHtml:html,bodyText:path,via:'fetch',bodyStatus:'ok'})).articleId;
+  const link=(path:string)=>'<a href="'+root+path+'">study</a>';
+  const first=await save('main','<p>'+['a','b','c','d','report#one'].map(link).join(' ')+'</p>');
+  const others:string[]=[];
+  for(const path of ['a','b','c','d'])others.push(await save(path,'<p>'+link('main')+'</p>'));
+  const one=await save('report#one','<p>Report 1</p>',true);
+  await save('report#two','<p>Report 2</p>',true);
+  const cards=['main/','main'].map(path=>'<figure><a href="'+root+path+'"><img src="https://example.org/card.jpg" alt=""></a><p>'+link(path)+'</p></figure>');
+  const many=await save('long',Array.from({length:515},(_,n)=>link('uncollected'+n)).join(' ')+cards.join('')+
+    '<p>'+link('main#x')+' and '+link('main#y')+'</p><figure><a href="'+root+'main"><img src="https://example.org/chart.jpg" alt="Chart"></a></figure>'+
+    '<pre>'+link('main')+'</pre>');
+  const item=(await detail(first)).json();
+  const ids=(items:{id:string}[])=>items.map(row=>row.id).sort();
+  assert.deepEqual(ids(item.references.outgoing),[...others,one].sort());
+  assert.deepEqual(ids(item.references.incoming),[...others,many].sort());
+  assert.deepEqual(item.related.filter((entry:{id:string})=>[...others,many,one].includes(entry.id)),[]);
+  const contexts=(await app.inject('/api/site/items/'+many+'/references/'+first)).json().contexts;
+  assert.deepEqual(contexts.map((c:{anchor:string})=>c.anchor),['study','study','study','study','Chart']);
+  assert.deepEqual(contexts.map((c:{fragment:string})=>c.fragment),['','','#x','#y','']);
+  const {positions}=(await detail(many)).json().references;
+  assert.deepEqual(contexts.map((c:{key:string})=>positions[c.key]),[516,518,519,520,521]);
+  await sql`UPDATE publication_reading SET link_index=link_index-'bodyRevision'-'rowVersion'
+    ||jsonb_build_object('targets',(SELECT jsonb_agg(value) FROM jsonb_array_elements(link_index->'targets')
+      WITH ORDINALITY AS t(value,i) WHERE i<=512)) WHERE article_id=${many}`;
+  assert.ok(ids((await detail(first)).json().references.incoming).includes(many));
+});
+
+test('discussion leads require visible common destinations or a distinctive unlinked title in public original prose',async()=>{
+  const root='https://example.org/'+tag()+'/';
+  const save=async(path:string,title:string,html:string)=>(await upsertMaterial({sourceId:source,url:root+path,
+    title,bodyHtml:html,bodyText:title,via:'fetch',bodyStatus:'ok'})).articleId;
+  const title='A distinctive and testable method for building '+tag();
+  const cited=await save('study','A study','<p>Study.</p>');
+  const cite='<a href="'+root+'study">the study</a>';
+  const first=await save('first',title,'<p>We discuss '+cite+'.</p>');
+  const second=await save('other','Related','<p>Compare '+cite+'.</p>');
+  const mention=await save('mention','Mentions','<p>See '+title+' for context.</p>');
+  await save('invalid','Unrelated','<p><a href="https://elsewhere.example/">'+title+'</a></p><pre>'+title+'</pre>');
+  const direct=await save('direct','Real link','<p><a href="'+root+'first">here</a> and '+cite+'</p>');
+  const leads=async()=>{
+    const res=await app.inject('/api/site/items/'+first+'/discussions');
+    assert.equal(res.headers['cache-control'],'no-store');
+    assert.equal(res.statusCode,200);
+    return res.json().items;
+  };
+  const rows=await leads();
+  assert.equal(rows.length,2);
+  assert.equal(rows[0].article.id,mention);assert.equal(rows[0].title,title);
+  assert.equal(rows[1].article.id,second);assert.equal(rows[1].target.id,cited);
+  assert.equal(rows[1].here.before,'We discuss ');assert.equal(rows[1].there.before,'Compare ');
+  assert.equal((await detail(first)).json().references.incoming[0].id,direct);
+  await setVisibility(cited,{visibility:'withdrawn',version:0,reason:'withdrawn'},'test');
+  assert.equal((await leads()).length,1);
+  await setVisibility(mention,{visibility:'summary-only',version:0,reason:'limited'},'test');
+  assert.deepEqual(await leads(),[]);
 });
 
 test('different topic aliases connect across publishers, without exposing internal tags or inventing agreement',async()=>{

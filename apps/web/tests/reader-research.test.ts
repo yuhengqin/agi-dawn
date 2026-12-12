@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {chromium,expect} from './browser.ts';
-import {fakeApi,startWebServer,visit} from './web-server.ts';
+import {fakeApi,itemDetail,startWebServer,visit} from './web-server.ts';
 import type {ResearchHit,ResearchQuestion,ResearchRef} from '../../../modules/reader/contracts.ts';
 
 const root='/api/admin/reader',base=root+'/questions';
@@ -100,5 +100,43 @@ test('private research keeps citations across tabs, resolves stale drafts and cl
     authenticated=false;await button('刷新列表').click();
     await expect(page.getByRole('searchbox',{name:'研究问题'})).toHaveCount(0);
     await expect(page.getByText('核对后保存')).toHaveCount(0);
+  }finally{await browser.close();await web.stop();}
+});
+
+test('only the owner can continue from an article title or selection into scoped private research',async()=>{
+  const source=itemDetail({id:'study',title:'A study of long tasks',bodyHtml:'<p>Check the original observation.</p>'});
+  const queries:unknown[]=[];
+  const web=await startWebServer(fakeApi(async(url,res,req)=>{
+    if(url.pathname==='/api/site/items/study')return source;
+    if(!url.pathname.startsWith('/api/admin/'))return;
+    if(!req.headers.cookie?.includes('testowner=1')){res.statusCode=401;return {};}
+    if(url.pathname==='/api/admin/me')return {name:'Owner',csrf:'fixture'};
+    if(url.pathname===root+'/articles/study')return {state:{starred:false,status:'to-read',version:0},note:{text:'',version:0}};
+    if(url.pathname===root+'/articles/study/annotations')return {items:[]};
+    if(url.pathname!==root+'/research')return;
+    if(req.method==='GET')return {questions:[],recent:[{articleId:source.id,title:source.title,source:'Fixture',discoveredAt:stamp}],local:true,answers:false};
+    assert.equal(req.headers['x-csrf-token'],'fixture');
+    let raw='';for await(const chunk of req)raw+=chunk;
+    queries.push(JSON.parse(raw));
+    return {items:[hit],model:'local',indexed:1,total:1};
+  }));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage({viewport:{width:1280,height:820}});
+    const article=web.origin+'/items/study',notes=page.getByRole('link',{name:'查找相关笔记'});
+    await visit(page,article);await expect(notes).toHaveCount(0);assert.deepEqual(queries,[]);
+    await page.context().addCookies([{name:'testowner',value:'1',url:web.origin}]);
+    await visit(page,article);await notes.click();
+    await expect(page.getByRole('searchbox',{name:'研究问题'})).toHaveValue(source.title);
+    await expect(page.getByRole('combobox',{name:'检索范围'})).toHaveValue('notes');
+    await expect.poll(()=>queries).toEqual([{question:source.title,scope:'notes'}]);
+    await visit(page,article);await expect(notes).toBeVisible();
+    await page.getByRole('region',{name:'文章正文'}).locator('p').evaluate(p=>getSelection()!.selectAllChildren(p));
+    await page.getByRole('link',{name:'相似段落',exact:true}).click();
+    await expect.poll(()=>queries[1]).toEqual({question:'Check the original observation.',scope:'articles',excludeArticle:'study'});
+    assert.equal(page.url(),web.origin+'/admin/reader/research?article=study');
+    await expect(page.getByRole('article')).toContainText(hit.text);
+    await page.reload();await expect(page.getByRole('searchbox',{name:'研究问题'})).toHaveValue(source.title);
+    assert.equal(queries.length,2);
   }finally{await browser.close();await web.stop();}
 });

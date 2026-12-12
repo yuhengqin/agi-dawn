@@ -14,7 +14,7 @@ import {ParallelReading} from "../features/item/ParallelReading";
 import {ArticleSearch} from "../features/item/ArticleSearch";
 import {ArticleTools} from "../features/item/ArticleTools";
 import {FigureNotice} from "../features/item/FigureNotice";
-import {RelatedArticles} from "../features/item/RelatedArticles";
+import {ArticleConnections,CitationLocation} from "../features/item/ArticleReferences";
 import {ArticleOutline,ArticleProgress,MobileArticleOutline,useArticleReading} from '../features/item/ArticleReading';
 import {EngagementProvider,ArticleEngagementBar} from "../features/item/ArticleEngagement";
 import {readerDate} from "../lib/format";
@@ -70,7 +70,7 @@ function ItemReading({item}:{item:ReaderItemDetail&{bodyKey:string|null}}){const
   const figureIssues=item.bodyState.issues.filter(issue=>issue.kind==='missing-figure'),otherIssues=item.bodyState.issues.filter(issue=>issue.kind!=='missing-figure');
   const statusNotice=notices[item.bodyState.status]&&(!html||item.bodyState.status!=='partial'||otherIssues.length>0||!figureIssues.length)?(item.bodyState.status==='pending'&&!item.intro?'全文暂未就绪，请访问原文。':notices[item.bodyState.status]):'';
   const showFooterActions=!!html&&!ARTICLE_FOOTER.hideActionsForSources.includes(item.source.id);
-  const showFooter=showFooterActions||item.topics.length>0||!!item.related?.length;
+  const showFooter=!!html||item.topics.length>0||!!item.related?.length||!!item.references?.incoming.length;
   return <EngagementProvider items={[item]} trackView={item.id}><div ref={reading.scope} className="public-article-reading" data-reading-focus={focus} data-outline-collapsed={outlineCollapsed}>
   <PhoneBar title="文章"/>
   {html&&<ArticleProgress progress={reading.progress}/>}
@@ -102,6 +102,7 @@ function ItemReading({item}:{item:ReaderItemDetail&{bodyKey:string|null}}){const
         {item.intro&&<p className="article-intro" data-search-content>{item.intro}</p>}
       </header>
       <ArticleSearch item={item} onNavigate={reading.stop}/>
+      {clientReady&&<CitationLocation key={location.key+location.hash} item={item} body={reading.body}/>}
       {html&&outline.length>0&&<div ref={reading.toolbar} className="article-reading-toolbar" data-reading-controls><MobileArticleOutline {...outlineProps}/></div>}
       {statusNotice&&(!html?<div className="article-status-card"><p className="article-status" role="status">{statusNotice}</p><a href={item.links.original} target="_blank" rel="noreferrer" className="article-tool-link article-original-cta">前往原文阅读<IconExternal size={15}/></a></div>:<p className="article-status" role="status">{statusNotice}</p>)}
       {item.bodyState.refreshPending&&<p className="article-status">正文正在更新，当前显示已保存版本。</p>}
@@ -112,7 +113,7 @@ function ItemReading({item}:{item:ReaderItemDetail&{bodyKey:string|null}}){const
       {showFooter&&<footer role="contentinfo" aria-label="文章后续阅读" className="article-footer">
         {showFooterActions&&<div className="flex flex-wrap items-center gap-x-6 gap-y-2"><Link to={`/?${new URLSearchParams({sourceId:item.source.id})}`} aria-label={`查看更多 ${item.source.name} 文章`} className="text-sm text-ink-3 hover:text-accent hover:underline">{item.source.name}</Link><a href={item.links.original} target="_blank" rel="noreferrer" aria-label="文末打开原文" className="article-tool-link text-accent">打开原文<IconExternal size={16}/></a><ArticleEngagementBar item={item} labelPrefix="文末" showViews={false}/></div>}
         {item.topics.length>0&&<nav aria-label="文末主题" className="article-topics">{item.topics.map(topic=><Link key={topic.slug} to={`/?${new URLSearchParams({topic:topic.slug})}`}>{topic.name}</Link>)}</nav>}
-        {!!item.related?.length&&<RelatedArticles item={item} listReturn={listReturn}/>}
+        <ArticleConnections item={item} listReturn={listReturn}/>
       </footer>}
       {webModules().map(module=>module.articleTools?<module.articleTools key={module.name} articleId={item.id} passages={item.bodyKey?{
         body:reading.body,actionHost,bodyKey:item.bodyKey,title:metadata?.title??item.title,credit:[item.author,item.source.name].filter(Boolean).join(' · '),

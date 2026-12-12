@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {useBlocker} from 'react-router';
+import {useBlocker,useLocation,useNavigationType} from 'react-router';
 import {ownerRequest,OwnerRequestError} from '../client.ts';
 import type {ResearchHome,ResearchQuestion,ResearchResults,ResearchScope,ResearchWorkspace} from '../contracts.ts';
 
@@ -8,6 +8,7 @@ type Edit=Partial<Pick<ResearchQuestion,'memo'|'pins'|'tracking'>> & {read?:stri
 
 export function useResearch(home:ResearchHome,article:string|null){
   const seed=home.recent.find(item=>item.articleId===article);
+  const location=useLocation(),navigation=useNavigationType();
   const [input,setInput]=useState(seed?.title.slice(0,300)??''),[scope,setScope]=useState<ResearchScope>(seed?'articles':'all');
   const [tab,setTab]=useState<'results'|'pins'|'inbox'>('results');
   const [opening,setOpening]=useState(false);
@@ -39,8 +40,9 @@ export function useResearch(home:ResearchHome,article:string|null){
   function clearSearch(){
     search.current?.abort();setResult(null);setSearching(false);setError('');setExclude(undefined);
   }
-  const find=async(text=input,where=scope,excludeArticle=exclude)=>{
+  const find=async(text=input,where=scope,excluded:string|null|undefined=exclude)=>{
     if(opening)return;
+    const excludeArticle=excluded??undefined;
     const question=text.trim();
     setTab('results');
     if(question.length<2){setError('请输入至少两个字符。');return;}
@@ -57,6 +59,15 @@ export function useResearch(home:ResearchHome,article:string|null){
     const text=title.replace(/\s+/g,' ').slice(0,300);
     setScope('articles');setInput(text);void find(text,'articles',id);
   };
+  // Only an explicit jump from the owner's article tools starts local search.
+  // Reloading a URL or opening a title from the library still just pre-fills the form.
+  useEffect(()=>{
+    const request=location.state as {research?:unknown;selection?:unknown}|null;
+    if(!seed||navigation!=='PUSH'||(request?.research!=='articles'&&request?.research!=='notes'))return;
+    const text=(typeof request.selection==='string'?request.selection:seed.title).replace(/\s+/g,' ').trim().slice(0,300);
+    setScope(request.research);setInput(text);
+    void find(text,request.research,request.research==='articles'?seed.articleId:null);
+  },[location.key]);
   const canLeave=()=>!pending&&(!dirty||window.confirm('专题笔记尚未保存，放弃修改并切换？'));
 
   const change=async(action:'open'|'create'|'update'|'reload',id?:string,edit?:Edit)=>{

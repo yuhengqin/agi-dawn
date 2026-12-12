@@ -20,11 +20,11 @@ interface Editor {
   error?:string; compare?:string; review?:boolean; fromList?:boolean;
 }
 type Panel={kind:'note';editor:Editor}|{kind:'discard';editor:Editor}|{kind:'delete';editor:Editor;fromEditor?:boolean}|{kind:'list';issue?:string}|{kind:'share';passage:Passage};
-type Props=ArticlePassages&{base:string;owner:boolean;checking:boolean;onDirtyChange:(dirty:boolean)=>void;onArticleNote:()=>void};
+type Props=ArticlePassages&{articleId:string;base:string;owner:boolean;checking:boolean;onDirtyChange:(dirty:boolean)=>void;onArticleNote:()=>void};
 const expired=(err:unknown)=>err instanceof OwnerRequestError&&err.status===401;
 const deleteLabel=(mark?:PassageAnnotation)=>mark?.note.trim()?'删除划线及笔记':'删除划线';
 
-export default function PassageTools({body,actionHost,bodyKey,title,credit,base,owner,checking,onDirtyChange,onArticleNote}:Props){
+export default function PassageTools({articleId,body,actionHost,bodyKey,title,credit,base,owner,checking,onDirtyChange,onArticleNote}:Props){
   const [marks,setMarks]=useState<PassageAnnotation[]>(empty),[loading,setLoading]=useState(owner),[loadError,setLoadError]=useState(false);
   const [panel,setPanel]=useState<Panel|null>(null),[busy,setBusy]=useState(false);
   const [color,setColor]=useState<AnnotationColor>('yellow');
@@ -151,6 +151,10 @@ export default function PassageTools({body,actionHost,bodyKey,title,credit,base,
         <button key={c} type="button" className="passage-swatch" data-color={c} title={colors[c]} aria-label={colors[c]}
           aria-pressed={pick.mark?.color===c} disabled={disabled} onClick={()=>saveColor(c)}><i/></button>)}</div>}
       {owner&&!checking&&<button type="button" disabled={disabled} onClick={()=>openNote(pick.passage,pick.mark)}><IconMessage size={15}/>笔记</button>}
+      {owner&&!checking&&!disabled&&pick.passage.quote.trim().length>=2&&<>
+        <Link to={'/admin/reader/research?article='+articleId} state={{research:'articles',selection:pick.passage.quote.slice(0,300)}}>相似段落</Link>
+        <Link to={'/admin/reader/research?article='+articleId} state={{research:'notes',selection:pick.passage.quote.slice(0,300)}}>相关笔记</Link>
+      </>}
       <button type="button" data-passage-share disabled={busy} onClick={()=>setPanel({kind:'share',passage:pick.passage})}><IconShare size={15}/>分享</button>
       {pick.mark&&owner&&!checking&&<button type="button" disabled={disabled} onClick={()=>setPanel({kind:'delete',editor:editorFor(pick.passage,pick.mark)})}>{deleteLabel(pick.mark)}</button>}
     </div>,document.body)}

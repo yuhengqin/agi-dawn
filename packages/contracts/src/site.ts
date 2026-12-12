@@ -33,9 +33,24 @@ export interface ReaderArticleBody {
   contentLanguage:'zh'|null;
   complete:boolean;readingMinutes:number|null;
 }
-export type ReaderRelation={kind:'references'|'referenced-by'|'mutual'|'source'}|{kind:'topic'|'tag';label:string};
+export type ReaderRelation={kind:'source'}|{kind:'topic'|'tag';label:string};
 export interface RelatedArticle extends ReaderItemSummary {relation?:ReaderRelation}
-export interface ReaderItemDetail extends ReaderItemSummary {body:ReaderArticleBody|null;intro:string|null;topics:TopicLink[];related:RelatedArticle[]}
+export interface ReferenceArticle {
+  id:string;title:string;source:string;publishedAt:string|null;discoveredAt:string;
+}
+export interface ArticleReferences {
+  outgoing:ReferenceArticle[];incoming:ReferenceArticle[];
+  /** Occurrence key to zero-based a[href] in the rendered body. Unpaired links have no position. */
+  positions:Record<string,number>;
+}
+export interface ReferenceContext {key:string;before:string;anchor:string;after:string;fragment:string}
+export interface ReferenceEvidence {source:ReferenceArticle;target:ReferenceArticle;contexts:ReferenceContext[]}
+export type Discussion=
+  | {kind:'shared';article:ReferenceArticle;target:ReferenceArticle;here:ReferenceContext;there:ReferenceContext}
+  | {kind:'mention';article:ReferenceArticle;before:string;title:string;after:string};
+export interface ReaderItemDetail extends ReaderItemSummary {
+  body:ReaderArticleBody|null;intro:string|null;topics:TopicLink[];related:RelatedArticle[];references:ArticleReferences;
+}
 export const READER_PAGE_SIZES=[25,50,100] as const;
 export interface ReaderListQuery {sourceId?:string;category?:string;topic?:string;from?:string;to?:string;q?:string;page?:number;limit?:number}
 // Topic alternatives apply the other article filters, independently of the selected topic and page.

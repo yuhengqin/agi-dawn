@@ -100,7 +100,7 @@ export default function OwnerTools({articleId,initial,libraryReturnSearch="",pas
     openerRef.current=null;
     if(target&&target!==document.body&&target.isConnected)target.focus({preventScroll:true});
   };
-  const selectionTools=passages&&<Suspense fallback={null}><PassageTools key={passages.bodyKey+Boolean(saved)} {...passages}
+  const selectionTools=passages&&<Suspense fallback={null}><PassageTools key={passages.bodyKey+Boolean(saved)} articleId={articleId} {...passages}
     base={base+'/annotations'} owner={!!saved} checking={checking} onDirtyChange={setPassageDirty}
     onArticleNote={()=>openWindow(undefined,true)}/></Suspense>;
   if(!saved||checking)return <>{selectionTools}</>;
@@ -191,6 +191,11 @@ export default function OwnerTools({articleId,initial,libraryReturnSearch="",pas
     </NoteWindow>}
     <section aria-label="站主私人阅读" className="my-8 border-y border-line py-5">
       <div className="mb-4 flex flex-wrap items-center gap-3"><h2 className="mr-auto text-lg font-semibold">私人阅读</h2><Link to={"/admin/reader"+libraryReturnSearch} className="text-sm text-accent">私人书库</Link><Link to={articleHref} className="text-sm text-accent">私人阅读全文</Link><Link to={articleHref+"#versions"} className="text-sm text-accent">归档版本</Link></div>
+      {passages&&<div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+        <span className="text-ink-3">在书库中检索本文标题</span>
+        <Link className="article-tool-link" to={'/admin/reader/research?article='+articleId} state={{research:'articles'}}>查找相似段落</Link>
+        <Link className="article-tool-link" to={'/admin/reader/research?article='+articleId} state={{research:'notes'}}>查找相关笔记</Link>
+      </div>}
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <button className={button} disabled={busy} aria-pressed={state.starred} onClick={()=>command(async()=>{const next=await ownerRequest<ReaderState>(base+"/state","PATCH",{expectedVersion:state.version,starred:!state.starred});setSaved({...saved,state:next});})}>{state.starred?"取消收藏":"收藏文章"}</button>
         <label>阅读状态 <select aria-label="阅读状态" className={button} disabled={busy} value={state.status} onChange={event=>{const status=event.target.value;void command(async()=>{const next=await ownerRequest<ReaderState>(base+"/state","PATCH",{expectedVersion:state.version,status});setSaved({...saved,state:next});});}}>

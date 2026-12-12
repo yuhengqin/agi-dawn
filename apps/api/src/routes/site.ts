@@ -2,6 +2,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { READER_TOPIC_FILTERS,type ReaderListQuery,type ReaderTopicQuery } from "@agidawn/contracts/site";
 import { loadItemDetail } from "@agidawn/backend/publication/detail";
+import { discussions,referenceEvidence } from "@agidawn/backend/publication/references";
 import { loadReaderList, ReaderQueryError } from "@agidawn/backend/publication/pool";
 import { loadPublicSources } from "@agidawn/backend/publication/sources";
 import {listCategories} from "@agidawn/backend/publication/categories";
@@ -38,6 +39,16 @@ export function registerSite(app:FastifyInstance) {
     const result=/^[\w-]{1,80}$/.test(id)?await loadItemDetail(id):{kind:"not_found" as const};
     if(result.kind==="not_found") return sendProblem(req,reply,{status:404,code:"not_found",detail:"article not found"});
     return result.item;
+  }));
+  app.get("/api/site/items/:id/references/:target",siteHandler(async(req,reply)=>{
+    const {id,target}=req.params as {id:string;target:string};
+    const evidence=[id,target].every(value=>/^[\w-]{1,80}$/.test(value))?await referenceEvidence(id,target):null;
+    return evidence??sendProblem(req,reply,{status:404,code:"not_found",detail:"reference not found"});
+  }));
+  app.get("/api/site/items/:id/discussions",siteHandler(async(req,reply)=>{
+    const {id}=req.params as {id:string};
+    const items=/^[\w-]{1,80}$/.test(id)?await discussions(id):null;
+    return items?{items}:sendProblem(req,reply,{status:404,code:"not_found",detail:"article not found"});
   }));
   app.get("/api/site/topics",siteHandler(async req=>listTopicSummaries(topicQuery(req))));
   app.get("/api/site/search/suggestions",siteHandler(async()=>({topics:await topicBrowseLinks()})));

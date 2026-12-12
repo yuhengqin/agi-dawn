@@ -198,7 +198,7 @@ test('article like controls share pending requests and recover together after a 
       }
     }));
     const page=await browser.newPage({viewport:{width:1440,height:1000},reducedMotion:'reduce'});await visit(page,web.origin+'/items/shared-like');
-    const top=page.getByRole('button',{name:/^(?:取消)?点赞$/}),bottom=page.getByRole('contentinfo',{name:'文章后续阅读'}).getByRole('button');
+    const top=page.getByRole('button',{name:/^(?:取消)?点赞$/}),bottom=page.getByRole('contentinfo',{name:'文章后续阅读'}).getByRole('button',{name:/点赞/});
     gate();await bottom.click();await started;await expect(top).toHaveAttribute('aria-pressed','true');await expect(bottom).toHaveAttribute('aria-pressed','true');
     await top.click();await expect(bottom).toHaveAttribute('aria-pressed','false');assert.deepEqual(methods,['PUT']);
     release();await expect.poll(()=>methods).toEqual(['PUT','DELETE']);await expect.poll(()=>liked).toBe(false);
@@ -218,8 +218,8 @@ test('article like controls share pending requests and recover together after a 
 
 test('continued reading explains each link and puts the current article in a keyboard-accessible chronology',async()=>{
   const item=itemDetail({id:'current',title:'当前文章',publishedAt:'2026-10-04T04:00:00Z',related:[
-    {...feedItem({id:'later',title:'后续讨论',publishedAt:'2026-10-05T00:00:00Z'}),relation:{kind:'referenced-by'}},
-    {...feedItem({id:'prior',title:'更早的研究',publishedAt:'2026-10-01T00:00:00Z'}),relation:{kind:'references'}},
+    {...feedItem({id:'later',title:'后续讨论',publishedAt:'2026-10-05T00:00:00Z'}),relation:{kind:'source'}},
+    {...feedItem({id:'prior',title:'更早的研究',publishedAt:'2026-10-01T00:00:00Z'}),relation:{kind:'tag',label:'工程'}},
     {...feedItem({id:'other',title:'相关实验',publishedAt:null,discoveredAt:'2026-10-06T00:00:00Z'}),relation:{kind:'topic',label:'模型评测'}},
   ]});
   const web=await startWebServer(fakeApi(url=>url.pathname==='/api/site/items/current'?item:undefined));
@@ -229,8 +229,8 @@ test('continued reading explains each link and puts the current article in a key
     await visit(page,web.origin+'/items/current');
     const region=page.getByRole('region',{name:'继续阅读'}),rows=region.getByRole('listitem');
     await expect(rows).toHaveCount(3);
-    await expect(region.getByRole('link',{name:'后续讨论'})).toHaveAccessibleDescription(/引用本文/);
-    await expect(region.getByRole('link',{name:'更早的研究'})).toHaveAccessibleDescription(/本文引用/);
+    await expect(region.getByRole('link',{name:'后续讨论'})).toHaveAccessibleDescription(/同一来源/);
+    await expect(region.getByRole('link',{name:'更早的研究'})).toHaveAccessibleDescription(/共同标签 · 工程/);
     await expect(region.getByRole('link',{name:'相关实验'})).toHaveAccessibleDescription(/共同主题 · 模型评测.*收录于/);
     const toggle=region.getByRole('button',{name:'按时间查看'});
     await toggle.focus();await page.keyboard.press('Enter');
@@ -289,7 +289,7 @@ test('Geoffrey Huntley articles omit repeated footer actions while keeping the h
     await visit(page,web.origin+'/items/huntley-footer');
     const footer=page.getByRole('contentinfo',{name:'文章后续阅读'});
     await expect(footer.getByRole('link',{name:'文末打开原文',exact:true})).toHaveCount(0);
-    await expect(footer.getByRole('button')).toHaveCount(0);
+    await expect(footer.getByRole('button',{name:/点赞/})).toHaveCount(0);
     await expect(footer.getByText('Geoffrey Huntley',{exact:true})).toHaveCount(0);
     await expect(footer.getByRole('navigation',{name:'文末主题'}).getByRole('link',{name:'MCP',exact:true})).toBeVisible();
     await expect(footer.getByRole('link',{name:'Another useful article',exact:true})).toBeVisible();
@@ -2800,4 +2800,101 @@ test('re-fix regressions: return-to-list across related reads, continuous wheel 
     await expect(dialog).toHaveCount(0);
     await expect(thumb).toBeFocused();
   }finally{await browser.close();await web?.stop();}
+});
+
+test('article references are lazy, reversible and resolve individual original links in translated reading',async()=>{
+  const ref=(id:string,title:string)=>({id,title,source:'Reference source',publishedAt:null,discoveredAt:'2026-10-06T00:00:00Z'});
+  const first=ref('first','引用出处'),second=ref('second','被引文章'),shared=ref('other','共同资料');
+  const a='a'.repeat(64),b='b'.repeat(64);
+  const contexts=[{key:a,anchor:'one',before:'See ',after:'.',fragment:'#one'},{key:b,anchor:'two',before:'Compare ',after:' here.',fragment:'#two'}];
+  const paragraphs='<p>一些正文。</p>'.repeat(26);
+  const source=itemDetail({id:first.id,title:first.title,references:{outgoing:[second],incoming:[second],positions:{[a]:0,[b]:1}},
+    body:{html:'<p><a href="https://example.org/study#one">第一处</a></p>'+paragraphs+'<p>参照<a href="https://example.org/study#two">第二处</a>。</p>'+paragraphs,
+      outline:[],complete:true,contentLanguage:'zh',language:'translation',readingMinutes:1,parallel:[{block:27,original:'Compare two here.'}]}});
+  const target=itemDetail({id:second.id,title:second.title,bodyHtml:paragraphs,references:{outgoing:[first,shared],incoming:[first],positions:{}}});
+  let calls=0,denied=false;
+  const web=await startWebServer(fakeApi((url,res)=>{
+    if(url.pathname==='/api/site/items/first')return source;
+    if(url.pathname==='/api/site/items/second')return target;
+    if(url.pathname==='/api/site/items/first/references/second'){
+      calls++;
+      if(calls===1){res.statusCode=503;return {};}
+      if(denied){res.statusCode=404;return {};}
+      return {source:first,target:second,contexts};
+    }
+    if(url.pathname==='/api/site/items/second/discussions')return {items:[
+      {kind:'shared',article:ref('compare','比较研究'),target:shared,here:contexts[0],there:contexts[1]},
+      {kind:'mention',article:ref('mention','另一篇讨论'),title:second.title,before:'谈到',after:'的方法。'}]};
+  }));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage({viewport:{width:1280,height:820},reducedMotion:'reduce'});
+    await visit(page,web.origin+'/items/second');
+    const section=page.getByRole('region',{name:'文章联系'});
+    const incoming=section.getByRole('button',{name:/引用本文.*1/});
+    await expect(incoming).toBeVisible();assert.equal(calls,0);
+    const timeline=page.getByRole('region',{name:'继续阅读'}),toggle=timeline.getByRole('button',{name:'按时间查看'});
+    await toggle.click();
+    await expect(timeline.getByRole('listitem')).toHaveCount(3);
+    await expect(timeline.getByRole('link',{name:first.title})).toHaveAccessibleDescription(/相互引用/);
+    await toggle.click();
+    await incoming.focus();await page.keyboard.press('Enter');
+    await section.getByRole('button',{name:'重试'}).click();
+    await expect(section).toContainText('相互引用');
+    await expect(section).toContainText('Compare two here.');
+    await expect(section).toContainText('#two');
+    const jump=section.getByRole('link',{name:'定位第 2 处引用'});
+    await jump.press('Enter');
+    const body=page.getByRole('region',{name:'文章正文'});
+    const link=body.getByRole('link',{name:'第二处'});
+    await expect(link).toBeFocused();
+    await expect(link).toBeInViewport();
+    await page.goBack();await expect(jump).toBeFocused();await expect(jump).toBeInViewport();
+    await section.getByRole('button',{name:'相关讨论'}).click();
+    await expect(section).toContainText('共同引用了 共同资料');
+    await expect(section).toContainText('谈到被引文章的方法。');
+    await visit(page,web.origin+'/items/first');
+    await page.getByRole('button',{name:'逐段对照'}).click();
+    await section.getByRole('button',{name:/本文引用/}).click();
+    await jump.click();await expect(link).toBeFocused();await expect(link).toBeInViewport();
+    await expect(body.getByText('Compare two here.')).toBeVisible();
+    await page.goBack();await expect(jump).toBeInViewport();
+    denied=true;await jump.click();
+    await expect(page.getByText(/引用已更改或文章已不可见/).first()).toBeVisible();
+    await expect(link).not.toBeFocused();
+    await visit(page,web.origin+'/items/first#cite-second.'+'c'.repeat(64));
+    denied=false;await page.reload();
+    await expect(page.getByText(/正文已更新或当前版本无法对应/)).toBeVisible();
+    await expect(link).not.toBeFocused();
+  }finally{await browser.close();await web.stop();}
+});
+
+test('a missing reference in a group deep link never opens or requests a different excerpt',async()=>{
+  const article={id:'existing',title:'仍可阅读的文章',source:'Source',publishedAt:null,discoveredAt:'2026-10-04T08:00:00Z'};
+  const pageItem=itemDetail({id:'current',title:'当前文章',references:{incoming:[article],outgoing:[article],positions:{}}});
+  const requests:string[]=[];
+  const web=await startWebServer(fakeApi(url=>{
+    if(url.pathname==='/api/site/items/current')return pageItem;
+    if(url.pathname.includes('/references/')){
+      requests.push(url.pathname);
+      return {contexts:[{key:'e'.repeat(64),before:'This is ',anchor:'a link',after:'.',fragment:''}]};
+    }
+  }));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage({viewport:{width:1280,height:800}});
+    const group=page.getByRole('region',{name:'文章联系'});
+    for(const hash of ['incoming.withdrawn','outgoing.obsolete']){
+      await visit(page,web.origin+'/items/current#'+hash);
+      await expect(group.getByRole('status')).toContainText('这条引用已更改');
+      await expect(group.getByRole('button',{name:/查看引文/})).toHaveAttribute('aria-expanded','false');
+      await expect(group.getByRole('blockquote')).toHaveCount(0);
+      assert.deepEqual(requests,[]);
+    }
+    await visit(page,web.origin+'/items/current#incoming');
+    await expect(group.getByRole('blockquote')).toHaveText('This is a link.');
+    assert.deepEqual(requests,['/api/site/items/existing/references/current']);
+    await group.getByRole('button',{name:/引用本文/}).click();
+    await expect(page.getByRole('button',{name:'按时间查看'})).toHaveCount(0);
+  }finally{await browser.close();await web.stop();}
 });

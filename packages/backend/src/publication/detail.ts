@@ -6,6 +6,7 @@ import {locateArticleFigures} from '../content/figure-links.ts';
 import {materialRepresentationHash,serverModules} from "../modules.ts";
 import {materialFromRow} from "../content/capture.ts";
 import {relatedArticles} from "./related.ts";
+import {articleReferences} from "./references.ts";
 import {READER_COLUMNS,toReaderItem,withReaderMetadata,type ReaderRow} from "./items.ts";
 import {READER_FROM,readerVisible} from "./access.ts";
 import {listTopics} from "./topics.ts";
@@ -39,7 +40,8 @@ export async function loadItemDetail(id:string):Promise<{kind:"found";item:Reade
   const matching=(await listTopics()).filter(topic=>topic.tags.some(tag=>row.tags.includes(tag)));
   const topics=matching.map(({slug,name})=>({slug,name}));
   const [metadata]=await withReaderMetadata([summary]);
-  const related=await relatedArticles(row,row.body_status==='ok'?sourceHtml:'',matching);
+  const references=await articleReferences(row,row.body_status==='ok'?sourceHtml:'',body?.html??'');
+  const related=await relatedArticles(row,[...references.outgoing,...references.incoming].map(entry=>entry.id),matching);
   const original=body?{summary:metadata!.summary,html:cleanArticlePresentation(row.quality_html??'',{url:row.raw_url,publishedAt:row.raw_published_at?.toISOString(),author:row.author})}:undefined;
-  return {kind:"found",item:{...metadata!,body,intro:articleIntro(metadata!.metadataTranslation?.summary??metadata!.summary,body?.html??null,original),topics,related}};
+  return {kind:"found",item:{...metadata!,body,intro:articleIntro(metadata!.metadataTranslation?.summary??metadata!.summary,body?.html??null,original),topics,related,references}};
 }
