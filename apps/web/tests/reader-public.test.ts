@@ -1015,6 +1015,35 @@ for(const engine of [chromium,webkit])for(const composing of [false,true])test(`
   }finally{release();await browser.close();await web?.stop();}
 });
 
+for(const engine of [chromium,webkit])test(`reader submits the source chosen before hydration once (${engine.name()})`,async()=>{
+  let filteredReads=0;
+  const web=await startWebServer(fakeApi(url=>{
+    if(url.pathname==='/api/site/articles'){
+      const filtered=url.searchParams.get('sourceId')==='source';
+      if(filtered)filteredReads++;
+      return readerPage([feedItem({id:'result',title:filtered?'Filtered result':'Initial result'})],url);
+    }
+    if(url.pathname==='/api/site/sources')return {items:[{id:'source',name:'Source',url:null,description:null,articles:1,fulltext:false,latestAt:null}]};
+    if(url.pathname==='/api/site/categories')return {items:[]};
+    if(url.pathname==='/api/site/topics')return {topics:[]};
+  })),browser=await engine.launch();
+  let release=()=>{};const scripts=new Promise<void>(resolve=>release=resolve);
+  try{
+    const page=await browser.newPage({viewport:{width:1280,height:800}});
+    // A different client month must not replace the server-rendered controls during hydration.
+    await page.clock.setFixedTime(new Date('2039-07-04T16:30:00Z'));
+    await page.route('**/*.js',async route=>{await scripts;await route.continue();});
+    await page.goto(web.origin+'/?q=old&limit=50',{waitUntil:'commit'});
+    await page.getByRole('combobox',{name:'来源',exact:true}).selectOption('source');
+    release();
+    await expect(page.getByText('Filtered result',{exact:true})).toBeVisible();
+    assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams),{q:'old',limit:'50',sourceId:'source'});
+    assert.equal(filteredReads,1);
+    await page.locator('summary').filter({hasText:'不限日期'}).click();
+    await expect(page.getByRole('button',{name:'2039年7月5日',exact:true})).toHaveAttribute('aria-current','date');
+  }finally{release();await browser.close();await web.stop();}
+});
+
 for(const engine of [chromium,webkit])test(`reader search submits the text entered before the page hydrates (${engine.name()})`,async()=>{
   const web=await startWebServer(fakeApi(url=>{
     if(url.pathname==='/api/site/articles')return readerPage([feedItem({id:'result',title:'Search result'})],url);
@@ -1105,7 +1134,8 @@ for(const engine of [chromium,webkit])test(`search shows the beginning of the re
   const web=await startWebServer(fakeApi((url,res)=>{
     if(url.pathname==='/api/site/articles')return readerPage(items,url);
     if(url.pathname==='/api/site/topics')return {topics:[]};
-    if(['/api/site/sources','/api/site/categories'].includes(url.pathname))return {items:[]};
+    if(url.pathname==='/api/site/sources')return {items:[{id:"search-fixture",name:"Source",articles:25}]};
+    if(url.pathname==='/api/site/categories')return {items:[]};
     if(url.pathname==='/api/site/items/result-12')return itemDetail({id:'result-12',title:'Result 12'});
     // A delayed engagement failure must not push the restored article down the page.
     if(url.pathname==='/api/site/engagement'){res.statusCode=503;return {};}
@@ -1123,6 +1153,10 @@ for(const engine of [chromium,webkit])test(`search shows the beginning of the re
     await expect(input).toHaveValue(tooLong);
     await page.waitForTimeout(400);
     assert.equal(new URL(page.url()).searchParams.has("q"),false);
+    await page.getByRole("combobox",{name:"来源",exact:true}).selectOption("search-fixture");
+    await expect(page).toHaveURL(/sourceId=search-fixture/);
+    await expect(input).toHaveValue(tooLong);
+    await expect(input).toHaveAttribute("aria-invalid","true");
     await input.fill('result');await expect(page).toHaveURL(/q=result/);
     await expect(first).toBeInViewport();await expect(input).toBeFocused();
     await page.evaluate(()=>scrollTo(0,1400));await input.press('Enter');await expect(first).toBeInViewport();

@@ -1,5 +1,6 @@
 import {useLayoutEffect,useRef,useState,type KeyboardEvent,type Ref} from 'react';
-import {Form,useNavigate} from 'react-router';
+import {Form,useNavigate,useRouteLoaderData} from 'react-router';
+import type {loader as rootLoader} from '../../root';
 import {addDays,beijingDate,isValidDate,monthDay} from '@agidawn/contracts/time';
 import {ReaderPopover} from '../../components/ui/Popover';
 import {readerLink} from './ReaderNavigation';
@@ -55,9 +56,8 @@ type DateRangePickerProps={
   triggerRef?:Ref<HTMLElement>;
 };
 
-function DateDraft({from:appliedFrom,to:appliedTo,action,onApply,fromName='from',toName='to',hiddenFields={},basis,quickApply=false,close}:
-  Omit<DateRangePickerProps,'triggerLabel'|'triggerRef'|'draftRange'>&{close:()=>void}){
-  const today=beijingDate(Date.now());
+function DateDraft({from:appliedFrom,to:appliedTo,action,onApply,fromName='from',toName='to',hiddenFields={},basis,quickApply=false,close,today}:
+  Omit<DateRangePickerProps,'triggerLabel'|'triggerRef'|'draftRange'>&{close:()=>void;today:string}){
   const [draft,setDraft]=useState({from:appliedFrom,to:appliedTo});
   const [basisValue,setBasisValue]=useState(basis?.value??'');
   const [active,setActive]=useState<DateField>('from'),[edited,setEdited]=useState<DateField>('from');
@@ -179,8 +179,11 @@ function DateDraft({from:appliedFrom,to:appliedTo,action,onApply,fromName='from'
 
 export function DateRangePicker({from,to,draftRange,triggerLabel,triggerRef,...draftProps}:DateRangePickerProps){
   const [session,setSession]=useState(0);
+  // The closed calendar is part of the server HTML, even if midnight passes before hydration.
+  const documentDay=useRouteLoaderData<typeof rootLoader>('root')?.documentDay;
+  const today=session===0&&documentDay?documentDay:beijingDate(Date.now());
   return <ReaderPopover label={dateRangeLabel(from,to)} triggerLabel={triggerLabel} triggerRef={triggerRef} className="relative shrink-0" active={!!(from||to)} panelClassName="reader-date-panel" fitHeight onOpen={()=>setSession(value=>value+1)}>
-    {close=><DateDraft key={`${from}:${to}:${draftProps.basis?.value??''}:${session}`} from={draftRange?.from??from} to={draftRange?.to??to} close={close} {...draftProps}/>}
+    {close=><DateDraft key={`${from}:${to}:${draftProps.basis?.value??''}:${session}`} from={draftRange?.from??from} to={draftRange?.to??to} today={today} close={close} {...draftProps}/>}
   </ReaderPopover>;
 }
 

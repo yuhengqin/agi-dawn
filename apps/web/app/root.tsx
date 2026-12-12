@@ -3,6 +3,7 @@ import {
   type ShouldRevalidateFunction,
 } from "react-router";
 import type { SiteMeta } from "@agidawn/contracts/site";
+import { beijingDate } from "@agidawn/contracts/time";
 import { SITE } from "@agidawn/site";
 import { RingMark } from "@agidawn/site/brand/Logo.tsx";
 import { useEffect, useState, type ReactNode } from "react";
@@ -44,7 +45,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     }).catch(()=>({changelogVersion:null})),
     apiGet<{items:ReaderPageData['categories']}>("/api/site/categories",{signal:request.signal}).catch(()=>({items:[]})),
   ]);
-  return {...meta,release,categories:categories.items,categoriesCollapsed};
+  return {...meta,release,categories:categories.items,categoriesCollapsed,documentDay:beijingDate(Date.now())};
 }
 
 export const shouldRevalidate: ShouldRevalidateFunction = () => false;

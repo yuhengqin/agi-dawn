@@ -17,6 +17,7 @@ export function PreservedFilters({query,except}:{query:Record<string,string>;exc
 export function ReaderSearch({query}:{query:Record<string,string>}){
   const location=useLocation(),navigate=useNavigate(),navigation=useNavigation(),navigationType=useNavigationType();
   const initial=new URLSearchParams(location.search).get('q')??query.q??'';
+  const previousQuery=useRef(query.q);
   const [draft,setDraft]=useState(initial),[focused,setFocused]=useState(false),[recentOpen,setRecentOpen]=useState(false);
   const recentSearches=useRecentSearches();
   const editQuery=useEditReaderQuery();
@@ -50,17 +51,20 @@ export function ReaderSearch({query}:{query:Record<string,string>}){
   useLayoutEffect(()=>{
     // A reader may have already edited the server-rendered input before React attached.
     const value=input.current?.value;
-    if(value!==undefined&&value!==initial&&!keywordError(value)){
-      editedFor.current=location.key;setDraft(value);editQuery({key:location.key,value:value.trim()});
+    if(value!==undefined&&value!==initial){
+      editedFor.current=location.key;setDraft(value);
+      if(!keywordError(value))editQuery({key:location.key,value:value.trim()});
     }
   },[]);
   useLayoutEffect(()=>{
     const ownSearch=navigationType!=='POP'&&submitted.current===location.pathname+location.search;
+    const keepInvalid=navigationType!=="POP" && location.search!=="" && previousQuery.current===query.q && !!keywordError(draft);
+    previousQuery.current=query.q;
     submitted.current=null;
     // Only edits made for this history entry survive its response, even when URLs are identical.
     if(editedFor.current===location.key)return;
     editQuery(null);
-    if(ownSearch)return;
+    if(ownSearch||keepInvalid)return;
     cancel();editedFor.current=null;setDraft(initial);
   },[location.key]);
   useLayoutEffect(()=>{
@@ -146,6 +150,15 @@ export function ReaderSearch({query}:{query:Record<string,string>}){
 
 export function ReaderToolbar({query,sources,datePickerTrigger}:Pick<ReaderPageData,'query'|'sources'>&{datePickerTrigger?:Ref<HTMLElement>}){
   const submit=useSubmit(),toolbar=useRef<HTMLDivElement>(null),[stuck,setStuck]=useState(false);
+  const sourcePicker=useRef<HTMLSelectElement>(null),sourceHandled=useRef(false);
+  useEffect(()=>{
+    // The browser keeps a selection made before React attached the change handler.
+    if(sourceHandled.current)return;
+    sourceHandled.current=true;
+    const picker=sourcePicker.current;
+    const initial=sources.some(source=>source.id===query.sourceId)?query.sourceId:'';
+    if(picker?.form&&picker.value!==initial)void submit(picker.form);
+  },[]);
   useEffect(()=>{
     const onScroll=()=>setStuck(window.scrollY>16);
     onScroll();
@@ -166,7 +179,10 @@ export function ReaderToolbar({query,sources,datePickerTrigger}:Pick<ReaderPageD
         <PreservedFilters query={query} except={['sourceId']}/>
         <div className="reader-source-picker" data-active={query.sourceId?true:undefined}>
           <span aria-hidden="true">{sourceName}</span>
-          <select aria-label="来源" name="sourceId" defaultValue={query.sourceId??''} onChange={event=>void submit(event.currentTarget.form,{flushSync:true})}>
+          <select ref={sourcePicker} aria-label="来源" name="sourceId" defaultValue={query.sourceId??''} onChange={event=>{
+            sourceHandled.current=true;
+            void submit(event.currentTarget.form,{flushSync:true});
+          }}>
             <option value="">全部来源</option>{sources.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select>
           <IconChevronDown size={16}/>
         </div>
