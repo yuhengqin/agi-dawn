@@ -316,36 +316,31 @@ test('logout while private responses are being prepared suppresses JSON, Markdow
   const snapshot=await currentSnapshot(articleId);
   const zip=base+'/snapshots/'+snapshot!.id+'/export.zip';
   assert.match((await app.inject({url:url+'/notes.md',headers})).body,/locked private memo/);
-  for(const [table,paths] of [
-    ['reader_questions',[url,url+'/notes.md',url+'/progress',questions,search]],
-    ['reader_snapshots',[zip]],
-  ] as const){
+  // Keep a pool connection available for logout while one transaction blocks one reader.
+  for(const path of [url,url+'/notes.md',url+'/progress',questions,search,zip]){
+    const table=path===zip?'reader_snapshots':'reader_questions';
     const {token}=await passwordLogin(config.adminPassword!,'/admin/reader','test');
     const cookie=SESSION_COOKIE+'='+token;
     const work=await sql.begin(async tx=>{
       await tx`LOCK TABLE ${tx(table)} IN ACCESS EXCLUSIVE MODE`;
-      const requests=paths.map(async path=>app.inject({url:path,headers:{cookie}}));
-      let blocked=0;
+      const request=app.inject({url:path,headers:{cookie}}).then(reply=>reply);
+      let blocked=false;
       for(let i=0;i<250;i++){
-        const [row]=await tx`SELECT count(DISTINCT pid) AS waiting FROM pg_locks
-          WHERE relation=${table}::regclass AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
-            AND NOT granted`;
-        blocked=row!.waiting;
-        if(blocked===paths.length)break;
+        const [row]=await tx`SELECT 1 FROM pg_locks WHERE relation=${table}::regclass AND NOT granted
+          AND pg_backend_pid()=ANY(pg_blocking_pids(pid))`;
+        if(row){blocked=true;break;}
         await delay(20);
       }
-      assert.equal(blocked,paths.length,'requests reached their private reads');
+      assert.ok(blocked,'request reached its private read: '+path);
       await endSession(cookie);
-      return {requests};
+      return {request};
     });
-    const replies=await Promise.all(work.requests);
-    assert.deepEqual(replies.map(r=>r.statusCode),paths.map(()=>401));
-    for(const reply of replies){
-      assert.equal(reply.headers['cache-control'],'no-store');
-      assert.equal(reply.headers['content-disposition'],undefined);
-      assert.match(String(reply.headers['content-type']),/json/);
-      assert.doesNotMatch(reply.body,/locked private|locked research|protected snapshot/);
-    }
+    const reply=await work.request;
+    assert.equal(reply.statusCode,401,path);
+    assert.equal(reply.headers['cache-control'],'no-store');
+    assert.equal(reply.headers['content-disposition'],undefined);
+    assert.match(String(reply.headers['content-type']),/json/);
+    assert.doesNotMatch(reply.body,/locked private|locked research|protected snapshot/);
   }
   assert.equal((await app.inject({url,headers})).json().question.memo,memo);
   assert.equal((await app.inject({url:zip,headers})).statusCode,200);
