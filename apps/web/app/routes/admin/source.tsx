@@ -283,7 +283,9 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
       </div>
 
       <ReasonDialog
+        key={JSON.stringify(fields.map(field => [field, draft[field]]))}
         open={dialog === "save"}
+        retainFailedReason={changes > 0}
         title="保存信源设置"
         description={`${draft.kind !== s.kind ? `采集方式由 ${KIND_LABEL[s.kind]} 调整为 ${KIND_LABEL[draft.kind]}，保留历史内容。` : ""}将修改：${fields.map(key => fieldLabels[key]).join("、") || "无"}`}
         confirmDisabled={conflict || !changes}

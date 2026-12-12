@@ -1157,6 +1157,16 @@ for(const engine of [chromium,webkit])test(`search shows the beginning of the re
     await expect(page).toHaveURL(/sourceId=search-fixture/);
     await expect(input).toHaveValue(tooLong);
     await expect(input).toHaveAttribute("aria-invalid","true");
+    const source=page.getByRole("combobox",{name:"来源",exact:true});
+    await source.selectOption("");
+    await expect(page).toHaveURL(web.origin+"/");
+    await expect(page.getByRole("link",{name:"清除全部筛选"})).toHaveCount(0);
+    await expect(input).toHaveValue(tooLong);
+    await expect(page.getByText(/最多输入 6 个关键词/)).toBeVisible();
+    await source.selectOption("search-fixture");
+    await page.getByRole("link",{name:"清除全部筛选"}).click();
+    await expect(input).toHaveValue("");
+    await expect(input).toHaveAttribute("aria-invalid","false");
     await input.fill('result');await expect(page).toHaveURL(/q=result/);
     await expect(first).toBeInViewport();await expect(input).toBeFocused();
     await page.evaluate(()=>scrollTo(0,1400));await input.press('Enter');await expect(first).toBeInViewport();
