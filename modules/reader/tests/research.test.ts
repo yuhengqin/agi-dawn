@@ -307,6 +307,50 @@ import('node:fs').then(fs=>process.stdout.write(Buffer.alloc(384*JSON.parse(fs.r
   }finally{delete process.env.READER_MODEL_DIR;}
 });
 
+test('logout while private responses are being prepared suppresses JSON, Markdown and streamed exports',async()=>{
+  const title='locked research topic',memo='locked private memo';
+  const created=(await post(questions,{question:title})).json<ResearchWorkspace>();
+  const url=questions+'/'+created.question.id;
+  assert.equal((await post(url,{expectedVersion:1,memo},'PATCH')).statusCode,200);
+  const {articleId}=await save('locked-export','protected snapshot');
+  const snapshot=await currentSnapshot(articleId);
+  const zip=base+'/snapshots/'+snapshot!.id+'/export.zip';
+  assert.match((await app.inject({url:url+'/notes.md',headers})).body,/locked private memo/);
+  for(const [table,paths] of [
+    ['reader_questions',[url,url+'/notes.md',url+'/progress',questions,search]],
+    ['reader_snapshots',[zip]],
+  ] as const){
+    const {token}=await passwordLogin(config.adminPassword!,'/admin/reader','test');
+    const cookie=SESSION_COOKIE+'='+token;
+    const work=await sql.begin(async tx=>{
+      await tx`LOCK TABLE ${tx(table)} IN ACCESS EXCLUSIVE MODE`;
+      const requests=paths.map(async path=>app.inject({url:path,headers:{cookie}}));
+      let blocked=0;
+      for(let i=0;i<250;i++){
+        const [row]=await tx`SELECT count(DISTINCT pid) AS waiting FROM pg_locks
+          WHERE relation=${table}::regclass AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+            AND NOT granted`;
+        blocked=row!.waiting;
+        if(blocked===paths.length)break;
+        await delay(20);
+      }
+      assert.equal(blocked,paths.length,'requests reached their private reads');
+      await endSession(cookie);
+      return {requests};
+    });
+    const replies=await Promise.all(work.requests);
+    assert.deepEqual(replies.map(r=>r.statusCode),paths.map(()=>401));
+    for(const reply of replies){
+      assert.equal(reply.headers['cache-control'],'no-store');
+      assert.equal(reply.headers['content-disposition'],undefined);
+      assert.match(String(reply.headers['content-type']),/json/);
+      assert.doesNotMatch(reply.body,/locked private|locked research|protected snapshot/);
+    }
+  }
+  assert.equal((await app.inject({url,headers})).json().question.memo,memo);
+  assert.equal((await app.inject({url:zip,headers})).statusCode,200);
+});
+
 test('a slow local search holds no database transaction and discards results when the session ends',async()=>{
   const phrase='stationary evidence';
   await save('slow-model',phrase);

@@ -1,3 +1,5 @@
+import { Readable } from "node:stream";
+import type { FastifyRequest } from "fastify";
 import { defineServerModule } from "@agidawn/backend/modules";
 import { patchState, saveBulkState, readArticles,readLibrary, readState, requireArticle } from "./state.ts";
 import { readNote, writeNote } from "./notes.ts";
@@ -56,24 +58,42 @@ export default defineServerModule({
   backupDirectories: ["reader-archives/assets"],
   backupVerify: verifyReaderArchive,
   http(app, context) {
-    const { adminHandler } = context;
-    archiveRoutes(app, context);
+    // Both returned objects and explicit reply.send() downloads pass here before the first byte.
+    const privateResponses = new WeakMap<FastifyRequest, () => Promise<boolean>>();
+    const adminHandler: typeof context.adminHandler = handler => context.adminHandler(async (req, reply, admin, active) => {
+      privateResponses.set(req, active);
+      return handler(req, reply, admin, active);
+    });
+    app.addHook("onSend", async (req, reply, payload) => {
+      const active = privateResponses.get(req);
+      if (!active) return payload;
+      privateResponses.delete(req);
+      let authorized = false;
+      try {
+        authorized = await active();
+      } finally {
+        if (!authorized) {
+          if (payload instanceof Readable) payload.destroy();
+          for (const header of ["Content-Disposition", "Content-Length", "Content-Range", "Accept-Ranges", "ETag", "Retry-After"])
+            reply.removeHeader(header);
+          reply.header("Cache-Control", "no-store").type("application/json; charset=utf-8");
+        }
+      }
+      if (authorized) return payload;
+      reply.code(401);
+      return JSON.stringify({detail:"登录已失效，请重新登录。"});
+    });
+    archiveRoutes(app, {...context, adminHandler});
     const id = (req: { params: unknown }) => (req.params as { id: string }).id;
     const questions = "/api/admin/reader/questions";
-    app.get("/api/admin/reader/read-status",adminHandler(async (req,reply,_admin,sessionActive)=>{
-      const result=await readArticles(req.query);
-      if(!await sessionActive())return reply.code(401).send({detail:"登录已失效，请重新登录。"});
-      return result;
-    }));
+    app.get("/api/admin/reader/read-status",adminHandler(async req=>readArticles(req.query)));
     app.get("/api/admin/reader/research", adminHandler(async req => researchHome(req.query)));
-    const localResearch=(run:(input:unknown,signal:AbortSignal)=>Promise<unknown>)=>adminHandler(async (req,reply,_admin,sessionActive) => {
+    const localResearch=(run:(input:unknown,signal:AbortSignal)=>Promise<unknown>)=>adminHandler(async (req,reply) => {
       const abort=new AbortController();
       const disconnect=()=>abort.abort();
       reply.raw.once("close",disconnect);
       try {
-        const result=await run(req.body,abort.signal);
-        if(!await sessionActive())return reply.code(401).send({detail:"登录已失效，请重新登录。"});
-        return result;
+        return await run(req.body,abort.signal);
       }catch(error){
         if(abort.signal.aborted&&(error===abort.signal.reason||error instanceof LocalInferenceError))return;
         if(error instanceof SearchBusyError)
@@ -87,14 +107,9 @@ export default defineServerModule({
     app.post("/api/admin/reader/articles/:id/excerpt", adminHandler(async req => readContext(id(req),req.body)));
     app.get(questions, adminHandler(async () => ({items:await listQuestions()})));
     app.get(questions + "/:id", adminHandler(async req => readQuestion(id(req))));
-    app.get(questions + "/:id/progress", adminHandler(async (req,reply,_admin,sessionActive) => {
-      const result=await readProgress(id(req));
-      if(!await sessionActive())return reply.code(401).send({detail:"登录已失效，请重新登录。"});
-      return result;
-    }));
-    app.post(questions + "/:id/progress", adminHandler(async (req,reply,_admin,sessionActive) => {
+    app.get(questions + "/:id/progress", adminHandler(async req=>readProgress(id(req))));
+    app.post(questions + "/:id/progress", adminHandler(async (req,reply) => {
       const file=await exportProgress(id(req),req.body);
-      if(!await sessionActive())return reply.code(401).send({detail:"登录已失效，请重新登录。"});
       return reply.header("Content-Disposition",'attachment; filename="research-materials.json"')
         .type("application/json; charset=utf-8").send(file);
     }));
