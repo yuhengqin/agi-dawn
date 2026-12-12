@@ -272,8 +272,7 @@ async function recordFetch(db: Db, sourceId: string, runId: number, run: { found
               error = ${run.error}, detail = nullif(coalesce(detail,'{}'::jsonb) || coalesce(${detail}::jsonb,'{}'::jsonb),'{}'::jsonb) WHERE id = ${runId}`;
 }
 
-/** `xSince` reads an X account again from that post, without moving its watermark back. */
-export async function collectSource(sourceId: string, opts: { force?: boolean; xSince?: string } = {}): Promise<CollectResult> {
+export async function collectSource(sourceId: string, opts: { force?: boolean } = {}): Promise<CollectResult> {
   const { sources: [source], runs: [run] } = await claimSources([sourceId], s =>
     (s.enabled || !!opts.force) && s.kind !== "mp_account" && s.kind !== "external");
   if (!source) return { sourceId, status: "skipped", found: 0, created: 0, revised: 0, error: "missing" };
@@ -283,7 +282,8 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
     return { sourceId, status: "skipped", found: 0, created: 0, revised: 0 };
   }
 
-  const firstImport = !source.cursor?.initializedAt;
+  const rename = source.kind === "x_search" ? source.cursor?.xRename : undefined;
+  const firstImport = !source.cursor?.initializedAt && !rename;
   let created = 0;
   let revised = 0;
   let found = 0;
@@ -310,12 +310,16 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
     else if (source.kind === "web_list") candidates = await fetchWebList(source);
     else if (source.kind === "json_list") candidates = await fetchJsonList(source);
     else {
-      const x = await fetchXSearch(source, opts.xSince);
+      const x = await fetchXSearch(source, rename);
       candidates = x.candidates;
       paidReceiptIds = x.receiptIds;
       if (x.lastId && !(nextCursor.lastTweetId && BigInt(String(nextCursor.lastTweetId)) > BigInt(x.lastId))) nextCursor.lastTweetId = x.lastId;
       // A search longer than one run keeps its position for the next runs (shown in the admin).
-      if (x.backlog.length) nextCursor.xBacklog = x.backlog;
+      if (rename) {
+        // Never mix these pages with the bounded, shared shard backlog.
+        if (x.backlog.length) nextCursor.xRename = {since:rename.since, next:x.backlog[0]!.next};
+        else delete nextCursor.xRename;
+      } else if (x.backlog.length) nextCursor.xBacklog = x.backlog;
       else delete nextCursor.xBacklog;
       detail = { pages: x.pages, truncated: x.truncated, backlog: x.backlog.length, backlogPages: x.backlogPages, dropped: x.dropped };
     }
@@ -358,8 +362,9 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
     ({ created, revised } = stored);
     await fillScheduledPublications(sourceId, { current: tx => currentRun(tx, run), queued: queuePublished });
 
-    if (firstImport) nextCursor.initializedAt = new Date().toISOString();
-    nextCursor.lastOkAt = new Date().toISOString();
+    if (firstImport || rename && !nextCursor.initializedAt) nextCursor.initializedAt = new Date().toISOString();
+    // A continued page covers older posts, not the time since the first page.
+    if (!rename?.next) nextCursor.lastOkAt = new Date().toISOString();
     const current = await sql.begin(async (tx) => {
       if (!await currentRun(tx, run, true)) return false;
       await recordFetch(tx, sourceId, run.id, { found, created, detail, cursor: nextCursor });
@@ -471,7 +476,7 @@ export async function collectXShard(key: string, sourceIds: string[]): Promise<{
 }
 
 /** X accounts read by shard: a plain query and a watermark (the first fetch of an account is its own). */
-const sharded = () => sql`kind = 'x_search' AND config->>'query' ~* ${SHARDABLE_SQL} AND coalesce(config->>'searchType', 'Latest') = 'Latest' AND cursor->>'lastTweetId' IS NOT NULL`;
+const sharded = () => sql`kind = 'x_search' AND config->>'query' ~* ${SHARDABLE_SQL} AND coalesce(config->>'searchType', 'Latest') = 'Latest' AND cursor->>'lastTweetId' IS NOT NULL AND cursor->'xRename' IS NULL`;
 
 /** Every minute: a shard is read when any of its accounts is due, all of them at once. */
 async function scheduleXShards(): Promise<number> {

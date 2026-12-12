@@ -1,13 +1,14 @@
 // An X account renamed under us: a search by the old handle finds nothing and still succeeds, so the
 // account only looks quiet. Accounts quiet for a day are looked up by their newest stored post; a new
 // author handle replaces the old one in the source, and the posts since that post are read at once.
-import { Reply, stub, tag } from "./setup.ts";
+import { gate, Reply, stub, tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { config } from "@agidawn/backend/config";
 import { closeDb, sql } from "@agidawn/backend/db";
 import { stopBoss } from "@agidawn/backend/jobs/queue";
 import { republishKey } from "@agidawn/backend/jobs/publication";
+import { collectSource, collectXShard } from "@agidawn/backend/sources/collect";
 import { followXRenames } from "@agidawn/backend/sources/x-renames";
 import { ProviderRejectedError } from "@agidawn/backend/providers/receipts";
 
@@ -20,7 +21,9 @@ const authors = new Map<string, string | null>();
 const later: Array<{ id: string; handle: string }> = [];
 const lookups: string[] = [];
 const searches: string[] = [];
-const socialdata = await stub((_hit, req) => {
+let hold: {handle:string; entered:ReturnType<typeof gate<void>>; release:ReturnType<typeof gate<void>>} | undefined;
+let paging: string | undefined;
+const socialdata = await stub(async (_hit, req) => {
   const url = new URL(req.url, "http://stub");
   const lookup = /^\/twitter\/tweets\/(\d+)$/.exec(url.pathname);
   if (lookup) {
@@ -36,6 +39,16 @@ const socialdata = await stub((_hit, req) => {
   const since = BigInt(/since_id:(\d+)/.exec(q)?.[1] ?? "0");
   const tweets = later.filter((p) => handles.has(p.handle.toLowerCase()) && BigInt(p.id) > since).reverse()
     .map((p) => ({ id_str: p.id, tweet_created_at: new Date().toISOString(), full_text: `Later post ${p.id}`, lang: "en", user: { name: p.handle, screen_name: p.handle } }));
+  if (hold && handles.has(hold.handle)) {
+    const block = hold;
+    hold = undefined;
+    block.entered.open();
+    await block.release.promise;
+  }
+  if (paging && handles.has(paging) && tweets.length) {
+    const page = Number(url.searchParams.get("cursor") ?? 0);
+    return {tweets:[tweets[page]], next_cursor:page+1<tweets.length?String(page+1):null};
+  }
   return { tweets, next_cursor: null };
 });
 process.env.SOCIALDATA_BASE_URL = socialdata.url;
@@ -147,6 +160,43 @@ test("accounts that still post, keep their handle in another case, lost their po
   assert.deepEqual(all.deleted.posts.map((p) => lookups.filter((l) => l === tid(p.n)).length), [1, 1, 1, 0], "the three newest stored posts at most");
   assert.ok(!lookups.includes(newest("active")), "an account with a post in the last day proves its handle");
   assert.ok(!lookups.includes(newest("paused")), "paused accounts are not looked up");
+});
+
+test("a single-source run taking over a rename inherits the missed interval and reports the superseded run", async () => {
+  const {id,h,watermark,source}=await accounts();
+  const target=id("renamed");
+  const blocked=hold={handle:h("newa").toLowerCase(),entered:gate(),release:gate()};
+  const follow=followXRenames({pauseMs:0});
+  await blocked.entered.promise;
+  const takeover=collectSource(target);
+  try {
+    for(let i=0;i<200;i++){
+      if((await sql`SELECT 1 FROM fetch_runs WHERE source_id=${target} AND status='skipped'`).length)break;
+      await new Promise(resolve=>setTimeout(resolve,10));
+    }
+  } finally {blocked.release.open();}
+  const [result,report]=await Promise.all([takeover,follow]);
+  assert.equal(result.created,2);
+  const rename=report.renamed.find(entry=>entry.sourceId===target)!;
+  assert.equal(rename.found,0);
+  assert.equal(rename.status,"skipped");
+  assert.equal(rename.created,0);
+  assert.equal((await source("renamed")).cursor.lastTweetId,watermark);
+  assert.equal((await sql`SELECT 1 FROM articles WHERE source_id=${target}`).length,3);
+});
+
+test("a rename continues across page limits without a queued shard skipping the remainder", async () => {
+  const {id,h,tid}=await accounts();
+  const target=id("renamed");
+  paging=h("newa").toLowerCase();
+  try {
+    for(let i=100;i<122;i++)later.push({id:tid(i),handle:h("newa")});
+    await followXRenames({pauseMs:0});
+    assert.equal((await collectXShard("old-plan",[target])).status,"skipped");
+    for(let i=0;i<2;i++)assert.equal((await collectSource(target)).status,"ok");
+    assert.equal((await sql`SELECT 1 FROM articles WHERE source_id=${target}`).length,25);
+    assert.equal((await collectXShard("after-replay",[target])).status,"ok");
+  } finally {paging=undefined;}
 });
 
 test("a quiet account is looked up again the next day, not answered from the day before", async () => {

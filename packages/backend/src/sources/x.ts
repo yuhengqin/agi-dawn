@@ -93,6 +93,9 @@ export interface XBacklog {
   next: string;
 }
 
+/** A rename can require several runs, independent of the normal watermark and shard backlog. */
+export interface RenameRead { since: string; next?: string }
+
 export interface XRead {
   tweets: SdTweet[];
   /** Paid search pages whose business effects must be committed before their receipts complete. */
@@ -119,7 +122,7 @@ export interface XFetch extends Omit<XRead, "tweets"> {
  * the old watermark, so nothing in between is skipped. Without a watermark (a source's very first
  * fetch) one page is read: its import is bounded anyway.
  */
-export async function readXSearch(base: string, opts: { lastId: string | null; backlog: XBacklog[]; subject: string; type?: "Latest" | "Top" }): Promise<XRead> {
+export async function readXSearch(base: string, opts: { lastId: string | null; backlog: XBacklog[]; subject: string; type?: "Latest" | "Top"; rename?: RenameRead }): Promise<XRead> {
   const { lastId } = opts;
   const backlog = opts.backlog.map((b) => ({ ...b }));
   const window = windowKey();
@@ -128,7 +131,7 @@ export async function readXSearch(base: string, opts: { lastId: string | null; b
   const all: SdTweet[] = [];
   const receiptIds = new Set<number>();
   const query = lastId ? `${base} since_id:${lastId}` : base;
-  let cursor: string | null = null;
+  let cursor: string | null = opts.rename?.next ?? null;
   let pages = 0;
   let truncated = false;
   for (;;) {
@@ -136,8 +139,13 @@ export async function readXSearch(base: string, opts: { lastId: string | null; b
     try {
       res = await search(query, cursor);
     } catch (error) {
+      // A rejected saved position restarts the rename from its durable lower bound.
+      if (cursor && !pages && error instanceof ProviderRejectedError && (error.status === 400 || error.status === 422)) {
+        cursor = null;
+        continue;
+      }
       // A later page failing keeps the pages already read; the search goes on from there next run.
-      if (!cursor) throw error;
+      if (!cursor || !pages) throw error;
       truncated = true;
       backlog.push({ query, next: cursor });
       break;
@@ -162,7 +170,7 @@ export async function readXSearch(base: string, opts: { lastId: string | null; b
     dropped += 1;
   }
   let backlogPages = 0;
-  while (backlog.length > 0 && backlogPages < MAX_BACKLOG_PAGES) {
+  while (!opts.rename && backlog.length > 0 && backlogPages < MAX_BACKLOG_PAGES) {
     const stretch = backlog[0]!;
     let res: Awaited<ReturnType<typeof search>>;
     try {
@@ -190,15 +198,16 @@ export async function readXSearch(base: string, opts: { lastId: string | null; b
 
 /**
  * One account's own search (its first fetch, a query of its own, or a manual run from the admin), from
- * its watermark or from an earlier post (`since`).
+ * its watermark or a durable earlier position after an account rename.
  */
-export async function fetchXSearch(source: SourceRow, since?: string): Promise<XFetch> {
+export async function fetchXSearch(source: SourceRow, rename?: RenameRead): Promise<XFetch> {
   const handle = selfThreadHandle(source);
   const base = handle ? `from:${handle} (-filter:replies OR filter:self_threads)` : String(source.config.query ?? "");
   if (!base) throw new FetchError("query missing");
   const { tweets, ...read } = await readXSearch(base, {
-    lastId: since ?? source.cursor?.lastTweetId ?? null,
-    backlog: Array.isArray(source.cursor?.xBacklog) ? source.cursor.xBacklog : [],
+    lastId: rename?.since ?? source.cursor?.lastTweetId ?? null,
+    rename,
+    backlog: !rename && Array.isArray(source.cursor?.xBacklog) ? source.cursor.xBacklog : [],
     subject: `source:${source.id}`,
     type: source.config.searchType ?? "Latest",
   });
@@ -217,7 +226,7 @@ const SHARD_MAX_ACCOUNTS = 24;
 
 /** The account a source reads, when it can share a search: a plain query and a watermark already set. */
 export function shardHandle(s: Pick<SourceRow, "kind" | "config" | "cursor">): string | null {
-  if (s.kind !== "x_search" || (s.config.searchType ?? "Latest") !== "Latest" || !s.cursor?.lastTweetId) return null;
+  if (s.kind !== "x_search" || (s.config.searchType ?? "Latest") !== "Latest" || !s.cursor?.lastTweetId || s.cursor.xRename) return null;
   return SHARDABLE.test(String(s.config.query ?? "")) ? xHandle(s.config) : null;
 }
 

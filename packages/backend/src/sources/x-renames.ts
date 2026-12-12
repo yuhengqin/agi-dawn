@@ -16,7 +16,9 @@ export interface XRename {
   sourceId: string;
   from: string;
   to: string;
-  /** Posts found when the account was read again under its new handle. */
+  status: "ok" | "skipped" | "failed";
+  created: number;
+  /** Only a committed read reports its search results. */
   found: number;
 }
 
@@ -56,7 +58,10 @@ export async function followXRenames(opts: { now?: number; pauseMs?: number } = 
     const query = s.query.replace(handle, `$1${to}`);
     const name = s.name.replace(handle, `$1${to}`);
     const applied = await sql.begin(async (tx) => {
-      const [changed] = await tx`UPDATE sources SET config = jsonb_set(config, '{query}', to_jsonb(${query}::text)), name = ${name}, updated_at = now()
+      const [changed] = await tx`UPDATE sources SET config = jsonb_set(config, '{query}', to_jsonb(${query}::text)), name = ${name},
+        cursor = coalesce(cursor,'{}'::jsonb) || jsonb_build_object('xRename',
+          jsonb_build_object('since',coalesce(cursor#>>'{xRename,since}',${s.tweet_ids[0]!}::text))),
+        next_fetch_at=now(), updated_at = now()
         WHERE id=${s.id} AND enabled AND kind='x_search' AND config->>'query'=${s.query} AND name=${s.name}
           AND extract(epoch FROM updated_at)::text=${s.version} RETURNING id`;
       if (!changed) return false;
@@ -66,8 +71,8 @@ export async function followXRenames(opts: { now?: number; pauseMs?: number } = 
       return true;
     });
     if (!applied) continue;
-    const read = await collectSource(s.id, { xSince: s.tweet_ids[0] });
-    renamed.push({ sourceId: s.id, from, to, found: read.found });
+    const read = await collectSource(s.id);
+    renamed.push({ sourceId:s.id, from, to, status:read.status, created:read.created, found:read.status==="ok" ? read.found : 0 });
   }
   return { checked: quiet.length, renamed, privateAccounts };
 }
