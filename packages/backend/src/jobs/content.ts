@@ -90,7 +90,13 @@ export const failureGroupSql = (column = "processing_error") =>
 
 export async function requeueFailed(group: string | null): Promise<{ requeued: number }> {
   const rows = await sql<{ id: string }[]>`UPDATE articles SET processing_state = 'new', processing_attempts = 0,
-    processing_retry_at = NULL, processing_error = NULL WHERE processing_state = 'failed'
+    processing_retry_at = NULL, processing_error = NULL,
+    body_refresh_requested_at = CASE WHEN EXISTS (
+      SELECT 1 FROM receipts r WHERE r.subject='article:'||articles.id AND r.service='jina' AND r.purpose='body_fallback'
+        AND r.status='received' AND r.request->>'url'=articles.url AND r.request->'task'->>'revision'=articles.revision::text
+        AND r.request->'task'->>'refresh' IS NOT DISTINCT FROM extract(epoch FROM articles.body_refresh_requested_at)::text
+    ) THEN clock_timestamp() ELSE body_refresh_requested_at END
+    WHERE processing_state = 'failed'
     AND (${group}::text IS NULL OR ${failureGroupSql()} = ${group}) RETURNING id`;
   for (const { id } of rows.slice(0, 500)) await queueProcessing(id);
   return { requeued: rows.length };

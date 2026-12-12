@@ -91,7 +91,7 @@ export async function searchTweets(query: string, opts: { purpose: string; subje
   const sp = new URLSearchParams({ query, type });
   if (opts.cursor) sp.set("cursor", opts.cursor);
   const receipt = await get<{ tweets?: SdTweet[] }>(`/twitter/search?${sp}`,
-    { purpose: opts.purpose, subject: opts.subject, identity: { query, type, cursor: opts.cursor ?? null, window: opts.window }, requestSummary: { query, type } },
+    { purpose: opts.purpose, subject: opts.subject, waitForPendingMs: 60_000, identity: { query, type, cursor: opts.cursor ?? null, window: opts.window }, requestSummary: { query, type } },
     {
       // Deeper pages of a search over two dozen accounts can take well over 20 seconds.
       timeoutMs: 60_000,

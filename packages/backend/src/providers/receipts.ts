@@ -7,6 +7,7 @@
 //    caller. ops.recover releases it once after 30 minutes (operations/recover.ts), so a lost answer
 //    costs at most one repeat; after that it waits for the admin. A primary handed to a backup stays
 //    unknown for billing and is not automatically released or sent again.
+import { setTimeout as delay } from "node:timers/promises";
 import { sql, type Db } from "../db.ts";
 import { sha256, stableJson } from "../lib/ids.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
@@ -165,8 +166,10 @@ export interface ReceiptRequest {
   attemptTag?: string;
   /** A backup request continues this logical request without resending its unknown primary (marked on the primary). */
   fallbackFor?: string;
+  /** A second collector can take over a running fetch. Wait only for its already-paid page. */
+  waitForPendingMs?: number;
   /** Bind a pre-upgrade receipt to its new key under the same service lock as a new claim. */
-  adoptLegacy?: (tx: Db, logicalKey: string) => Promise<void>;
+  legacyJinaBody?: {targetUrl: string; subject: string; task: {revision: number; refresh: string | null}};
 }
 
 export interface ReceiptResult {
@@ -249,6 +252,22 @@ async function checkBudget(tx: Db, service: string, model?: string | null): Prom
   if (c.day >= budget.per_day) throw new BudgetExceededError(service, "day", 3600);
 }
 
+// The former daily Markdown key did not include the article or refresh. Preserve all attempts and releases.
+async function adoptJinaBodyReceipt(tx: Db, key: string, {targetUrl, subject, task}: NonNullable<ReceiptRequest["legacyJinaBody"]>) {
+  // Another refresh is not permission to bypass an unresolved bill for this article.
+  const [prior] = await tx`SELECT id,status FROM receipts WHERE service='jina' AND purpose='body_fallback'
+    AND subject=${subject} AND request->>'url'=${targetUrl} AND request ? 'task'
+    AND logical_key<>${key} AND status IN ('pending','unknown') LIMIT 1`;
+  if (prior?.status === "unknown") throw new ReceiptUnknownError(prior.id, "Earlier body request outcome is unknown");
+  if (prior) throw new ReceiptBusyError("Earlier body request is in flight");
+  await tx`UPDATE receipts SET logical_key=${key}, request=request || ${tx.json({task})}
+    WHERE NOT EXISTS (SELECT 1 FROM receipts WHERE logical_key=${key})
+      AND id=(SELECT id FROM receipts WHERE service='jina' AND purpose='body_fallback'
+        AND subject=${subject} AND request->>'url'=${targetUrl} AND NOT (request ? 'task')
+        AND (status IN ('pending','unknown') OR extract(epoch FROM created_at) >= coalesce(${task.refresh}::numeric,0))
+        ORDER BY (status IN ('pending','unknown')) DESC, id DESC LIMIT 1 FOR UPDATE)`;
+}
+
 /**
  * Runs a paid request at most once per logical key and returns its raw response.
  * A caller persisting business results completes the receipt in the same transaction.
@@ -259,7 +278,7 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
   const claimed = await sql.begin(async (tx) => {
     // Serialise budget checks per service so concurrent workers cannot overshoot.
     await tx`SELECT pg_advisory_xact_lock(hashtext(${"budget:" + req.service}))`;
-    await req.adoptLegacy?.(tx, logicalKey);
+    if (req.legacyJinaBody) await adoptJinaBodyReceipt(tx, logicalKey, req.legacyJinaBody);
     const [existing] = await tx<ReceiptRow[]>`
       SELECT id, status, response, created_at, updated_at FROM receipts WHERE logical_key = ${logicalKey} FOR UPDATE`;
     if (existing?.status === "received" || existing?.status === "completed") return { kind: "reuse" as const, row: existing };
@@ -297,7 +316,19 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
   });
 
   if (claimed.kind === "reuse") return { receiptId: claimed.row.id, response: claimed.row.response, reused: true };
-  if (claimed.kind === "busy") throw new ReceiptBusyError(`Receipt ${claimed.row.id} is in flight`);
+  if (claimed.kind === "busy") {
+    const deadline = performance.now() + (req.waitForPendingMs ?? 0);
+    for (let wait=100; performance.now()<deadline; wait=Math.min(wait*2,1000)) {
+      await delay(wait, undefined, {signal: shutdownSignal.signal});
+      const [saved] = await sql<ReceiptRow[]>`SELECT id, status, response FROM receipts WHERE id=${claimed.row.id}`;
+      if (saved?.status === "received" || saved?.status === "completed") {
+        return { receiptId: saved.id, response: saved.response, reused: true };
+      }
+      if (saved?.status === "unknown") throw new ReceiptUnknownError(saved.id, "Paid request outcome is unknown");
+      if (saved?.status !== "pending") break;
+    }
+    throw new ReceiptBusyError(`Receipt ${claimed.row.id} has no reusable response yet`);
+  }
   if (claimed.kind === "unknown") {
     throw new ReceiptUnknownError(claimed.row.id, `Receipt ${claimed.row.id} has an unknown outcome; it is released once automatically, then from the admin`);
   }

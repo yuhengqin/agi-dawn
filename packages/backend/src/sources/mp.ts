@@ -24,7 +24,7 @@ async function fetchBody(url: string, sourceId: string, identity: string): Promi
     return { body: await mpArticle(url, { subject: sourceId, identity }), passing: null };
   } catch (error) {
     const kind = failureKind(error);
-    if (kind === "budget") throw error;
+    if (kind === "budget" || kind === "busy" || kind === "unknown") throw error;
     return { body: null, passing: kind === "refused" ? null : String(error instanceof Error ? error.message : error).slice(0, 200) };
   }
 }
@@ -112,7 +112,7 @@ export async function checkMpAccount(sourceId: string, reason: "schedule" | "man
   } catch (error) {
     const message = String(error instanceof Error ? error.message : error).slice(0, 500);
     const kind = failureKind(error);
-    const soft = kind === "budget" || kind === "outage";
+    const soft = ["budget","busy","unknown","outage"].includes(kind);
     if (!await sql.begin(async tx => {
       if (!await currentRun(tx, run, true)) return false;
       await tx`

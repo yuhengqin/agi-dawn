@@ -13,7 +13,7 @@ import {setVisibility} from "@agidawn/backend/operations/editorial";
 import {canReadArticleBody} from "@agidawn/backend/publication/access";
 import {logicalKeyFor} from "@agidawn/backend/providers/receipts";
 import {config} from "@agidawn/backend/config";
-import {queueProcessing,processArticle} from '@agidawn/backend/jobs/content';
+import {queueProcessing,processArticle,requeueFailed} from '@agidawn/backend/jobs/content';
 
 const T = tag();
 const SOURCE = `recovery-${T}`;
@@ -60,6 +60,10 @@ test("Jina reuses an earlier day's unknown receipt, respects a spent window and 
       VALUES(${old},'jina','body_fallback',${subject},'unknown',${sql.json({url})},'2020-01-01') RETURNING id`;
     assert.equal((await processArticle(articleId)).state, "retrying");
     assert.equal(provider.hits(), 0);
+    await queueProcessing(articleId, {refresh:true});
+    assert.equal((await processArticle(articleId)).state, "retrying");
+    assert.equal(provider.hits(), 0, "manual refresh cannot bypass a still unknown bill");
+    await sql`UPDATE articles SET body_refresh_requested_at=NULL WHERE id=${articleId}`;
     await sql`UPDATE receipts SET status='failed' WHERE id=${receipt!.id}`;
     await processArticle(articleId);
     assert.equal(provider.hits(), 1);
@@ -81,6 +85,26 @@ test("Jina reuses an earlier day's unknown receipt, respects a spent window and 
     if (key === undefined) delete process.env.JINA_API_KEY; else process.env.JINA_API_KEY = key;
     if (base === undefined) delete process.env.JINA_BASE_URL; else process.env.JINA_BASE_URL = base;
     await provider.close(); await page.close();
+  }
+});
+
+test("an explicit retry can replace an unusable paid body without re-buying it on automatic retries", async () => {
+  config.allowPrivateNetworkFetch = true;
+  const page = await stub(() => new Reply(503,{}));
+  const provider = await stub((hit) => hit===1 ? "too short" : "A recovered full article. ".repeat(80));
+  const key = process.env.JINA_API_KEY, base = process.env.JINA_BASE_URL;
+  process.env.JINA_API_KEY = "test-key"; process.env.JINA_BASE_URL = provider.url;
+  try {
+    const {articleId} = await upsertMaterial({sourceId:SOURCE,url:page.url+"/short",title:"Unusable",via:"fetch"});
+    for(let i=0;i<3;i++) await processArticle(articleId);
+    assert.equal(provider.hits(),1);
+    await requeueFailed("全文暂未取得可靠正文");
+    assert.equal((await processArticle(articleId)).state,"ready");
+    assert.equal(provider.hits(),2);
+  } finally {
+    if (key === undefined) delete process.env.JINA_API_KEY; else process.env.JINA_API_KEY = key;
+    if (base === undefined) delete process.env.JINA_BASE_URL; else process.env.JINA_BASE_URL = base;
+    await page.close(); await provider.close();
   }
 });
 

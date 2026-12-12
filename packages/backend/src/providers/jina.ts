@@ -36,15 +36,7 @@ export async function jinaRead(
       service: "jina", model: null, purpose: opts.purpose, subject: opts.subject,
       identity: task ? { url: targetUrl, format, subject: opts.subject, task } : { url: targetUrl, day, format },
       requestSummary: task ? { url: targetUrl, task } : { url: targetUrl },
-      // Keep the receipt ID and all release/attempt history. Old body readers always requested Markdown.
-      adoptLegacy: task && format === "markdown" ? async (tx, key) => {
-        await tx`UPDATE receipts SET logical_key=${key}, request=request || ${tx.json({task})}
-          WHERE NOT EXISTS (SELECT 1 FROM receipts WHERE logical_key=${key})
-            AND id=(SELECT id FROM receipts WHERE service='jina' AND purpose='body_fallback'
-              AND subject=${opts.subject} AND request->>'url'=${targetUrl} AND NOT (request ? 'task')
-              AND (status IN ('pending','unknown') OR extract(epoch FROM created_at) >= coalesce(${task.refresh}::numeric,0))
-              ORDER BY (status IN ('pending','unknown')) DESC, id DESC LIMIT 1 FOR UPDATE)`;
-      } : undefined,
+      legacyJinaBody: task && format === "markdown" ? { targetUrl, subject: opts.subject, task } : undefined,
     },
     async () => {
       const res = await guardedFetch(`${base}/${targetUrl}`, {

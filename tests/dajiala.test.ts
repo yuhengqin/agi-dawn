@@ -87,6 +87,37 @@ test("a paused account cannot receive a body or retry flag from its old schedule
   }
 });
 
+test("overlapping account checks share a pending paid body without spending the last retry", async () => {
+  const entered = gate(), release = gate(), id="overlap-"+tag(), url=MP_URL+"-overlap";
+  await sql`INSERT INTO sources(id,name,kind,config) VALUES(${id},'overlap','mp_account',${sql.json({ghid:id})})`;
+  let bodyCalls = 0;
+  const provider = await stub(async (_hit,req) => {
+    if (req.url.includes("post_history")) return {code:0,data:[{position:1,url,title:"Shared",
+      post_time:Math.floor(Date.now()/1000)-300,sn:id}],remain_money:100};
+    if (++bodyCalls < 3) return new Reply(503,{error:"busy"});
+    entered.open(); await release.promise;
+    return {code:0,title:"Shared",content:"<p>Recovered body</p>"};
+  });
+  process.env.DAJIALA_BASE_URL = provider.url;
+  try {
+    await checkMpAccount(id,"manual");
+    await checkMpAccount(id,"manual");
+    const old = checkMpAccount(id,"manual");
+    await entered.promise;
+    const latest = checkMpAccount(id,"schedule");
+    await new Promise(resolve=>setTimeout(resolve,250));
+    release.open();
+    assert.equal((await old).status,"skipped");
+    assert.equal((await latest).status,"ok");
+    const [article]=await sql`SELECT body_status,body_text FROM articles WHERE source_id=${id}`;
+    assert.equal(article!.body_status,"ok");
+    assert.match(article!.body_text,/Recovered body/);
+    assert.equal(bodyCalls,3);
+  } finally {
+    release.open(); process.env.DAJIALA_BASE_URL = dajiala.url; await provider.close();
+  }
+});
+
 /** A plain HTTP origin for redirect answers; `hits` records every request it receives. */
 async function origin(answer: (url: URL, res: http.ServerResponse) => void) {
   const hits: string[] = [];

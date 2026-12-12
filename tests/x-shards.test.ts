@@ -290,3 +290,19 @@ test("a shard cannot overwrite the watermark of a member collected separately wh
   const runs = await sql`SELECT status FROM fetch_runs WHERE source_id=${id} ORDER BY id DESC LIMIT 2`;
   assert.deepEqual(runs.map(row=>row.status), ["ok","skipped"]);
 });
+
+test("overlapping X reads of the same paid page share the first response", async () => {
+  const id = IDS[0]!, start = String(WATERMARK - 117n);
+  await sql`UPDATE sources SET cursor=${sql.json({lastTweetId:start})} WHERE id=${id}`;
+  const block = held = {entered:gate(),release:gate()};
+  const first=collectSource(id,{force:true});
+  await block.entered.promise;
+  const last=collectSource(id,{force:true});
+  await new Promise(resolve=>setTimeout(resolve,250));
+  block.release.open();
+  assert.equal((await first).status,"skipped");
+  assert.equal((await last).status,"ok");
+  assert.equal((await cursorOf(id)).lastTweetId,String(BASE+104n));
+  const [row]=await sql`SELECT attempts FROM receipts WHERE subject=${"source:"+id} AND request->>'query' LIKE ${"%since_id:"+start} ORDER BY id LIMIT 1`;
+  assert.equal(row!.attempts,1);
+});

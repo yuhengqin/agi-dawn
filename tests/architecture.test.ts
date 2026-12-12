@@ -81,7 +81,7 @@ test("public routes read content only through the public read layer", () => {
 
 // Write owners of the public projection, paid receipts, editorial decisions, audit and feedback.
 const OWNERS: Record<string, string> = {
-  publications: "publication/", pool_search: "publication/",
+  publications: "publication/", pool_search: "publication/", publication_reading: "publication/",
   receipts: "providers/receipts.ts", receipt_attempts: "providers/receipts.ts",
   editorial_overrides: "operations/editorial.ts",
   audit_log: "audit.ts",

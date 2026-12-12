@@ -8,7 +8,7 @@ import { sha256 } from "../lib/ids.ts";
 import { enqueue, QUEUES, shutdownSignal } from "../jobs/queue.ts";
 import { claimSources, currentRun, storeCurrent, type CollectionRun } from "./runs.ts";
 import { queuePublished } from "../jobs/content.ts";
-import { BudgetExceededError, completeReceipt } from "../providers/receipts.ts";
+import { failureKind, completeReceipt } from "../providers/receipts.ts";
 import { fetchRss } from "./rss.ts";
 import { fetchDetail, fetchWebList, isCallToActionTitle, needsTitle, type DetailNeed } from "./web-list.ts";
 import { unsupportedConfig } from "./config-keys.ts";
@@ -208,7 +208,7 @@ export async function enrichDetails(candidates: CollectionCandidate[], source: S
       } catch (error) {
         if (shutdownSignal.signal.aborted) throw error;
         // A spent provider budget is not the source's failure.
-        if (error instanceof BudgetExceededError) providerBudgetSpent = true;
+        if (failureKind(error) === "budget") providerBudgetSpent = true;
         else reads.failures.push({ url: c.url, error: String(error instanceof Error ? error.message : error).slice(0, 300) });
         // A page the site refuses (paywall, captcha, blocked address) is read under these rules once, like
         // a page without the fields: read again on every run it took the budget from the entries behind
@@ -372,7 +372,7 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
     const message = String(error instanceof Error ? error.message : error).slice(0, 1000);
     const current = await sql.begin(async tx => {
       if (!await currentRun(tx, run, true)) return false;
-      await recordFetch(tx, sourceId, run.id, { found, created, detail: null, error: message, budget: error instanceof BudgetExceededError });
+      await recordFetch(tx, sourceId, run.id, { found, created, detail: null, error: message, budget: ["budget","busy","unknown"].includes(failureKind(error)) });
       return true;
     });
     if (!current) return { sourceId, status: "skipped", found, created, revised };
@@ -455,7 +455,7 @@ export async function collectXShard(key: string, sourceIds: string[]): Promise<{
   } catch (error) {
     if (shutdownSignal.signal.aborted) throw error;
     const message = String(error instanceof Error ? error.message : error).slice(0, 1000);
-    const budget = error instanceof BudgetExceededError;
+    const budget = ["budget","busy","unknown"].includes(failureKind(error));
     const failed = await sql.begin(async tx => {
       let active = 0;
       for (const run of runs) {
