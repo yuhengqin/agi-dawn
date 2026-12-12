@@ -47,6 +47,13 @@ test('continued reading follows public links in both directions and never expose
   const preview=()=>app.inject('/api/site/items/'+citing+'/preview/'+context.key);
   assert.deepEqual((await preview()).json(),(await refs(citing)).outgoing[0]);
   assert.equal((await preview()).headers['cache-control'],'no-store');
+  await sql`UPDATE publications SET source_id=${b} WHERE article_id=${citing}`;
+  assert.equal((await preview()).statusCode,404);
+  assert.deepEqual((await refs(citing)).outgoing,[]);
+  assert.deepEqual((await refs(linked)).incoming,[]);
+  assert.equal((await evidence()).statusCode,404);
+  await sql`UPDATE publications SET source_id=${a} WHERE article_id=${citing}`;
+  assert.equal((await evidence()).statusCode,200);
   await sql`UPDATE sources SET site_fulltext=false WHERE id=${a}`;
   assert.equal((await preview()).statusCode,404);
   assert.deepEqual((await detail(linked)).json().related,[]);

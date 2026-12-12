@@ -71,6 +71,11 @@ test("archived images freeze a version and every public read checks current perm
     assert.equal(first.statusCode,200);
     assert.equal(first.headers["cache-control"],"no-store");
     assert.deepEqual(first.rawPayload,pixels);
+    await sql`INSERT INTO sources(id,name,kind,site_fulltext) VALUES ('asset-other','Other','rss',true)`;
+    await sql`UPDATE publications SET source_id='asset-other' WHERE article_id=${articleId}`;
+    assert.equal((await app.inject(route)).statusCode,404);
+    await sql`UPDATE publications SET source_id='asset-reader' WHERE article_id=${articleId}`;
+    assert.deepEqual((await app.inject(route)).rawPayload,pixels);
     pixels=await sharp({create:{width:40,height:30,channels:3,background:"#d0e3e0"}}).png().toBuffer();
     await archiveSnapshot(snapshot!.id);
     assert.equal(hits,1,"a complete snapshot never fetches a changed image URL again");

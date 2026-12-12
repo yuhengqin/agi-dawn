@@ -11,7 +11,7 @@ export class StaleTranslation extends Error {}
 
 export async function assertBodyEligible(tx:Db,articleId:string,revision:number){
   const [eligible]=await tx`SELECT 1 ${READER_FROM} JOIN reader_translations t ON t.article_id=a.id
-    WHERE a.id=${articleId} AND a.source_id=p.source_id AND ${readerVisible} AND ${readerBodyAllowed} AND a.body_status='ok'
+    WHERE a.id=${articleId} AND ${readerVisible} AND ${readerBodyAllowed} AND a.body_status='ok'
     AND a.body_revision=${revision} AND t.body_revision=a.body_revision AND t.source_html=a.body_html
     AND t.status='pending'`;
   if(!eligible)throw new StaleTranslation('Body revision or translation eligibility changed');

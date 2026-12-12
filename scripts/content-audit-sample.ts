@@ -74,7 +74,7 @@ export function chooseSamples<T extends Candidate>(pool: T[], options: Options) 
   return [...selected.values()];
 }
 
-const available = sql`${readerVisible} AND ${readerBodyAllowed} AND a.source_id=p.source_id
+const available = sql`${readerVisible} AND ${readerBodyAllowed}
   AND a.body_status='ok' AND a.body_revision IS NOT NULL AND nullif(trim(a.body_html),'') IS NOT NULL`;
 
 interface Row extends Omit<Candidate, "abnormal" | "complex"> {

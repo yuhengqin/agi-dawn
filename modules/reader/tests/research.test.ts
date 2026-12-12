@@ -149,6 +149,53 @@ test('research follows the exact current representation even if it is older than
   assert.deepEqual(await matches(),[]);
 });
 
+test('a mismatched publication cannot expose body text or a translation, even through saved research references',async()=>{
+  const {articleId}=await save('source-check','Distinctiveprivatephrase.');
+  const item='/api/site/items/'+articleId;
+  const publicResults=async(q:string)=>(await app.inject('/api/site/articles?q='+encodeURIComponent(q))).json().total;
+  await sql`INSERT INTO sources(id,name,kind,site_fulltext) VALUES('another-public','Another','rss',true)`;
+  await sql`UPDATE sources SET site_fulltext=true WHERE id=${source}`;
+  await sql`UPDATE reader_translations SET status='translated',complete=true,body_html='<p>独立许可核实</p>' WHERE article_id=${articleId}`;
+  await indexResearch();
+  const hit=(await results('独立许可核实')).items[0]!;
+  assert.equal(hit.field,'translation');
+  const original=(await results('Distinctiveprivatephrase')).items[0]!;
+  assert.equal(original.field,'archive');
+  const excerpt=(value:ResearchHit)=>post(base+'/articles/'+articleId+'/excerpt',ref(value));
+  const url=questions+'/'+(await post(questions,{question:'检查当前来源'})).json().question.id;
+  assert.equal((await post(url,{expectedVersion:1,pins:[ref(hit),ref(original)]},'PATCH')).statusCode,200);
+  const notes=async()=>(await app.inject({url:url+'/notes.md',headers})).body;
+  const allowed=async()=>{
+    assert.equal((await app.inject(item)).json().body.language,'translation');
+    assert.equal(await publicResults('Distinctiveprivatephrase'),1);
+    assert.equal(await publicResults('独立许可核实'),1);
+    assert.match(await notes(),/独立许可核实/);
+    assert.equal((await excerpt(hit)).statusCode,200);
+  };
+  await allowed();
+  try{
+    await sql`UPDATE publications SET source_id='another-public' WHERE article_id=${articleId}`;
+    for(const permission of [false,true]){
+      await sql`UPDATE sources SET site_fulltext=${permission} WHERE id=${source}`;
+      const detail=(await app.inject(item)).json();
+      assert.equal(detail.body,null);assert.equal(detail.bodyState.status,'not-permitted');
+      assert.equal(await publicResults('Distinctiveprivatephrase'),0);
+      assert.equal(await publicResults('独立许可核实'),0);
+      assert.deepEqual((await results('独立许可核实')).items,[]);
+      assert.equal((await excerpt(hit)).statusCode,409);
+      assert.equal((await excerpt(original)).json().hit.text,original.text);
+      assert.equal((await app.inject({url,headers})).json().pinned[0],null);
+      assert.deepEqual((await app.inject({url:url+'/progress',headers})).json().materials,[]);
+      const markdown=await notes();
+      assert.doesNotMatch(markdown,/独立许可核实/);assert.match(markdown,/Distinctiveprivatephrase/);
+    }
+  }finally{
+    await sql`UPDATE publications SET source_id=${source} WHERE article_id=${articleId}`;
+    await sql`UPDATE sources SET site_fulltext=true WHERE id=${source}`;
+  }
+  await allowed();
+});
+
 test('only current, permitted translations can be retrieved or pinned and stale references never substitute new content',async()=>{
   const {articleId}=await save('translated','Priority queue.');
   await sql`UPDATE sources SET site_fulltext=true WHERE id=${source}`;
