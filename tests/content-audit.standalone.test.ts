@@ -63,6 +63,44 @@ test("independent missing paragraphs, order, tail, media, table values and conta
   assert.equal(localClues(describe("<p>A preview…</p>")).openEnding, true);
 });
 
+test("a shared paragraph cannot account for a second occurrence of a substring, but adjacent splits are equivalent", () => {
+  const anchor = "<p>The default is disabled for all users.</p>";
+  const compare = (left: string, right: string) => compareReference(describe(left), describe(right), storedAt, null);
+  const lost = compare(anchor + "<p>disabled</p>", anchor);
+  assert.equal(lost.status, "review");
+  assert.deepEqual(lost.missing, [2]);
+  assert.deepEqual(lost.tail, [2]);
+  assert.deepEqual(compare(anchor, anchor + "<p>disabled</p>").extra, [2]);
+  assert.deepEqual(compare(anchor + "<p>disabled</p><p>disabled</p>", anchor + "<p>disabled</p>").missing, [3]);
+  const split = "<p>The default is</p><p>disabled for all users.</p>";
+  for (const [a, b] of [[first + split + last, first + anchor + last], [first + anchor, first + split]] as const) {
+    const result = compare(a, b);
+    assert.equal(result.status, "no-difference-found");
+    assert.deepEqual(result.missing, []);
+    assert.deepEqual(result.extra, []);
+  }
+  assert.equal(compare(first + split + "<p>disabled</p>" + last, first + anchor + last).status, "review");
+});
+
+test("standalone media, captions and media in table cells survive the audit without revealing resource addresses", () => {
+  const video = '<video controls><source src="/sample.mp4?secret=hidden"></video>';
+  const audio = '<audio src="/speech.ogg?secret=hidden"></audio>';
+  const caption = "<caption>Notes</caption>";
+  for (const [full, reduced, kind] of [
+    [video, "", "video"], [audio, "", "audio"], [video, video.replace("sample", "other"), "video"],
+    [table.replace("<tr>", caption + "<tr>"), table, "caption"],
+    [table.replace("42", "42" + illustration), table, "image"],
+    [table.replace("42", "42" + video), table, "video"],
+  ] as const) {
+    const before = describe(first + full), after = describe(first + reduced);
+    const lost = compareReference(before, after, storedAt, null);
+    assert.equal(lost.status, "review", kind);
+    assert.ok(lost.missing.some(n => before[n - 1]!.kind === kind) || lost.technical.some(d => d.kind === kind), kind);
+    assert.equal(compareReference(before, before, storedAt, null).status, "no-difference-found");
+    assert.doesNotMatch(safeJson(before), /secret|sample\.mp4|speech\.ogg|chart\.jpg|do-not-export/);
+  }
+});
+
 test("block evidence keeps structure and translation positions without executing or leaking markup", () => {
   for (const target of ["http://example.org", "https://example.org/?token=test", "https://127.0.0.1/", "https://r.jina.ai/page",
     "https://user:pass@example.org/secret", "https://intranet.local/x", "javascript:void(0)"]) {

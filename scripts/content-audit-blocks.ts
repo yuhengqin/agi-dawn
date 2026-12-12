@@ -6,9 +6,10 @@ import { inspectTranslation, type Finding } from "../modules/reader/translation/
 
 interface Block {
   n: number;
-  kind: "heading" | "text" | "caption" | "code" | "table" | "image";
+  kind: "heading" | "text" | "caption" | "code" | "table" | "image" | "video" | "audio";
   text: string;
   imageKey?: string;
+  mediaKey?: string;
   columns?: number[];
 }
 
@@ -38,6 +39,14 @@ export function blocks(html: string, base: string | null): Block[] {
     if (node.type !== "tag") return;
     const el = $(node);
     if (node.name === "br") { pending += "\n"; return; }
+    if (node.name === "video" || node.name === "audio") {
+      flush(kind);
+      const sources = [el.attr("src"), el.attr("data-src"), el.attr("poster"),
+        ...el.find("source,track").toArray().map(child => $(child).attr("src") || $(child).attr("data-src"))];
+      const keys = sources.flatMap(src => src ? [imageKey(src, base) ?? shortHash(src)] : []);
+      push(node.name, el.attr("aria-label") ?? "", { mediaKey: shortHash(JSON.stringify(keys)) });
+      return;
+    }
     if (el.is("img,figure svg,figure canvas")) {
       flush(kind);
       push("image", el.attr("alt") ?? el.attr("aria-label") ?? "", {
@@ -53,9 +62,16 @@ export function blocks(html: string, base: string | null): Block[] {
     }
     if (el.is("table,[role=table]")) {
       flush(kind);
+      for (const caption of el.children("caption,[role=caption]").toArray()) {
+        for (const child of caption.children) visit(child, "caption");
+        flush("caption");
+      }
       const rows = el.find("tr,[role=row]").toArray().map(row =>
         $(row).find("th,td,[role=cell],[role=columnheader],[role=rowheader]").toArray().map(cell => collapseWhitespace($(cell).text())));
       push("table", rows.map(row => row.join("\t")).join("\n"), { columns: rows.map(row => row.length) });
+      for (const media of el.find("img,video,audio,figure svg,figure canvas").toArray()) {
+        if (!$(media).closest("caption,[role=caption]").length) visit(media, "text");
+      }
       return;
     }
     const group = el.is("p,div,section,article,blockquote,li,dd,dt,figure,figcaption,h1,h2,h3,h4,h5,h6");
@@ -71,14 +87,57 @@ export function blocks(html: string, base: string | null): Block[] {
 
 const prose = (items: Block[]) => items.filter(b => ["text", "heading", "caption"].includes(b.kind));
 const normalize = (text: string) => text.normalize("NFKC").replace(/\s+/g, "");
-const signature = (b: Block) => b.kind === "image" ? b.imageKey ?? b.text : b.text;
+const signature = (b: Block) => b.imageKey ?? b.mediaKey ?? b.text;
 
 function differences(reference: Block[], original: Block[]) {
-  return (["image", "code", "table"] as const).flatMap(kind => {
+  return (["image", "video", "audio", "code", "table"] as const).flatMap(kind => {
     const before = reference.filter(b => b.kind === kind), after = original.filter(b => b.kind === kind);
     if (before.length === after.length && before.every((b, i) => signature(b) === signature(after[i]!))) return [];
     return [{ kind, reference: before.map(b => b.n), original: after.map(b => b.n) }];
   });
+}
+
+// Consume exact matches once, then compare only whole adjacent unmatched blocks.
+// Looking anywhere inside the other article could count the same sentence twice.
+function compareProse(before: Block[], after: Block[]) {
+  const parts = (items: Block[]) => items.map(b => ({ n: b.n, text: normalize(b.text), matched: false }));
+  const left = parts(before), right = parts(after);
+  const joined = (items: typeof left) => items.map(b => b.text).join("");
+  if (joined(left) === joined(right)) return { missing: [], extra: [], changed: false };
+  const available = new Map<string, typeof right>();
+  for (const b of right.toReversed()) {
+    const list = available.get(b.text) ?? [];
+    list.push(b);
+    available.set(b.text, list);
+  }
+  for (const b of left) {
+    const other = available.get(b.text)?.pop();
+    if (other) b.matched = other.matched = true;
+  }
+  const unmatched = (items: typeof left) => items.filter(b => !b.matched).map(b => b.n);
+  // Match a split or merge only at paragraph boundaries. Never cross a matched block.
+  function matchSplit(whole: typeof left[number], pieces: typeof left, start: number) {
+    let offset = 0;
+    for (let i = start; i < pieces.length; i++) {
+      const part = pieces[i]!;
+      if (part.matched || !whole.text.startsWith(part.text, offset)) break;
+      offset += part.text.length;
+      if (offset === whole.text.length) {
+        whole.matched = true;
+        for (let k = start; k <= i; k++) pieces[k]!.matched = true;
+        break;
+      }
+    }
+  }
+  for (let i = 0, j = 0; i < left.length && j < right.length;) {
+    const a = left[i]!, b = right[j]!;
+    if (a.matched) { i++; continue; }
+    if (b.matched) { j++; continue; }
+    if (a.text.length > b.text.length) matchSplit(a, right, j);
+    else matchSplit(b, left, i);
+    i++; j++;
+  }
+  return { missing: unmatched(left), extra: unmatched(right), changed: true };
 }
 
 function uniquePositions(items: Block[]) {
@@ -99,24 +158,12 @@ export function compareReference(reference: Block[], original: Block[], storedAt
     if (match && pos) anchors.push({ reference: pos, original: match });
   }
   const reordered = anchors.filter((pair, i) => i > 0 && pair.original < anchors[i - 1]!.original);
-  const unpaired = (items: Block[], other: Block[]) => {
-    const texts = other.map(b => normalize(b.text)), full = texts.join("");
-    const occurrences = new Map<string, number>();
-    for (const text of texts) occurrences.set(text, (occurrences.get(text) ?? 0) + 1);
-    return items.filter(b => {
-      const key = normalize(b.text), count = occurrences.get(key);
-      if (count === undefined) return !full.includes(key);
-      occurrences.set(key, count - 1);
-      return count <= 0;
-    }).map(b => b.n);
-  };
-  const missing = unpaired(before, after);
-  const extra = unpaired(after, before);
+  const { missing, extra, changed: proseChanged } = compareProse(before, after);
   const technical = differences(reference, original);
   const ending = normalize(after.at(-1)?.text ?? "").replace(/\.{3}$/, "");
   const cut = ending.length >= 32 ? before.filter(b => normalize(b.text).startsWith(ending) && normalize(b.text) !== ending) : [];
   const cutAt = cut.length === 1 ? { reference: cut[0]!.n, original: after.at(-1)!.n } : null;
-  const changed = missing.length || extra.length || reordered.length || technical.length || cutAt;
+  const changed = proseChanged || reordered.length || technical.length || cutAt;
   const tail = missing.filter(n => n > (anchors.at(-1)?.reference ?? cutAt?.reference ?? Infinity));
   const status = !anchors.length && !cutAt ? "unknown" : changed && modified && modified > storedAt ? "source-updated"
     : changed ? "review" : "no-difference-found";
@@ -144,7 +191,7 @@ export function translationClues(original: Block[], translated: Block[]) {
   for (const [i, block] of original.entries()) {
     const target = translated[i]!;
     const n = block.n;
-    if (block.kind === "image" || block.kind === "code") {
+    if (block.kind === "image" || block.kind === "code" || block.kind === "video" || block.kind === "audio") {
       if (signature(block) !== signature(target)) clues.push({ n, kind: "protected", level: "review", reason: "受保护内容有变化" });
       continue;
     }
