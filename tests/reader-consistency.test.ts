@@ -12,11 +12,22 @@ import {savePosition} from '../modules/reader/positions.ts';
 import {currentSnapshot} from '../modules/reader/archive/snapshots.ts';
 import {indexResearch} from '../modules/reader/research/indexer.ts';
 import {writeNote} from '../modules/reader/notes.ts';
-import {checkReaderConsistency} from '../scripts/check-reader-consistency.ts';
+import {checkReaderConsistency} from '../scripts/reader-consistency.ts';
 
 installModules([reader]);
 after(async()=>{await stopBoss();await closeDb();});
 const command=()=>promisify(execFile)(process.execPath,['scripts/check-reader-consistency.ts']);
+
+test('invalid database configuration never prints the connection string',async()=>{
+  const env={...process.env,DATABASE_URL:'postgres://test:private-placeholder@127.0.0.1:invalid/reader_test'};
+  await assert.rejects(promisify(execFile)(process.execPath,['scripts/check-reader-consistency.ts'],{env}),
+    (error:Error&{code?:number;stderr?:string;stdout?:string})=>{
+      assert.equal(error.code,1);
+      assert.doesNotMatch((error.stderr??'')+(error.stdout??''),/private-placeholder|postgres:\/\//);
+      assert.match(error.stderr!,/一致性检查未完成/);
+      return true;
+    });
+});
 
 test('inspect versions, positions, inbox and billing without writing or printing private evidence',async()=>{
   await sql`INSERT INTO sources(id,name,kind,site_fulltext) VALUES ('monitor','Monitor','rss',true)`;
