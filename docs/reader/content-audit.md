@@ -39,7 +39,7 @@ node scripts/content-audit.ts --id ARTICLE_ID --site http://127.0.0.1:4040 --ref
 | 线索 | 核实内容 |
 | --- | --- |
 | `anchors`、`missing`、`reordered` | 共同的唯一段落、仅在原站发现的块、次序反转。每个完整段落只能配对一次，相邻段落的完整文字可按拆段合段对齐。排除作者栏、重复脚注与隐藏面板。 |
-| `cutAt`、`tail`、`local.openEnding` | 站内末段是否只保留一部分，最后共同段落之后是否还有正文，省略号是否出自作者。 |
+| `cutAt`、`tail`、`local.openEnding` | 仅在未配对的段落中判断站内末段是否被截断。核对最后共同段落之后是否还有正文，省略号是否出自作者。 |
 | `technical`、`local.emptyTechnical`、`site` | 对照图像、音视频、图注、代码内容与缩进、表格行列。表格标题及单元格中的图片与音视频会单列。媒体地址只输出指纹，站内显示的图片数另与保存数比较。地址差异、懒加载、主题变体、源站行号和装饰不能直接算缺失。 |
 | `extra`、`local.controls` | 站内独有的块和疑似导航、订阅、复制提示。结合原站版面判断污染。 |
 | `translationCheck` | 结构一致时按块提示数字、术语、语义、照抄和代码或媒体变化。结构不齐时按章节人工配对。结合[译文验收](translation-acceptance.md)核对事实、语义、术语和可读性。 |

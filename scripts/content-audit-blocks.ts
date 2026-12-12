@@ -161,9 +161,11 @@ export function compareReference(reference: Block[], original: Block[], storedAt
   const { missing, extra, changed: proseChanged } = compareProse(before, after);
   const technical = differences(reference, original);
   const ending = normalize(after.at(-1)?.text ?? "").replace(/\.{3}$/, "");
-  const cut = ending.length >= 32 ? before.filter(b => normalize(b.text).startsWith(ending) && normalize(b.text) !== ending) : [];
+  const unmatched = new Set(missing);
+  const cut = ending.length >= 32 && extra.at(-1) === after.at(-1)?.n
+    ? before.filter(b => unmatched.has(b.n) && normalize(b.text).startsWith(ending) && normalize(b.text) !== ending) : [];
   const cutAt = cut.length === 1 ? { reference: cut[0]!.n, original: after.at(-1)!.n } : null;
-  const changed = proseChanged || reordered.length || technical.length || cutAt;
+  const changed = proseChanged || reordered.length || technical.length;
   const tail = missing.filter(n => n > (anchors.at(-1)?.reference ?? cutAt?.reference ?? Infinity));
   const status = !anchors.length && !cutAt ? "unknown" : changed && modified && modified > storedAt ? "source-updated"
     : changed ? "review" : "no-difference-found";

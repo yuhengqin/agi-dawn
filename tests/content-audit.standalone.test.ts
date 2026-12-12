@@ -84,6 +84,14 @@ test("a shared paragraph cannot account for a second occurrence of a substring, 
     assert.deepEqual(result.extra, []);
   }
   assert.equal(compare(first + split + "<p>disabled</p>" + last, first + anchor + last).status, "review");
+  const prefix = "The default is disabled for all users on this public channel";
+  const longer = "<p>" + prefix + " unless granted access.</p>";
+  const end = "<p>" + prefix + "</p>";
+  const unchanged = compare(longer + end, longer + end);
+  assert.equal(unchanged.status, "no-difference-found");
+  assert.equal(unchanged.cutAt, null);
+  assert.equal(compare(longer + middle + end, longer + end).cutAt, null);
+  assert.deepEqual(compare(first + longer, first + end).cutAt, { reference: 2, original: 2 });
 });
 
 test("standalone media, captions and media in table cells survive the audit without revealing resource addresses", () => {
