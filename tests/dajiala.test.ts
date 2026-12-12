@@ -92,17 +92,21 @@ test("one lost body preserves its listing and leaves the rest of the account usa
   await sql`INSERT INTO sources(id,name,kind,config) VALUES(${id},'lost','mp_account',${sql.json({ghid:id})})`;
   const posts=["First","Second"].map((title,i)=>({title,position:i+1,url:MP_URL+"-"+title,
     sn:id+title,digest:"Summary "+i,post_time:Math.floor(Date.now()/1000)-300-i}));
-  let lost=0, received=0;
+  let lost=0, received=0, checks=0;
   const provider=await stub((_hit,req)=>{
-    if(req.url.includes("post_history"))return {code:0,data:posts,remain_money:100};
-    if(new URL(req.url,"http://localhost").searchParams.get("url")===posts[0]!.url){lost++;return disconnect;}
+    if(req.url.includes("post_history")){
+      const first={...posts[0]!,sn:undefined,url:posts[0]!.url+"?scene="+(++checks)};
+      return {code:0,data:[first,posts[1]],remain_money:100};
+    }
+    if(new URL(req.url,"http://localhost").searchParams.get("url")?.startsWith(posts[0]!.url+"?")){lost++;return disconnect;}
     received++;return {code:0,title:"Second",content:"<p>Available body</p>"};
   });
   process.env.DAJIALA_BASE_URL=provider.url;
   try {
     for(let round=0;round<2;round++){
-      const result=await checkMpAccount(id,"manual");
+      const result=await checkMpAccount(id,round ? "manual" : "schedule");
       assert.equal(result.status,"ok");
+      assert.equal(checks,round+1);
       const rows=await sql`SELECT title,excerpt,body_status,raw->'dajiala'->'bodyRetry' AS retry
         FROM articles WHERE source_id=${id} ORDER BY title`;
       assert.equal(rows.length,2);

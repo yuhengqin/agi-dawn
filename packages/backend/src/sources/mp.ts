@@ -56,13 +56,16 @@ export async function checkMpAccount(sourceId: string, reason: "schedule" | "man
       // skipped, unless its body failed for a passing reason: then it is tried again a few times.
       const key = identityKeyForUrl(p.url);
       const [known] = key
-        ? await sql<{ id: string; body_status: string; discovered_at: Date; retry: { attempts: number } | null }[]>`
-            SELECT id, body_status, discovered_at, raw->'dajiala'->'bodyRetry' AS retry FROM articles WHERE identity_key = ${key} LIMIT 1`
+        ? await sql<{ id: string; receipt_identity: string; body_status: string; discovered_at: Date; retry: { attempts: number } | null }[]>`
+            SELECT id, body_status, discovered_at, raw->'dajiala'->'bodyRetry' AS retry,
+              coalesce(raw->'dajiala'->>'sn', url) AS receipt_identity
+            FROM articles WHERE identity_key = ${key} LIMIT 1`
         : [];
       const retryBody = !!known?.retry && known.body_status === "none" && known.retry.attempts < BODY_RETRIES && Date.now() - known.discovered_at.getTime() < BODY_RETRY_WINDOW_MS;
       if (known && !retryBody) continue;
       // A missing answer belongs to this post. Keep its listing and let the other posts proceed.
-      const { body, passing, waiting, attempted } = await fetchBody(p.url, sourceId, p.sn ?? p.url);
+      // Tracking parameters and the optional sn may change between lists. Keep the first paid identity.
+      const { body, passing, waiting, attempted } = await fetchBody(p.url, sourceId, known?.receipt_identity ?? p.sn ?? p.url);
       if (!waiting || attempted) fetched += 1;
       if (known && waiting) continue;
       if (known && !body?.content) {
