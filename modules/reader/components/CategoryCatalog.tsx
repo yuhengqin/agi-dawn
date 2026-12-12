@@ -42,7 +42,7 @@ function NewCategory({track,onSaved,onRefresh}:{
   </form>;
 }
 
-function CategoryRow({category,track,onSaved}:{category:Category;track:TrackTaxonomyDraft;onSaved:(value:Category)=>void}){
+function CategoryRow({hidden,category,track,onSaved,onFilteredSave}:{hidden:boolean;onFilteredSave:()=>void;category:Category;track:TrackTaxonomyDraft;onSaved:(value:Category)=>void}){
   const [editing,setEditing]=useState(false),[base,setBase]=useState(category),[name,setName]=useState(category.name);
   const [comparison,setComparison]=useState<Category|null>(null);
   const input=useRef<HTMLInputElement>(null),editButton=useRef<HTMLButtonElement>(null),form=useRef<HTMLFormElement>(null);
@@ -51,14 +51,18 @@ function CategoryRow({category,track,onSaved}:{category:Category;track:TrackTaxo
   useTaxonomyDraft(track,category.id,editing&&name!==base.name);
   useEffect(()=>{
     if(editing)input.current?.focus({preventScroll:true});
-    else if(restoreFocus.current){restoreFocus.current=false;editButton.current?.focus({preventScroll:true});}
+    else if(restoreFocus.current){
+      restoreFocus.current=false;
+      if(hidden)onFilteredSave();
+      else editButton.current?.focus({preventScroll:true});
+    }
   },[editing]);
   const closeEditor=()=>{
     const focused=document.activeElement;
     restoreFocus.current=focused===document.body||!!form.current?.contains(focused);
     setEditing(false);setComparison(null);
   };
-  return <li className="px-4 py-2">
+  return <li hidden={hidden&&!editing} className="px-4 py-2">
     {!editing?<div className="flex items-center justify-between gap-3">
       <span className="min-w-0 break-words font-medium">{category.name}</span>
       <button ref={editButton} type="button" className={secondaryTaxonomyButton} aria-label={"改名 "+category.name}
@@ -95,18 +99,30 @@ function CategoryRow({category,track,onSaved}:{category:Category;track:TrackTaxo
 
 export function CategoryCatalog({categories,track}:{categories:Category[];track:TrackTaxonomyDraft}){
   const [items,setItems]=useState(categories);
+  const [query,setQuery]=useState("");
+  const search=useRef<HTMLInputElement>(null);
+  const [moved,setMoved]=useState("");
+  const matches=(category:Category)=>category.name.toLowerCase().includes(query.trim().toLowerCase());
   const updateCatalog=(snapshot:Category[])=>setItems(current=>mergeTaxonomyCatalog(current,snapshot,item=>item.id));
   useEffect(()=>{updateCatalog(categories);},[categories]);
   const accept=(value:Category)=>setItems(current=>current.some(item=>item.id===value.id)
     ?current.map(item=>item.id===value.id&&item.version<=value.version?value:item)
     :[...current,value]);
   return <section aria-labelledby="categories">
-    <h2 id="categories" tabIndex={-1} className="scroll-mt-24 text-lg font-semibold lg:scroll-mt-6">分类</h2>
+    <h2 id="categories" tabIndex={-1} className="scroll-mt-24 text-lg font-semibold">分类</h2>
     <p className="mt-2 text-sm text-ink-3">先收录文章，再逐步整理分类。每篇文章只分配一个主分类。</p>
     <NewCategory track={track} onSaved={accept} onRefresh={updateCatalog}/>
-    <h3 className="mb-3 mt-5 font-semibold">已有分类</h3>
+    <div className="mb-3 mt-5 flex flex-wrap items-center gap-3">
+      <h3 className="mr-auto font-semibold">已有分类</h3>
+      <span className="text-sm text-ink-3" aria-live="polite">匹配 {items.filter(matches).length} 项</span>
+      <input ref={search} type="search" aria-label="搜索分类" placeholder="搜索分类名称" value={query} onChange={e=>{setQuery(e.target.value);setMoved("");}} className={taxonomyInput+" w-64 max-w-full text-sm"}/>
+    </div>
+    {moved&&<p role="status" className="mb-3 text-sm text-ink-3">分类已保存。「{moved}」不符合当前搜索条件。</p>}
     <ul className="divide-y divide-line rounded-panel border border-line bg-surface">
-      {items.map(category=><CategoryRow key={category.id} category={category} track={track} onSaved={accept}/>)}
+      {items.map(category=><CategoryRow onFilteredSave={()=>{
+        setMoved(category.name);
+        if(document.activeElement===document.body)search.current?.focus();
+      }} hidden={!matches(category)} key={category.id} category={category} track={track} onSaved={accept}/>)}
     </ul>
   </section>;
 }

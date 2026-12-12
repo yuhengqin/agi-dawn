@@ -96,7 +96,10 @@ export function savedViewFilters(query: ReaderViewQuery): ReaderViewQuery {
 }
 export interface SavedReaderView {id:string;name:string;filters:ReaderViewQuery;version:number;createdAt:string;updatedAt:string}
 export interface ReaderLibrary {
-  items:Array<{id:string;title:string;source:string;withdrawn:boolean;category:string|null;topicSlugs:string[];classificationVersion:number;state:ReaderState;note:{snippet:string;updatedAt:string}|null;annotationCount:number;annotationUpdatedAt:string|null;matches:LibraryMatch[]}>;
+  /** Keyword searches stop after one page plus one hit. */
+  total:number|null;
+  items:Array<{id:string;title:string;source:string;publishedAt:string|null;discoveredAt:string;bodyStatus:string;
+    lastPosition:{progress:number;bodyRevision:number}|null;withdrawn:boolean;category:string|null;topicSlugs:string[];classificationVersion:number;state:ReaderState;note:{snippet:string;updatedAt:string}|null;annotationCount:number;annotationUpdatedAt:string|null;matches:LibraryMatch[]}>;
   nextCursor:string|null;filters:LibraryFilters;
 }
 export interface BulkClassificationPatch {
