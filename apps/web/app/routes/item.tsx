@@ -10,6 +10,7 @@ import {PhoneBar} from "../components/shell/PhoneBar";
 import {IconArrowLeft,IconCalendar,IconDoc,IconExternal,IconClock,IconUser} from "../components/icons";
 import {ArticleLayout} from "../components/ui/Page";
 import {ArticleBody} from "../features/item/ArticleBody";
+import {ParallelReading} from "../features/item/ParallelReading";
 import {ArticleSearch} from "../features/item/ArticleSearch";
 import {ArticleTools} from "../features/item/ArticleTools";
 import {FigureNotice} from "../features/item/FigureNotice";
@@ -93,6 +94,7 @@ function ItemReading({item}:{item:ReaderItemDetail&{bodyKey:string|null}}){const
           {item.readingMinutes&&<span className="reader-meta-item whitespace-nowrap"><IconClock size={15}/><span>约 {item.readingMinutes} 分钟</span></span>}
           {languageLabel&&<span className="article-language">{languageLabel}</span>}
           </div>
+          {!!translated?.parallel?.length&&<ParallelReading key={item.bodyKey} lines={translated.parallel} body={reading.body}/>}
         </div>
           {(html||!statusNotice)&&<a href={item.links.original} target="_blank" rel="noreferrer" className="article-tool-link article-original-link text-accent">打开原文<IconExternal size={16}/></a>}
         </div>

@@ -1,7 +1,7 @@
 import type {Passage} from '../contracts.ts';
 
 // KaTeX hides the visible glyphs from assistive technology and supplies a separate MathML copy.
-const controls='[aria-hidden="true"]:not(.katex-html),.katex-mathml,button,script,style,svg,textarea,select,.code-block-head,.code-block-lines';
+const controls='[aria-hidden="true"]:not(.katex-html),.katex-mathml,button,script,style,svg,textarea,select,.code-block-head,.code-block-lines,[data-parallel]';
 const blocks='p,div,li,dt,dd,td,th,pre,blockquote,figcaption,h1,h2,h3,h4,h5,h6,section';
 type Run={node:Text;start:number;end:number};
 type Index={text:string;runs:Run[]};
@@ -26,6 +26,7 @@ export function indexPassages(root:HTMLElement):Index {
 
 export function selectedPassage(root:HTMLElement,index:Index,range:Range):Passage|null {
   if(range.collapsed||!root.contains(range.commonAncestorContainer))return null;
+  if([range.startContainer,range.endContainer].some(node=>node.parentElement?.closest('[data-parallel]')))return null;
   const touched=index.runs.filter(run=>range.intersectsNode(run.node));
   const first=touched[0],last=touched.at(-1);
   if(!first||!last||touched.some(run=>run.node.parentElement?.closest('[hidden]')))return null;

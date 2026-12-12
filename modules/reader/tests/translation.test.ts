@@ -52,6 +52,7 @@ test('only newly collected foreign bodies translate, without model calls on page
   await run();
   assert.equal(provider.hits(),before+1);
   const item=await detail(fresh.articleId);assert.equal(item.body?.language,'translation');assert.match(item.body.html,/中文译文/);
+  assert.deepEqual(item.body.parallel,[{block:0,original:'Original section'},{block:1,original:'The model is available.'}]);
   assert.equal('bodyHtml' in item,false);assert.equal('translation' in item,false);
   const [reading]=await sql`SELECT translated_text,metrics FROM publication_reading WHERE article_id=${fresh.articleId}`;
   assert.match(reading!.translated_text,/中文译文/);
@@ -106,6 +107,7 @@ test('missing protected content is retried once, then retained as original and l
   assert.equal(lastInput.segments.length,1);
   assert.match(lastInput.retryReasons?.[0]??'',/缺少.*L0|L0.*缺失/);
   assert.equal(item.body.complete,false);assert.match(item.body.html,/中文译文/);assert.match(item.body.html,/This never keeps/);
+  assert.deepEqual(item.body.parallel,[{block:0,original:'A good paragraph.'}]);
   const sent=provider.hits();
   await sql`UPDATE reader_translations SET status='pending',body_html=NULL WHERE article_id=${articleId}`;
   await run();
@@ -138,6 +140,18 @@ test('a source revised while the model answers never displays the previous body 
   }finally{const release=hold;hold=null;release.open(undefined);}
   await active;assert.ok((await detail(articleId)).body?.language !== 'translation');
   await run();assert.match((await detail(articleId)).body.html,/new price is twenty/);
+});
+
+test('parallel reading omits mismatched structures and stale translations',async()=>{
+  const {articleId}=await upsertMaterial(input('<p>First block.</p><p>Second block.</p>'));
+  await run();
+  await sql`UPDATE reader_translations SET body_html='<p>只有一段。</p>' WHERE article_id=${articleId}`;
+  assert.equal((await detail(articleId)).body.parallel,undefined);
+  await sql`UPDATE reader_translations SET body_html='<h2>不同的结构</h2><p>不能错位。</p>' WHERE article_id=${articleId}`;
+  assert.equal((await detail(articleId)).body.parallel,undefined);
+  await sql`UPDATE reader_translations SET source_html='wrong revision' WHERE article_id=${articleId}`;
+  const item=await detail(articleId);
+  assert.equal(item.body.language,'original');assert.equal(item.body.parallel,undefined);
 });
 
 test('nested list and quotation text outside child paragraphs is included before declaring a complete translation',async()=>{

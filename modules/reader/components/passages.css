@@ -13,7 +13,7 @@
 ::highlight(passage-pink) { text-decoration: underline solid var(--passage-pink) 2px; }
 ::highlight(passage-blue) { text-decoration: underline solid var(--passage-blue) 2px; }
 ::highlight(passage-ink) { text-decoration: underline solid var(--passage-ink) 2px; }
-::highlight(passage-shared) { background-color: var(--accent-soft); text-decoration: underline var(--accent); }
+::highlight(passage-shared), ::highlight(passage-earlier) { background-color: var(--accent-soft); text-decoration: underline var(--accent); }
 
 .passage-tools {
   position: fixed; z-index: 55; display: flex; align-items: center; gap: 2px;

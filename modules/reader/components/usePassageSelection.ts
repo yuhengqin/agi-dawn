@@ -46,6 +46,22 @@ export function usePassageSelection(body:RefObject<HTMLDivElement|null>,bodyKey:
     window.scrollBy({top:range.getBoundingClientRect().top-innerHeight/3,behavior:'instant'});
   };
   const locateMark=(mark:PassageAnnotation)=>{
+    if(mark.bodyKey!==bodyKey){
+      const current=readIndex(),start=current.text.indexOf(mark.quote);
+      if(start<0||current.text.indexOf(mark.quote,start+1)!==-1)return false;
+      const end=start+mark.quote.length;
+      if(current.runs.some(run=>run.start<end&&run.end>start&&run.node.parentElement?.closest('[hidden]')))return false;
+      const matches=passageRanges(current,start,end,mark.quote);
+      const first=matches[0];
+      if(!first)return false;
+      // Only preview an exact, unique match. Editing and sharing still use their original version.
+      paintRanges('passage-earlier',matches);
+      requestAnimationFrame(()=>{
+        if(!first.startContainer.isConnected||!body.current)return;
+        body.current?.focus({preventScroll:true});reveal(first);
+      });
+      return true;
+    }
     const ranges=painted.current.find(entry=>entry.mark.id===mark.id)?.ranges;
     const first=ranges?.[0];
     if(!first)return false;
@@ -96,6 +112,7 @@ export function usePassageSelection(body:RefObject<HTMLDivElement|null>,bodyKey:
     let dragging=false;
     const change=()=>{if(!dragging)readSelection();};
     const down=(event:PointerEvent)=>{
+      CSS.highlights?.delete('passage-earlier');
       if(!(event.target instanceof Element)||event.target.closest('dialog')||toolbar.current?.contains(event.target))return;
       dragging=root.contains(event.target);setPick(null);
     };
@@ -116,7 +133,7 @@ export function usePassageSelection(body:RefObject<HTMLDivElement|null>,bodyKey:
   },[body,bodyKey]);
   useLayoutEffect(()=>{
     if(body.current)paint();
-    return ()=>{painted.current=[];for(const color of annotationColors)CSS.highlights?.delete('passage-'+color);};
+    return ()=>{painted.current=[];CSS.highlights?.delete('passage-earlier');for(const color of annotationColors)CSS.highlights?.delete('passage-'+color);};
   },[body,bodyKey,marks]);
   return {pick,clear,resume,toolbar,linkMessage,noteAnchors,locateMark};
 }

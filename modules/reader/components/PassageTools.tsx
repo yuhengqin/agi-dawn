@@ -158,9 +158,10 @@ export default function PassageTools({body,actionHost,bodyKey,title,credit,base,
       <div className="passage-panel">
         {loading?<p role="status">正在载入划线…</p>:loadError?<p role="alert">私人划线暂时无法载入。 <button type="button" className="passage-reload" disabled={busy} onClick={()=>void reload()}>重新载入</button></p>
           :visible.length?<PassageEntries marks={visible} bodyKey={bodyKey} actions={mark=><>
-            {mark.bodyKey===bodyKey&&<button type="button" onClick={()=>{
-              if(locateMark(mark))setPanel(null);else setPanel({kind:'list',issue:'这段文字目前无法定位，可展开正文中的代码块后重试。'});
-            }}>定位原文</button>}
+            <button type="button" onClick={()=>{
+              if(locateMark(mark))setPanel(null);
+              else setPanel({kind:'list',issue:mark.bodyKey===bodyKey?'这段文字目前无法定位，可展开正文中的代码块后重试。':'新版正文中未找到唯一可见的相同选段，已保留早前摘录。'});
+            }}>{mark.bodyKey===bodyKey?'定位原文':'在新版中查找'}</button>
             <button type="button" onClick={()=>setPanel({kind:'note',editor:{...editorFor(mark,mark),fromList:true}})}>{mark.note.trim()?'编辑笔记':'添加笔记'}</button>
           </>}/>:<p>本文还没有划线。选中正文即可划线或写笔记。</p>}
         {panel.issue&&<p role="status">{panel.issue}</p>}

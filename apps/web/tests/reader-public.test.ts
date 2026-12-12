@@ -5,6 +5,35 @@ import { chromium, webkit, expect } from "./browser.ts";
 import { fakeApi, feedItem, itemDetail, readerPage, startWebServer, visit, type WebServer } from "./web-server.ts";
 import type { Page } from "@playwright/test";
 
+test('parallel reading keeps original text separate from passage offsets and finds original search hits',async()=>{
+  const article=itemDetail({id:'paired',title:'工程记录',body:{html:'<p>第一个段落。</p><p>第二个段落。</p>',outline:[],
+    language:'translation',contentLanguage:'zh',complete:true,readingMinutes:1,
+    parallel:[{block:0,original:'First <test> paragraph.'},{block:1,original:'Second paragraph.'}]}});
+  const web=await startWebServer(fakeApi(url=>url.pathname==='/api/site/items/'+article.id?article:undefined)),browser=await chromium.launch();
+  try{
+    const page=await browser.newPage({viewport:{width:1280,height:800},permissions:['clipboard-read','clipboard-write']});
+    await visit(page,web.origin+'/items/'+article.id+'?q=First&match=body:original');
+    const region=page.getByRole('region',{name:'文章正文'}),toggle=page.getByRole('button',{name:'逐段对照',exact:true});
+    const original=region.getByText('First <test> paragraph.',{exact:true});
+    await expect(original).not.toBeVisible();
+    await region.locator('p').first().hover();
+    await region.getByRole('button',{name:'查看本段原文'}).first().click();
+    await expect(original).toBeVisible();
+    await expect(region.getByText('Second paragraph.')).not.toBeVisible();
+    await toggle.focus();await page.keyboard.press('Enter');
+    await expect(region.getByText('Second paragraph.')).toBeVisible();
+    await expect(page.getByRole('region',{name:'搜索定位'})).toContainText('当前页面 1 处匹配');
+    await region.locator('p').last().evaluate(p=>getSelection()!.selectAllChildren(p));
+    await page.getByRole('group',{name:'选中文字操作'}).getByRole('button',{name:'分享'}).click();
+    const dialog=page.getByRole('dialog',{name:'分享这段文字'});
+    await expect(dialog.locator('blockquote')).toHaveText('第二个段落。');
+    await dialog.getByRole('button',{name:'复制链接'}).click();
+    const link=await page.evaluate(()=>navigator.clipboard.readText());
+    assert.match(link,/-7-13$/);
+    await page.keyboard.press('Escape');await toggle.click();await expect(original).not.toBeVisible();
+  }finally{await browser.close();await web.stop();}
+});
+
 test('public passage tools share visible math and reveal horizontally scrolled code',async()=>{
   const article=itemDetail({id:'share-code',title:'公式与代码',bodyHtml:
     '<p>取 <span data-reader-math="katex"><span class="katex"><span class="katex-mathml">hidden alternative</span><span class="katex-html" aria-hidden="true"><span class="mord">x</span></span></span></span> 的值。</p>'+

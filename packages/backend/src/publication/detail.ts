@@ -10,6 +10,7 @@ import {READER_COLUMNS,READER_SUMMARY_COLUMNS,readerTranslationJoin,toReaderItem
 import {READER_FROM,readerVisible} from "./access.ts";
 import {listTopics} from "./topics.ts";
 import {articleIntro,isChineseBody} from '../content/reading.ts';
+import {parallelText} from './parallel.ts';
 export async function loadItemDetail(id:string):Promise<{kind:"found";item:ReaderItemDetail}|{kind:"not_found"}>{
   const [row]=await sql<(ReaderRow&{raw_title:string;raw_url:string;raw_published_at:Date|null})[]>`
     SELECT ${READER_COLUMNS},a.title AS raw_title,a.url AS raw_url,a.published_at AS raw_published_at
@@ -28,6 +29,10 @@ export async function loadItemDetail(id:string):Promise<{kind:"found";item:Reade
     const sourceFigures=translated&&rendered.includes('data-reader-figure-status="missing"')?clean(input.html):undefined;
     const outlined=withOutline(locateArticleFigures(rendered,row.raw_url,sourceFigures),{excludeFigures:true});
     body={...outlined,language:translated?'translation':'original',contentLanguage:isChineseBody(outlined.html)?'zh':null,complete:translated?.complete??true,readingMinutes:summary.readingMinutes??null};
+    if(translated){
+      const parallel=parallelText(clean(input.html),outlined.html);
+      if(parallel.length)body.parallel=parallel;
+    }
   }
   const topics=(await listTopics()).filter(topic=>topic.tags.some(tag=>row.tags.includes(tag))).map(({slug,name})=>({slug,name}));
   const [metadata]=await withReaderMetadata([summary]);

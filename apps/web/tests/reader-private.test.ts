@@ -139,6 +139,33 @@ test('a selected passage can be annotated privately and shared with a reader at 
   }finally{await browser.close();await web?.stop();}
 });
 
+test('an earlier annotation locates a unique quote without replacing it or guessing among duplicates',async()=>{
+  const id='earlier-quote',mark={id:'earlier',bodyKey:'9'.repeat(64),quote:'版本保留',start:0,end:4,color:'yellow',note:'旧笔记',version:1};
+  const writes:string[]=[];
+  let html='<p>新内容。</p>'.repeat(36)+'<p>这里说明<strong>版本保留</strong>的办法。</p>';
+  const web=await startWebServer(fakeApi((url,_res,req)=>{
+    if(url.pathname==='/api/site/items/'+id)return itemDetail({id,title:'换版',bodyHtml:html});
+    if(url.pathname==='/api/admin/me')return {name:'Owner',csrf:'fixture'};
+    if(url.pathname.startsWith('/api/admin/reader/articles/')){
+      if(req.method!=='GET')writes.push(url.pathname);
+      if(url.pathname.endsWith('/annotations'))return {items:[mark]};
+      return {state:{starred:false,status:'to-read',version:0},note:{text:'',version:0}};
+    }
+  })),browser=await chromium.launch();
+  try{
+    const page=await browser.newPage({viewport:{width:1280,height:720}});
+    await page.context().addCookies([{name:'testowner',value:'1',url:web.origin}]);
+    const find=async()=>{
+      await visit(page,web.origin+'/items/'+id);await page.getByRole('button',{name:'本文划线与笔记（1）'}).click();
+      await page.getByRole('button',{name:'在新版中查找'}).click();
+    };
+    await find();await expect(page.getByText('版本保留',{exact:true})).toBeInViewport();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    html+='<p>版本保留</p>';await find();await expect(page.getByRole('dialog')).toContainText('未找到唯一');
+    assert.deepEqual(writes,[]);
+  }finally{await browser.close();await web.stop();}
+});
+
 test('initial owner loading merges focus rechecks and never replaces a newly edited draft',async()=>{
   const browser=await chromium.launch();let web:WebServer|undefined,reads=0,releaseFirst=()=>{},releaseSecond=()=>{},begun=()=>{};
   const first=new Promise<void>(resolve=>releaseFirst=resolve),second=new Promise<void>(resolve=>releaseSecond=resolve),started=new Promise<void>(resolve=>begun=resolve);

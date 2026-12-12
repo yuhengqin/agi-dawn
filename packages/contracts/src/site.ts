@@ -21,8 +21,12 @@ export interface ReaderMetadataTranslation {title:string;summary:string|null}
 export interface ArticleCounts {views:number;likes:number}
 export interface ArticleEngagement extends ArticleCounts {id:string;liked:boolean}
 export interface OutlineEntry {id:string;text:string;level:number}
+/** Zero-based document order before reader controls are added. */
+export const parallelBlocks='p,h1,h2,h3,h4,h5,h6,li,dt,dd,blockquote,figcaption,caption,td,th';
+export interface ParallelText {block:number;original:string}
 export interface ReaderArticleBody {
   html:string;outline:OutlineEntry[];
+  parallel?:ParallelText[];
   /** Stored representation, independent of the prose language. */
   language:'original'|'translation';
   /** Chinese prose is recognized locally; null means no supported language was identified. */
