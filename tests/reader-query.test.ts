@@ -4,6 +4,7 @@ import { after, test } from "node:test";
 import { sql, closeDb } from "@agidawn/backend/db";
 import { stopBoss } from "@agidawn/backend/jobs/queue";
 import { upsertMaterial } from "@agidawn/backend/content/materials";
+import {refreshPublishedReading} from "../scripts/refresh-reading.ts";
 import * as pool from "@agidawn/backend/publication/pool";
 
 after(async () => { await stopBoss(); await closeDb(); });
@@ -22,6 +23,37 @@ test('public search joins original inline words and ignores text absent from the
   for(const q of ['codex','Codex 人工智能','C++','&'])assert.equal((await pool.loadReaderList({sourceId,q})).total,1,q);
   await sql`UPDATE sources SET site_fulltext=false WHERE id=${sourceId}`;
   assert.equal((await pool.loadReaderList({sourceId,q:'人工智能'})).total,0);
+});
+
+test("reading projections agree with live results, miss on HTML-only changes and never confer permission", async () => {
+  const sourceId="projection-match";
+  await sql`INSERT INTO sources(id,name,kind,site_fulltext) VALUES(${sourceId},'Projection','rss',true)`;
+  const body="A long excerpt that matches the current article";
+  const {articleId}=await upsertMaterial({sourceId,title:"Reading projection",url:"https://example.org/projection",
+    bodyHtml:"<p>"+body+"<b> cached</b> "+"content ".repeat(800)+"</p>",bodyText:body+" cached "+"content ".repeat(800),
+    excerpt:body,bodyStatus:"ok",via:"fetch"});
+  const list=(q?:string)=>pool.loadReaderList({sourceId,q});
+  const warm=await list("cached"), item=warm.items[0]!;
+  assert.ok(item.readingMinutes!>1);
+  assert.equal(item.summaryTruncated,true);
+  const [row]=await sql`DELETE FROM publication_reading WHERE article_id=${articleId} RETURNING metrics,original_text`;
+  assert.equal(row!.metrics.readingMinutes,item.readingMinutes);
+  assert.ok(row!.original_text.includes("cached"));
+  assert.deepEqual(await list("cached"),warm);
+  await assert.rejects(refreshPublishedReading("not_this_database"), /database name must match/);
+  assert.ok((await refreshPublishedReading(sql.options.database)).refreshed>=1);
+  assert.equal((await refreshPublishedReading(sql.options.database)).refreshed,0);
+  assert.deepEqual(await list("cached"),warm);
+  await sql`UPDATE articles SET body_html='<p>replacement</p>' WHERE id=${articleId}`;
+  assert.equal((await list("cached")).total,0);
+  assert.equal((await list("replacement")).items[0]!.readingMinutes,1);
+  await refreshPublishedReading(sql.options.database);
+  await sql`UPDATE sources SET site_fulltext=false WHERE id=${sourceId}`;
+  assert.equal((await list("replacement")).total,0);
+  const restricted=(await list()).items[0]!;
+  assert.equal(restricted.readingMinutes,null);
+  assert.equal(restricted.summaryTruncated,false);
+  assert.equal(restricted.bodyState.status,"not-permitted");
 });
 
 test('public search counts and paginates cleaned summaries in both languages',async()=>{

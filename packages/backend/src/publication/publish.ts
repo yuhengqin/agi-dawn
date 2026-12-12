@@ -1,4 +1,5 @@
 // Raw material and persistent manual decisions define the only public projection.
+import {refreshReading} from "./reading-projection.ts";
 import {sql,type Tx} from "../db.ts";
 import {stableJson} from "../lib/ids.ts";
 import {collapseWhitespace} from "../lib/text.ts";
@@ -41,6 +42,8 @@ export async function publishArticleTx(tx:Tx,articleId:string,options:PublishOpt
     await tx`INSERT INTO pool_search(article_id,direct,body) VALUES (${articleId},${searchText},${body})
       ON CONFLICT(article_id) DO UPDATE SET direct=EXCLUDED.direct,body=EXCLUDED.body`;
   }else await tx`DELETE FROM pool_search WHERE article_id=${articleId}`;
+  if (eligible && bodyMode==="full") await refreshReading(tx,articleId);
+  else await tx`DELETE FROM publication_reading WHERE article_id=${articleId}`;
   const reduced=!!previous&&previous.eligible&&previous.visibility!=="withdrawn"&&(!eligible||visibility==="withdrawn"||previous.visibility==="public"&&visibility!=="public"||previous.body_mode==="full"&&bodyMode!=="full");
   return {articleId,changed,changeKind:"content",visibility,reduced};
 }

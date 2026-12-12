@@ -1,6 +1,7 @@
 import {sql,type Db} from '@agidawn/backend/db';
 import {emit,type MaterialCapture,type PublishedBodyInput} from '@agidawn/backend/modules';
 import {shutdownSignal} from '@agidawn/backend/lib/shutdown';
+import {refreshReading} from "@agidawn/backend/publication/reading-projection";
 import {canReadArticleBody} from '@agidawn/backend/publication/access';
 import {completeReceipt,rejectReceivedResponse,ModelOutputError,failureKind} from '@agidawn/backend/providers/receipts';
 import {requestTranslation} from './model.ts';
@@ -44,10 +45,13 @@ export async function translatePending(started=Date.now(),durationMs=240_000){
         throw new ModelOutputError('No usable translated segments');
       }
       await sql.begin(async tx=>{
+        // Match the article -> translation lock order used by material capture.
+        await tx`SELECT id FROM articles WHERE id=${articleId} FOR UPDATE`;
         const saved=await tx`UPDATE reader_translations SET body_html=${result.segments?result.html:null},complete=${result.complete},
           status=${result.segments?(result.complete?'translated':'partial'):'skipped'},model=${model},error=NULL,updated_at=now()
           WHERE article_id=${articleId} AND body_revision=${revision} AND source_html=${source} AND status='pending' RETURNING article_id`;
         for(const id of new Set(result.receiptIds))await completeReceipt(tx,id);
+        if(saved.length)await refreshReading(tx,articleId);
         if(saved.length)await emit('articleChanged',{id:articleId,kind:'body',reason:'body translation'},tx);
       });
       done++;

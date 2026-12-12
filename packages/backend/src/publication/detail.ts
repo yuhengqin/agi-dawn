@@ -5,7 +5,8 @@ import {cleanArticlePresentation} from '../content/presentation.ts';
 import {locateArticleFigures} from '../content/figure-links.ts';
 import {materialRepresentationHash,serverModules} from "../modules.ts";
 import {materialFromRow} from "../content/capture.ts";
-import {READER_COLUMNS,readerTranslationJoin,toReaderItem,withReaderMetadata,type ReaderRow} from "./items.ts";
+import {readingJoin} from "./reading-projection.ts";
+import {READER_COLUMNS,READER_SUMMARY_COLUMNS,readerTranslationJoin,toReaderItem,withReaderMetadata,type ReaderRow} from "./items.ts";
 import {READER_FROM,readerVisible} from "./access.ts";
 import {listTopics} from "./topics.ts";
 import {articleIntro,isChineseBody} from '../content/reading.ts';
@@ -30,7 +31,7 @@ export async function loadItemDetail(id:string):Promise<{kind:"found";item:Reade
   }
   const topics=(await listTopics()).filter(topic=>topic.tags.some(tag=>row.tags.includes(tag))).map(({slug,name})=>({slug,name}));
   const [metadata]=await withReaderMetadata([summary]);
-  const relatedRows=await sql<ReaderRow[]>`SELECT ${READER_COLUMNS},translated.body_html AS translated_html ${READER_FROM} ${readerTranslationJoin()} WHERE ${readerVisible} AND p.article_id<>${id}
+  const relatedRows=await sql<ReaderRow[]>`SELECT ${READER_SUMMARY_COLUMNS} ${READER_FROM} ${readerTranslationJoin()} ${readingJoin} WHERE ${readerVisible} AND p.article_id<>${id}
     AND (p.tags && ${row.tags}::text[] OR p.source_id=${row.source_id})
     ORDER BY (p.tags && ${row.tags}::text[]) DESC,p.sort_at DESC,p.article_id DESC LIMIT 3`;
   const related=await withReaderMetadata(relatedRows.map(toReaderItem));

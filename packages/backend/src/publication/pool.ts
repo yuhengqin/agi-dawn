@@ -2,7 +2,7 @@ import type {ReaderListQuery,ReaderListPage} from "@agidawn/contracts/site";
 import {READER_PAGE_SIZES} from "@agidawn/contracts/site";
 import {sql,type Db} from "../db.ts";
 import {findTopic} from "./topics.ts";
-import {READER_COLUMNS,toReaderItem,withReaderMetadata,type ReaderRow} from "./items.ts";
+import {READER_SUMMARY_COLUMNS,toReaderItem,withReaderMetadata,type ReaderRow} from "./items.ts";
 import {READER_FROM} from "./access.ts";
 import {shared} from "../lib/cache.ts";
 import {matchRanges,visibleSummaryPrefix} from '@agidawn/contracts/search';
@@ -17,7 +17,7 @@ export async function loadReaderList(query:ReaderListQuery):Promise<ReaderListPa
   const limit=query.limit??READER_PAGE_SIZES[0],page=query.page??1;
   if(!READER_PAGE_SIZES.some(size=>size===limit))throw new ReaderQueryError("limit must be 25, 50 or 100");
   if(!Number.isSafeInteger(page)||page<1)throw new ReaderQueryError("page must be a positive safe integer");
-  const {joins,where,originalBody,words,terms}=await readerFilters(query);
+  const {joins,where,originalBody,translatedBody,words,terms}=await readerFilters(query);
   const topic=query.topic?await findTopic(query.topic):null;
   if(query.topic&&!topic)throw new ReaderQueryError("invalid topic");
   // Search once, including when the selected topic has no results.
@@ -37,8 +37,8 @@ export async function loadReaderList(query:ReaderListQuery):Promise<ReaderListPa
     SELECT article_id FROM filtered ORDER BY sort_at DESC,article_id DESC
     LIMIT ${limit} OFFSET (SELECT (page-1)*${limit}::bigint FROM pagination)
   ), content AS (
-    SELECT ${READER_COLUMNS},translated.title AS translated_title,translated.summary AS translated_summary,
-      translated.body_html AS translated_html,${words.length?sql`translated.body`:sql`NULL::text`} AS translated_body,
+    SELECT ${READER_SUMMARY_COLUMNS},translated.title AS translated_title,translated.summary AS translated_summary,
+      ${words.length?translatedBody:sql`NULL::text`} AS translated_body,
       ${words.length?originalBody:sql`NULL::text`} AS search_body,topic.names AS topic_names
       ${READER_FROM} JOIN selected ON selected.article_id=p.article_id ${joins}
   ) SELECT pagination.*,content.* ${topicCounts} FROM pagination LEFT JOIN content ON true ORDER BY content.sort_at DESC,content.id DESC`;

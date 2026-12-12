@@ -295,4 +295,6 @@ node scripts/smoke.ts --base http://localhost:3000
 
 SSH 本地端口转发可使用与 `SITE_URL` 相同协议、主机名的不同端口。若还通过另一个已授权的 HTTPS 入口访问同一站点，可在 API 环境中设置 `ENGAGEMENT_EXTRA_ORIGIN=https://reader.example.org`，然后重启 API。只填一个浏览器来源，使用小写主机名，保留非默认端口，不含路径和末尾斜杠。该入口仅限阅读计数与匿名点赞，协议、主机和端口均须匹配，签发的匿名 Cookie 带 `Secure`。所有入口的写请求都要求 Origin 和原始 Host（含端口）一致，代理须保留 Host，不采信 `X-Forwarded-Host/Proto`。清空该变量并重启 API 即可关闭额外入口，无需迁移。此项不改变生成链接的地址、管理员权限或全文许可。
 
+`0109_publication_reading.sql` 仅创建公开阅读统计及搜索纯文本表。先迁移再更新 API 和 worker。旧文章可以实时计算，新发布和译文保存时会生成统计。若要加速存量文章，在核对并获准写入的目标库运行 `node --env-file=.env scripts/refresh-reading.ts --database <库名>`。该命令逐篇短事务更新缺失或过期的公开统计和纯文本，可中断后重跑，不采集、不调用模型、不改正文或私人快照。升级后的预算保存需要版本号，请同步重建 web，旧页面刷新后再保存。
+
 更新前完成配套备份，停止worker，安装锁定依赖并迁移/构建，启动API/web/worker，再运行 smoke。失败时使用旧代码与其对应的完整备份组恢复到新库/目录；不要在已删列的新schema上直接运行旧版代码。生产服务不通过修改迁移账本回退。

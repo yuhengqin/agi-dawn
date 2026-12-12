@@ -53,6 +53,9 @@ test('only newly collected foreign bodies translate, without model calls on page
   assert.equal(provider.hits(),before+1);
   const item=await detail(fresh.articleId);assert.equal(item.body?.language,'translation');assert.match(item.body.html,/中文译文/);
   assert.equal('bodyHtml' in item,false);assert.equal('translation' in item,false);
+  const [reading]=await sql`SELECT translated_text,metrics FROM publication_reading WHERE article_id=${fresh.articleId}`;
+  assert.match(reading!.translated_text,/中文译文/);
+  assert.equal(reading!.metrics.readingMinutes,item.body.readingMinutes);
   assert.equal(item.body.complete,true);assert.match(item.body.outline[0].text,/中文译文/);
   assert.ok((await detail(old.articleId)).body?.language !== 'translation');assert.ok((await detail(chinese.articleId)).body?.language !== 'translation');
   const calls=provider.hits();await run();await detail(fresh.articleId);assert.equal(provider.hits(),calls);
