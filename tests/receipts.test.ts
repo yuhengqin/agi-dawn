@@ -263,7 +263,7 @@ test("a delayed result remains usable while its attempt is unknown and has not b
   assert.equal((await paidRequest(req, async () => assert.fail("no repeat"))).reused, true);
 });
 
-for (const late of ["success", "timeout", "refusal"]) test(`a late ${late} cannot replace the answer of a newer paid attempt`, async () => {
+for (const late of ["success", "timeout", "refusal", "success while retrying"]) test(`a late ${late} cannot replace the answer of a newer paid attempt`, async () => {
   const req = { service: "late-" + tag(), purpose: "test", identity: "one logical request" };
   const started = gate(), finish = gate();
   const first = paidRequest(req, async () => {
@@ -279,7 +279,15 @@ for (const late of ["success", "timeout", "refusal"]) test(`a late ${late} canno
     assert.equal(await markStalePendingReceipts(), 1);
     await sql`UPDATE receipts SET updated_at=now()-interval '31 minutes' WHERE service=${req.service}`;
     assert.equal((await autoReleaseUnknownReceipts()).released, 1);
-    const next = await paidRequest(req, async () => ({ response: "current", requestId: "new" }));
+    const next = await paidRequest(req, async () => {
+      if (late === "success while retrying") {
+        finish.open();
+        await assert.rejects(first, ReceiptBusyError);
+        const [waiting] = await sql`SELECT status,attempts,response FROM receipts WHERE service=${req.service}`;
+        assert.deepEqual({ ...waiting }, { status: "pending", attempts: 2, response: null });
+      }
+      return { response: "current", requestId: "new" };
+    });
     await completeReceipt(sql, next.receiptId);
   } finally {
     finish.open();
@@ -290,7 +298,7 @@ for (const late of ["success", "timeout", "refusal"]) test(`a late ${late} canno
   await assert.rejects(first, ReceiptBusyError);
   const attempts = await sql`SELECT status,error,request_id,usage FROM receipt_attempts WHERE service=${req.service} ORDER BY attempt`;
   assert.match(attempts[0]!.error, /自动放行/);
-  if (late === "success") {
+  if (late.startsWith("success")) {
     assert.equal(attempts[0]!.request_id, "old");
     assert.deepEqual(attempts[0]!.usage, usage);
   }
