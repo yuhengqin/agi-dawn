@@ -9,10 +9,10 @@ import { audit, Conflict } from "../audit.ts";
 import { sql } from "../db.ts";
 import { resumeAfterRelease } from "../jobs/content.ts";
 import { retryReleasedReceiptJobs } from "../jobs/queue.ts";
-import { awaitingRelease, markStalePendingReceipts, releaseUnknownReceipt, unboundMpRetry } from "../providers/receipts.ts";
+import { AUTO_RELEASE_NOTE, awaitingRelease, markStalePendingReceipts, releaseUnknownReceipt, unboundMpRetry, wasAutoReleased } from "../providers/receipts.ts";
 
 const AUTO_RELEASE_AFTER_MS = 30 * 60_000;
-export const AUTO_RELEASE_NOTE = "自动放行：结果未知超过 30 分钟，未核对是否计费";
+export { AUTO_RELEASE_NOTE };
 
 async function release(id: number, error: string, actor: string, note: string, billed: boolean | null) {
   return sql.begin(async (tx) => {
@@ -48,7 +48,7 @@ export async function autoReleaseUnknownReceipts(now = Date.now()) {
     WHERE ${awaitingRelease(sql`r`)} AND NOT ${unboundMpRetry(sql`r`)}
       AND r.request->>'confirmedArticleId' IS NULL
       AND r.updated_at < ${new Date(now - AUTO_RELEASE_AFTER_MS)}
-      AND NOT EXISTS (SELECT 1 FROM receipt_attempts a WHERE a.receipt_id = r.id AND a.error LIKE ${AUTO_RELEASE_NOTE + "%"})
+      AND NOT ${wasAutoReleased(sql`r`)}
     ORDER BY r.id LIMIT 200`;
   let released = 0;
   let requeued = 0;

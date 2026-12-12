@@ -97,6 +97,25 @@ test("a claim considers old encodings, keeps pending and unknown outcomes blocke
     async () => ({ response: "next batch" }))).reused, false);
 });
 
+test("a failed newer encoding cannot hide an automatic release on an older receipt for the same batch", async () => {
+  const previous = { service: "separate-" + tag(), purpose: "translate_body", model: "same", identity: { v: 2, batch: 1 } };
+  const current = { ...previous, identity: { v: 3, batch: 1 } };
+  const upgraded = { ...current, previousIdentities: [previous.identity] };
+  const lost = async () => { throw new Error("connection lost"); };
+  const recover = () => autoReleaseUnknownReceipts(Date.now() + 31 * 60_000);
+  await assert.rejects(paidRequest(previous, lost), ReceiptUnknownError);
+  assert.equal((await recover()).released, 1);
+  // Before the compatibility fix, a known rejection could already have created a second ID.
+  await assert.rejects(paidRequest(current, async () => {
+    throw new ProviderRejectedError("temporary refusal", 503, true);
+  }), ProviderRejectedError);
+  await assert.rejects(paidRequest(upgraded, lost), ReceiptUnknownError);
+  assert.equal((await recover()).released, 0);
+  await assert.rejects(paidRequest(upgraded, async () => assert.fail("no third uncertain purchase")), ReceiptUnknownError);
+  const rows = await sql`SELECT status, attempts FROM receipts WHERE service=${previous.service} ORDER BY id`;
+  assert.deepEqual(rows.map(r => [r.status, r.attempts]), [["unknown", 2], ["failed", 1]]);
+});
+
 test("stale recovery waiting on a response transaction preserves its committed answer and attempt", async () => {
   const request = { service: "invariant-recovery-race", purpose: "invariant_test", identity: { race: tag() } };
   const asked = gate();
