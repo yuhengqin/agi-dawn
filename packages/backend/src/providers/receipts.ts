@@ -254,12 +254,6 @@ async function checkBudget(tx: Db, service: string, model?: string | null): Prom
 
 // The former daily Markdown key did not include the article or refresh. Preserve all attempts and releases.
 async function adoptJinaBodyReceipt(tx: Db, key: string, {targetUrl, subject, task}: NonNullable<ReceiptRequest["legacyJinaBody"]>) {
-  // Another refresh is not permission to bypass an unresolved bill for this article.
-  const [prior] = await tx`SELECT id,status FROM receipts WHERE service='jina' AND purpose='body_fallback'
-    AND subject=${subject} AND request->>'url'=${targetUrl} AND request ? 'task'
-    AND logical_key<>${key} AND status IN ('pending','unknown') LIMIT 1`;
-  if (prior?.status === "unknown") throw new ReceiptUnknownError(prior.id, "Earlier body request outcome is unknown");
-  if (prior) throw new ReceiptBusyError("Earlier body request is in flight");
   await tx`UPDATE receipts SET logical_key=${key}, request=request || ${tx.json({task})}
     WHERE NOT EXISTS (SELECT 1 FROM receipts WHERE logical_key=${key})
       AND id=(SELECT id FROM receipts WHERE service='jina' AND purpose='body_fallback'
@@ -285,13 +279,24 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
     // Finish business writes from saved answers during shutdown, but never reserve or send the
     // next paid page/batch. An answer already in flight still saves below, without this check.
     shutdownSignal.signal.throwIfAborted();
-    if (existing) {
-      if (existing.status === "pending") {
-        if (Date.now() - existing.updated_at.getTime() < PENDING_STALE_MS) return { kind: "busy" as const, row: existing };
-        await markUnknown(tx, existing.id, "placeholder went stale without a recorded result");
-        return { kind: "unknown" as const, row: existing };
+    // Adoption can bind only one daily receipt. Before any new charge, check all the other days
+    // and refreshes for this article, even if the current receipt has already been released.
+    let unresolved = existing?.status === "pending" || existing?.status === "unknown" ? existing : undefined;
+    if (!unresolved && req.legacyJinaBody) {
+      const {subject, targetUrl} = req.legacyJinaBody;
+      [unresolved] = await tx<ReceiptRow[]>`SELECT id,status,updated_at FROM receipts
+        WHERE service='jina' AND purpose='body_fallback' AND subject=${subject} AND request->>'url'=${targetUrl}
+          AND logical_key<>${logicalKey} AND status IN ('pending','unknown')
+        ORDER BY id DESC LIMIT 1 FOR UPDATE`;
+    }
+    if (unresolved) {
+      if (unresolved.status === "pending") {
+        if (Date.now() - unresolved.updated_at.getTime() < PENDING_STALE_MS) return { kind: "busy" as const, row: unresolved };
+        await markUnknown(tx, unresolved.id, "placeholder went stale without a recorded result");
       }
-      if (existing.status === "unknown") return { kind: "unknown" as const, row: existing };
+      return { kind: "unknown" as const, row: unresolved };
+    }
+    if (existing) {
       // failed: the provider did not take the request, or its answer was unusable; a new attempt is allowed.
       await checkBudget(tx, req.service, req.model);
       await beforeRequest?.(tx);

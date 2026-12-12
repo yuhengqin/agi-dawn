@@ -276,13 +276,20 @@ export async function extractArticleBody(articleId: string,options:{force?:boole
         await publishArticleTx(tx,articleId);
         await captureStoredMaterial(tx,articleId);
       }
-      return "ok";
+    } else {
+      await reviseMaterial(tx, articleId, {
+        set: sql`body_html = ${got.html}, body_text = ${got.text}, body_status = 'ok',body_quality=${got.quality},body_issues=${tx.json(got.issues as never)},
+          media = CASE WHEN jsonb_array_length(media) = 0 THEN ${sql.json(got.images as never)}::jsonb ELSE media END`,
+        hash, title: row.title, bodyText: got.text, bodyWritten: true,
+      });
     }
-    await reviseMaterial(tx, articleId, {
-      set: sql`body_html = ${got.html}, body_text = ${got.text}, body_status = 'ok',body_quality=${got.quality},body_issues=${tx.json(got.issues as never)},
-        media = CASE WHEN jsonb_array_length(media) = 0 THEN ${sql.json(got.images as never)}::jsonb ELSE media END`,
-      hash, title: row.title, bodyText: got.text, bodyWritten: true,
-    });
+    // Finish the refresh while holding the same article lock as the revision write.
+    // A restarted worker must not buy the new revision under the previous request's token.
+    if (a.refreshToken && options.force) {
+      await tx`UPDATE articles SET body_refresh_requested_at=NULL, processing_state='skipped',
+        processing_attempts=0, processing_error=NULL, processing_retry_at=NULL, processing_queued_at=NULL
+        WHERE id=${articleId}`;
+    }
     return "ok";
   });
 }

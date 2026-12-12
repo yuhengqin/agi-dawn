@@ -44,6 +44,35 @@ test('a queued body refresh preserves its full token precision on success and bo
     for(let n=1;n<=3;n++) {await processArticle(failure);const [row]=await sql`SELECT processing_attempts,processing_state,body_html FROM articles WHERE id=${failure}`;assert.equal(row!.processing_attempts,n);assert.equal(row!.processing_state,n===3?'failed':'new');assert.equal(row!.body_html,'<p>Last good body</p>');}
   }finally{if(prior.key===undefined)delete process.env.JINA_API_KEY;else process.env.JINA_API_KEY=prior.key;if(prior.base===undefined)delete process.env.JINA_BASE_URL;else process.env.JINA_BASE_URL=prior.base;await provider.close();server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });
+test("committing a forced extraction consumes only its refresh, including when processing is interrupted", async () => {
+  config.allowPrivateNetworkFetch = true;
+  const origin = await stub(() => new Reply(503, {}));
+  const provider = await stub(hit => ("Response " + hit + ". An article with enough content. ").repeat(60));
+  const key = process.env.JINA_API_KEY, base = process.env.JINA_BASE_URL;
+  process.env.JINA_API_KEY = "test-key"; process.env.JINA_BASE_URL = provider.url;
+  try {
+    const {articleId} = await upsertMaterial({sourceId:SOURCE,url:origin.url+"/interrupt",title:"Refresh",via:"fetch",
+      bodyHtml:"<p>Prior</p>",bodyText:"Prior",bodyStatus:"ok"});
+    await queueProcessing(articleId,{refresh:true});
+    const [expected] = await sql<{revision:number;refreshToken:string}[]>`SELECT revision,
+      extract(epoch FROM body_refresh_requested_at)::text AS "refreshToken" FROM articles WHERE id=${articleId}`;
+    assert.equal(await extractArticleBody(articleId,{force:true,expected:expected!}),"ok");
+    assert.equal((await processArticle(articleId)).state,"ready");
+    assert.equal(provider.hits(),1);
+    const [saved] = await sql`SELECT revision,body_refresh_requested_at FROM articles WHERE id=${articleId}`;
+    assert.equal(saved!.revision,expected!.revision+1);
+    assert.equal(saved!.body_refresh_requested_at,null);
+    await queueProcessing(articleId,{refresh:true});
+    assert.equal(await extractArticleBody(articleId,{force:true,expected:expected!}),"skipped");
+    assert.equal((await processArticle(articleId)).state,"ready");
+    assert.equal(provider.hits(),2);
+  } finally {
+    if(key===undefined)delete process.env.JINA_API_KEY;else process.env.JINA_API_KEY=key;
+    if(base===undefined)delete process.env.JINA_BASE_URL;else process.env.JINA_BASE_URL=base;
+    await provider.close();await origin.close();
+  }
+});
+
 test("Jina reuses an earlier day's unknown receipt, respects a spent window and identifies new refreshes", async () => {
   config.allowPrivateNetworkFetch = true;
   const provider = await stub(() => new Reply(503, {}));
@@ -56,6 +85,8 @@ test("Jina reuses an earlier day's unknown receipt, respects a spent window and 
     const {articleId} = await upsertMaterial({sourceId: SOURCE, url, title: "Fallback", bodyStatus: "pending", via: "fetch"});
     const subject = "article:" + articleId;
     const old = logicalKeyFor({service:"jina",purpose:"body_fallback",subject,identity:{url,day:"2020-01-01",format:"markdown"}});
+    const [older] = await sql`INSERT INTO receipts(logical_key,service,purpose,subject,status,request,created_at)
+      VALUES(${old+"-older"},'jina','body_fallback',${subject},'unknown',${sql.json({url})},'2019-12-31') RETURNING id`;
     const [receipt] = await sql`INSERT INTO receipts(logical_key,service,purpose,subject,status,request,created_at)
       VALUES(${old},'jina','body_fallback',${subject},'unknown',${sql.json({url})},'2020-01-01') RETURNING id`;
     assert.equal((await processArticle(articleId)).state, "retrying");
@@ -64,7 +95,10 @@ test("Jina reuses an earlier day's unknown receipt, respects a spent window and 
     assert.equal((await processArticle(articleId)).state, "retrying");
     assert.equal(provider.hits(), 0, "manual refresh cannot bypass a still unknown bill");
     await sql`UPDATE articles SET body_refresh_requested_at=NULL WHERE id=${articleId}`;
-    await sql`UPDATE receipts SET status='failed' WHERE id=${receipt!.id}`;
+    await releaseReceipt(receipt!.id,{billed:false,note:"newer day verified"},"review");
+    assert.equal((await processArticle(articleId)).state, "retrying");
+    assert.equal(provider.hits(),0,"the older unresolved day still blocks billing");
+    await releaseReceipt(older!.id,{billed:false,note:"older day verified"},"review");
     await processArticle(articleId);
     assert.equal(provider.hits(), 1);
     await queueProcessing(articleId, {refresh:true});
@@ -78,8 +112,8 @@ test("Jina reuses an earlier day's unknown receipt, respects a spent window and 
     await processArticle(articleId);
     await processArticle(articleId);
     const rows = await sql`SELECT id FROM receipts WHERE subject=${subject} ORDER BY id`;
-    assert.equal(rows.length, 2);
-    assert.equal(rows[0]!.id, receipt!.id);
+    assert.equal(rows.length, 3);
+    assert.equal(rows[1]!.id, receipt!.id);
     assert.equal(provider.hits(), 3);
   } finally {
     if (key === undefined) delete process.env.JINA_API_KEY; else process.env.JINA_API_KEY = key;
@@ -88,7 +122,7 @@ test("Jina reuses an earlier day's unknown receipt, respects a spent window and 
   }
 });
 
-test("an explicit retry can replace an unusable paid body without re-buying it on automatic retries", async () => {
+for (const legacy of [false, true]) test(`an explicit retry replaces an unusable paid body on the first try (legacy=${legacy})`, async () => {
   config.allowPrivateNetworkFetch = true;
   const page = await stub(() => new Reply(503,{}));
   const provider = await stub((hit) => hit===1 ? "too short" : "A recovered full article. ".repeat(80));
@@ -98,6 +132,11 @@ test("an explicit retry can replace an unusable paid body without re-buying it o
     const {articleId} = await upsertMaterial({sourceId:SOURCE,url:page.url+"/short",title:"Unusable",via:"fetch"});
     for(let i=0;i<3;i++) await processArticle(articleId);
     assert.equal(provider.hits(),1);
+    if (legacy) {
+      const changed = await sql`UPDATE receipts SET request=request-'task',logical_key=${"legacy-"+articleId}
+        WHERE service='jina' AND subject=${"article:"+articleId} AND status='received'`;
+      assert.equal(changed.count,1);
+    }
     await requeueFailed("全文暂未取得可靠正文");
     assert.equal((await processArticle(articleId)).state,"ready");
     assert.equal(provider.hits(),2);
