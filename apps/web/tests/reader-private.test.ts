@@ -195,13 +195,18 @@ test('the previous version survives pointer interaction and keeps the library pa
     const page=await browser.newPage({viewport:{width:1440,height:900}});
     const query='?q=book&status=read&cursor=next';
     await page.context().addCookies([{name:'testowner',value:'1',url:web.origin}]);
-    await visit(page,web.origin+'/admin/reader/articles/book?'+new URLSearchParams({library:query}));
+    const articleUrl=web.origin+'/admin/reader/articles/book?'+new URLSearchParams({library:query});
+    await visit(page,articleUrl);
     const version=page.getByRole('link',{name:'前往之前阅读的正文版本'});
     await expect(version).toBeVisible();await page.getByRole('heading',{name:'Book',exact:true}).click();
     await expect(page.locator('time[datetime="'+time+'"]').first()).toContainText('2026-10-29 02:30');
     await version.click();await expect(page).toHaveURL(/snapshots\/old\?/);
     await page.getByRole('link',{name:'当前文章与版本'}).click();
-    await expect(page.getByRole('main').getByRole('link',{name:'私人书库',exact:true})).toHaveAttribute('href','/admin/reader'+query);
+    // The snapshot has its own return link. Check both links on the destination after navigation.
+    await expect(page).toHaveURL(articleUrl);
+    const returns=page.getByRole('main').getByRole('link',{name:'私人书库',exact:true});
+    await expect(returns).toHaveCount(2);
+    for(const link of await returns.all())await expect(link).toHaveAttribute('href','/admin/reader'+query);
   }finally{await browser.close();await web.stop();}
 });
 
@@ -1264,8 +1269,24 @@ test('floating note window can move, resize, maximize, minimize, persist geometr
     await win.getByRole('button',{name:'关闭',exact:true}).click();
     await expect(win).toHaveCount(0);
     await expect(page.getByText('笔记尚未保存',{exact:true})).toBeVisible();
-    await page.getByRole('button',{name:'打开整篇笔记（未保存）',exact:true}).click();
+    const reopen=page.getByRole('button',{name:'打开整篇笔记（未保存）',exact:true});
+    await expect(reopen).toBeFocused();
+    // Select as soon as the editor reappears, before a deferred focus could clear the range.
+    const paragraph=page.getByRole('region',{name:'文章正文'}).locator('p').first();
+    await paragraph.evaluate(el=>{
+      const observer=new MutationObserver(()=>{
+        if(!document.querySelector('[role="dialog"] textarea'))return;
+        observer.disconnect();
+        const range=new Range();range.setStart(el.firstChild!,2);range.setEnd(el.firstChild!,10);
+        const sel=getSelection()!;sel.removeAllRanges();sel.addRange(range);
+      });
+      observer.observe(document.body,{subtree:true,childList:true});
+    });
+    await reopen.click();
     await expect(editor).toHaveValue('Floating window unsaved draft');
+    await expect(editor).toBeFocused();
+    await expect(page.getByRole('group',{name:'选中文字操作'})).toBeVisible();
+    assert.equal(await page.evaluate(()=>getSelection()?.toString()),'可以选中划线的第');
 
     const stored=await page.evaluate(()=>window.localStorage.getItem('agidawn:reader-note-window'));
     assert(stored,'window geometry should be stored');
@@ -1273,13 +1294,6 @@ test('floating note window can move, resize, maximize, minimize, persist geometr
     assert(!stored.includes('Saved float note'));
     const parsed=JSON.parse(stored) as {x:number;y:number;width:number;height:number};
     assert(Math.abs(parsed.width-afterResize.width)<=2&&Math.abs(parsed.height-afterResize.height)<=2);
-
-    const paragraph=page.getByRole('region',{name:'文章正文'}).locator('p').first();
-    await paragraph.evaluate(el=>{
-      const range=new Range();range.setStart(el.firstChild!,2);range.setEnd(el.firstChild!,10);
-      const sel=getSelection()!;sel.removeAllRanges();sel.addRange(range);
-    });
-    await expect(page.getByRole('group',{name:'选中文字操作'})).toBeVisible();
 
     page.once('dialog',d=>d.accept());
     await page.reload();

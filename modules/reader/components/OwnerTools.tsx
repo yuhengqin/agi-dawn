@@ -1,4 +1,4 @@
-import {lazy,Suspense,useEffect,useRef,useState} from "react";
+import {lazy,Suspense,useEffect,useLayoutEffect,useRef,useState} from "react";
 import {createPortal} from "react-dom";
 import type {ArticlePassages} from '@agidawn/web/modules';
 import {Link,useBlocker,useLocation} from "react-router";
@@ -69,10 +69,11 @@ export default function OwnerTools({articleId,initial,libraryReturnSearch="",pas
       focusEditor.current=true;
     }
   },[saved,checking,location.hash,location.key,articleId]);
-  useEffect(()=>{
+  // Focus before paint so a new selection in the article survives opening the editor.
+  useLayoutEffect(()=>{
     if((windowMode==="normal"||windowMode==="maximized")&&view==="edit"&&focusEditor.current){
       focusEditor.current=false;
-      requestAnimationFrame(()=>articleNote.current?.focus());
+      articleNote.current?.focus({preventScroll:true});
     }
   },[windowMode,view]);
   const command=async(work:()=>Promise<void>)=>{
@@ -97,9 +98,7 @@ export default function OwnerTools({articleId,initial,libraryReturnSearch="",pas
     focusEditor.current=false;
     const target=openerRef.current;
     openerRef.current=null;
-    if(target&&target!==document.body&&target.isConnected){
-      requestAnimationFrame(()=>target.focus({preventScroll:true}));
-    }
+    if(target&&target!==document.body&&target.isConnected)target.focus({preventScroll:true});
   };
   const selectionTools=passages&&<Suspense fallback={null}><PassageTools key={passages.bodyKey+Boolean(saved)} {...passages}
     base={base+'/annotations'} owner={!!saved} checking={checking} onDirtyChange={setPassageDirty}

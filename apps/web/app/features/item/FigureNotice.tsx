@@ -6,6 +6,18 @@ import {hideFigureNotices,useFigureNotices} from '../../lib/local-state';
 const FigureDismissMenu=lazy(()=>import('./FigureDismissMenu'));
 const SOURCE_STYLE_ISSUES=new Set(['图表依赖原站样式，保存的图形可能不完整。','图表依赖原站样式，保留了文字说明，请对照原文。']);
 
+// Keep the same Tab stop while Suspense replaces the pending button with the menu trigger.
+function preserveDismissFocus(button:HTMLButtonElement|null){
+  if(!button)return;
+  return ()=>{
+    if(document.activeElement!==button)return;
+    const group=button.parentElement;
+    queueMicrotask(()=>{
+      if(document.activeElement===document.body)group?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')?.focus({preventScroll:true});
+    });
+  };
+}
+
 export function FigureNotice({issues,onDismiss}:{issues:BodyIssue[];onDismiss:()=>void}){
   const preference=useFigureNotices(),[dismissed,setDismissed]=useState(false),[expanded,setExpanded]=useState(false),[message,setMessage]=useState(''),details=useRef<HTMLDivElement>(null),id=useId();
   const hidden=preference.hidden||dismissed;
@@ -32,7 +44,7 @@ export function FigureNotice({issues,onDismiss}:{issues:BodyIssue[];onDismiss:()
           {hasDetails?<button type="button" data-interactive="true" aria-describedby={expanded?id:undefined} onClick={()=>setExpanded(true)} className="article-figure-trigger">{label}</button>:<span className="article-figure-trigger">{label}</span>}
           {hasDetails&&expanded&&<div id={id} role="tooltip" className="article-figure-tooltip"><ul>{messages.map(message=><li key={message}>{message}</li>)}</ul></div>}
         </div>
-        <Suspense fallback={<button type="button" aria-label="关闭图表提示" className="grid size-11 place-items-center text-ink-3" disabled><IconClose size={18}/></button>}>
+        <Suspense fallback={<button ref={preserveDismissFocus} type="button" aria-label="关闭图表提示" aria-disabled="true" aria-busy="true" className="grid size-11 place-items-center rounded-control text-ink-3 focus-visible:outline-2 focus-visible:outline-accent"><IconClose size={18}/></button>}>
           <FigureDismissMenu onHide={hide}/>
         </Suspense>
       </div>

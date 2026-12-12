@@ -97,28 +97,57 @@ test('code wrapping is controllable and preserves the original copied source',as
   }finally{await browser.close();await web.stop();}
 });
 
-// Observe what is actually drawn, including an animation's temporary image, without depending on its implementation.
+// Keep sampling the visible image throughout loading, zoom and the handoff to the viewer.
 async function sampleViewerMotion(page:Page,selector:string){
   return page.evaluate(async selector=>{
-    const samples:{ms:number;box:{x:number;y:number;width:number;height:number}|null;focused:boolean;visibleSources:string[]}[]=[];
+    const opening=!document.querySelector('[role="dialog"]');
+    const visible=(image:HTMLImageElement)=>image.checkVisibility({checkOpacity:true,checkVisibilityCSS:true});
+    const snapshot=()=>{
+      const dialog=document.querySelector('[role="dialog"]');
+      const images=[...dialog?.querySelectorAll('img')??[]].filter(visible);
+      const rect=images.map(img=>img.getBoundingClientRect()).sort((a,b)=>b.width-a.width)[0];
+      const visibleSources=[...document.querySelectorAll<HTMLImageElement>('img[role="button"]')].filter(visible).map(img=>img.alt);
+      return {box:rect?{x:rect.x,y:rect.y,width:rect.width,height:rect.height}:null,focused:!!dialog?.contains(document.activeElement),visibleSources};
+    };
+    const frames:ReturnType<typeof snapshot>[]=[],zoomPath:ReturnType<typeof snapshot>[]=[];
+    // WebKit can deliver two frames more than an entire transition apart on a busy runner.
+    // Measure the browser's interpolation too, restoring its clock before the next paint.
+    const observer=new MutationObserver(changes=>{
+      for(const {target} of changes){
+        if(!(target instanceof HTMLImageElement)||!target.closest('[role="dialog"]')||!visible(target))continue;
+        const zoom=target.getAnimations().find(animation=>animation instanceof CSSTransition&&animation.transitionProperty==='transform');
+        const duration=zoom?.effect?.getTiming().duration;
+        if(!zoom||zoom.currentTime===null||typeof duration!=='number'||duration<=0)continue;
+        observer.disconnect();
+        const time=zoom.currentTime;
+        try{
+          // Stop just short of completion so the transition keeps running normally.
+          for(const fraction of [0,0.5,0.999]){
+            zoom.currentTime=duration*fraction;
+            zoomPath.push(snapshot());
+          }
+        }finally{zoom.currentTime=time;}
+        break;
+      }
+    });
+    observer.observe(document.body,{subtree:true,attributes:true,attributeFilter:['style']});
     if(selector==='Escape'){
       const target=document.activeElement!;
       for(const type of ['keydown','keyup'])target.dispatchEvent(new KeyboardEvent(type,{key:'Escape',code:'Escape',bubbles:true}));
     }else (document.querySelector(selector) as HTMLElement).click();
     const start=performance.now();
-    await new Promise<void>(resolve=>{
+    await new Promise<void>((resolve,reject)=>{
       const frame=()=>{
         const dialog=document.querySelector('[role="dialog"]');
-        const images=[...dialog?.querySelectorAll('img')??[]].filter(img=>img.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}));
-        const rect=images.map(img=>img.getBoundingClientRect()).sort((a,b)=>b.width-a.width)[0];
-        const ms=performance.now()-start;
-        const visibleSources=[...document.querySelectorAll<HTMLImageElement>('img[role="button"]')].filter(img=>img.checkVisibility({checkVisibilityCSS:true})).map(img=>img.alt);
-        samples.push({ms,box:rect?{x:rect.x,y:rect.y,width:rect.width,height:rect.height}:null,focused:!!document.activeElement?.closest('[role="dialog"]'),visibleSources});
-        if(ms<430)requestAnimationFrame(frame);else resolve();
+        frames.push(snapshot());
+        // Include the lazy load and handoff. Zoom is enabled only once the viewer is interactive.
+        if(opening?dialog?.querySelector('button[aria-label="放大图片"]:enabled'):!dialog)resolve();
+        else if(performance.now()-start>5000)reject(new Error(`Image viewer did not finish ${opening?'opening':'closing'}`));
+        else requestAnimationFrame(frame);
       };
       requestAnimationFrame(frame);
-    });
-    return samples;
+    }).finally(()=>observer.disconnect());
+    return {frames,zoomPath};
   },selector);
 }
 
@@ -290,20 +319,29 @@ for(const engine of [chromium,webkit])for(const reducedMotion of ['no-preference
   const picture='data:image/svg+xml;base64,'+Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="1200"><rect width="2400" height="1200" fill="white"/></svg>').toString('base64');
   try{
     web=await startWebServer(fakeApi(url=>{if(url.pathname==='/api/site/items/image-motion')return itemDetail({id:'image-motion',title:'Image motion',bodyHtml:`<p><img src="${picture}" alt="Motion diagram"></p>`});if(url.pathname==='/api/site/engagement')return {items:[]};}));
-    const page=await browser.newPage({viewport:{width:1440,height:1000},reducedMotion});await visit(page,web.origin+'/items/image-motion');
+    const page=await browser.newPage({viewport:{width:1440,height:1000},reducedMotion});
+    // A cold viewer download can take longer than the entire zoom transition.
+    if(reducedMotion==='no-preference')await page.route('**/Lightbox-*.js',async route=>{
+      await new Promise(resolve=>setTimeout(resolve,500));
+      await route.continue();
+    });
+    await visit(page,web.origin+'/items/image-motion');
     const source=page.getByRole('button',{name:'查看大图：Motion diagram',exact:true});await source.scrollIntoViewIfNeeded();await source.focus();const origin=(await source.boundingBox())!;
     const opening=await sampleViewerMotion(page,'img[alt="Motion diagram"]');
     const dialog=page.getByRole('dialog'),image=dialog.getByRole('img');await expect(image).toBeVisible();const expanded=(await image.boundingBox())!;
     assert(expanded.width>origin.width+100);
-    assert(opening.every(frame=>frame.box||frame.visibleSources.includes('Motion diagram')),'opening keeps an image visible while handing off to the interactive viewer');
-    const intermediate=(frame:typeof opening[number])=>!!frame.box&&frame.box.width>origin.width+5&&frame.box.width<expanded.width-5;
-    assert.equal(opening.some(intermediate),reducedMotion==='no-preference','only normal motion expands the thumbnail');
+    assert(opening.frames.every(frame=>frame.box||frame.visibleSources.includes('Motion diagram')),'opening keeps an image visible while handing off to the interactive viewer');
+    const scaled=({frames,zoomPath}:typeof opening)=>[...frames,...zoomPath].some(({box})=>box&&box.width>origin.width+5&&box.width<expanded.width-5);
+    assert.equal(scaled(opening),reducedMotion==='no-preference','only normal motion expands the thumbnail');
     const closing=await sampleViewerMotion(page,'Escape');
-    const returning=closing.flatMap(frame=>frame.box?[frame.box.width]:[]);
+    const returning=closing.frames.flatMap(frame=>frame.box?[frame.box.width]:[]);
     assert(returning.every((width,at)=>!at||width<=returning[at-1]!+1),'the expanded image does not flash back after returning to the article');
-    assert(closing.every(frame=>frame.box||frame.visibleSources.includes('Motion diagram')),'closing keeps an image visible through the return handoff');
-    assert.equal(closing.some(intermediate),reducedMotion==='no-preference','only normal motion shrinks the image');
-    if(reducedMotion==='no-preference')assert(closing.filter(frame=>frame.ms>50&&frame.ms<130).every(frame=>frame.box&&frame.focused),'the image and modal focus remain during the return animation');
+    assert(closing.frames.every(frame=>frame.box||frame.visibleSources.includes('Motion diagram')),'closing keeps an image visible through the return handoff');
+    assert.equal(scaled(closing),reducedMotion==='no-preference','only normal motion shrinks the image');
+    if(reducedMotion==='no-preference'){
+      const duringReturn=[...closing.zoomPath,...closing.frames.filter(frame=>frame.box)];
+      assert(duringReturn.every(frame=>frame.box&&frame.focused),'the image and modal focus remain during the return animation');
+    }
     await expect(dialog).toHaveCount(0);await expect(source).toBeVisible();await expect(source).toBeFocused();
     const returned=(await source.boundingBox())!;assert(Math.abs(returned.x-origin.x)<1&&Math.abs(returned.y-origin.y)<1,'returning does not shift the article');
   }finally{await browser.close();await web?.stop();}
@@ -319,12 +357,13 @@ for(const engine of [chromium,webkit])test(`image viewer returns a panned image 
     await first.click();const dialog=page.getByRole('dialog');await dialog.getByRole('button',{name:'下一张',exact:true}).click();await expect(dialog).toHaveAttribute('aria-label','图片 2 / 2');
     await dialog.getByRole('button',{name:'原尺寸',exact:true}).click();const stage=page.getByRole('region',{name:'可滚动图片',exact:true});await stage.evaluate(el=>{el.scrollLeft=330;el.scrollTop=100;});
     const displayed=(await dialog.getByRole('img').boundingBox())!;const target=(await second.boundingBox())!;
-    const closing=await sampleViewerMotion(page,'[role="dialog"] button[aria-label="关闭"]');
-    const firstFrame=closing.find(frame=>frame.box)?.box;assert(firstFrame&&Math.abs(firstFrame.width-displayed.width)<100,'closing starts at the panned scale instead of resetting to fit');
-    assert(closing.filter(frame=>frame.ms>50&&frame.ms<130).every(frame=>frame.focused),'closing retains modal focus when the zoom control becomes disabled');
-    assert(closing.filter(frame=>frame.ms>50&&frame.ms<130).every(frame=>frame.visibleSources.includes('First thumbnail')&&!frame.visibleSources.includes('Second thumbnail')),'a switched return restores the earlier thumbnail while only its current target remains hidden');
-    const nearTarget=closing.find(frame=>frame.ms>150&&frame.box&&Math.abs(frame.box.width-target.width)<15)?.box;
-    assert(nearTarget&&Math.abs(nearTarget.x-target.x)<15&&Math.abs(nearTarget.y-target.y)<15,'the return ends at the current DOM thumbnail, including when URLs repeat');
+    const {zoomPath,frames}=await sampleViewerMotion(page,'[role="dialog"] button[aria-label="关闭"]');
+    const firstFrame=zoomPath[0]?.box;assert(firstFrame&&Math.abs(firstFrame.width-displayed.width)<100,'closing starts at the panned scale instead of resetting to fit');
+    const duringReturn=[...zoomPath,...frames.filter(frame=>frame.box)];
+    assert(duringReturn.every(frame=>frame.focused),'closing retains modal focus when the zoom control becomes disabled');
+    assert(duringReturn.every(frame=>frame.visibleSources.includes('First thumbnail')&&!frame.visibleSources.includes('Second thumbnail')),'a switched return restores the earlier thumbnail while only its current target remains hidden');
+    const nearTarget=zoomPath.at(-1)?.box;
+    assert(nearTarget&&Math.abs(nearTarget.width-target.width)<15&&Math.abs(nearTarget.x-target.x)<15&&Math.abs(nearTarget.y-target.y)<15,'the return ends at the current DOM thumbnail, including when URLs repeat');
     await expect(dialog).toHaveCount(0);await expect(first).toBeVisible();await expect(second).toBeVisible();await expect(first).toBeFocused();
   }finally{await browser.close();await web?.stop();}
 });
@@ -364,7 +403,7 @@ test('image viewer fades when the current thumbnail is outside the viewport and 
     const page=await browser.newPage({viewport:{width:1440,height:1000},reducedMotion:'no-preference'});await visit(page,web.origin+'/items/image-offscreen');
     const source=page.getByRole('button',{name:'查看大图：Visible diagram',exact:true}),dialog=page.getByRole('dialog');
     await source.click();await dialog.getByRole('button',{name:'下一张',exact:true}).click();const before=(await dialog.getByRole('img').boundingBox())!,scroll=await page.evaluate(()=>scrollY);
-    const closing=await sampleViewerMotion(page,'[role="dialog"] button[aria-label="关闭"]');
+    const {frames:closing}=await sampleViewerMotion(page,'[role="dialog"] button[aria-label="关闭"]');
     assert(closing.filter(frame=>frame.box).every(frame=>Math.abs(frame.box!.width-before.width)<1),'an offscreen return fades in place instead of flying through the article');
     await expect(dialog).toHaveCount(0);assert.equal(await page.evaluate(()=>scrollY),scroll);await expect(source).toBeVisible();
     await source.click();await dialog.getByRole('button',{name:'原尺寸',exact:true}).click();
@@ -2010,6 +2049,7 @@ for(const engine of [chromium,webkit])test(`reader respects reduced motion for a
 
 for(const engine of [chromium,webkit])test(`figure notices show hover details and distinguish visit dismissal from permanent disable (${engine.name()})`,async()=>{
   const browser=await engine.launch();let web:WebServer|undefined,writes=0;
+  const menuScript=Promise.withResolvers<void>();
   const issues=[{kind:'missing-figure' as const,message:'图表依赖原站样式，保存的图形可能不完整。'},{kind:'missing-figure' as const,message:'图表的外部引用未保存。'}];
   const styleIssues=[...Array.from({length:10},()=>({...issues[0]!})),{kind:'missing-figure' as const,message:'图表依赖原站样式，保留了文字说明，请对照原文。'}];
   const repeatedIssues=[...styleIssues,{...issues[1]!},{...issues[0]!},{...issues[1]!}];
@@ -2024,11 +2064,18 @@ for(const engine of [chromium,webkit])test(`figure notices show hover details an
       if(req.method!=='GET'&&url.pathname!=='/api/site/track')writes++;
     }));
     const context=await browser.newContext({viewport:{width:1440,height:900}}),page=await context.newPage();
+    await page.route('**/FigureDismissMenu-*.js',async route=>{await menuScript.promise;await route.continue();});
     await page.addInitScript(()=>localStorage.setItem('agi-dawn-figure-notices-v1:figure-a','hidden'));
     const notice=page.getByRole('button',{name:'部分图表可能显示不完整',exact:true}),trigger=page.getByRole('button',{name:'关闭图表提示',exact:true}),menu=page.getByRole('menu',{name:'关闭图表提示',exact:true}),details=page.getByRole('tooltip');
     await visit(page,web.origin+'/items/figure-style');const text=page.getByText('部分图表可能显示不完整',{exact:true});
     await expect(text).toBeVisible();await expect(notice).toHaveCount(0);await text.hover();await expect(details).toHaveCount(0);await text.click();await expect(details).toHaveCount(0);
-    await page.getByRole('link',{name:'打开原文',exact:true}).focus();await page.keyboard.press('Tab');await expect(trigger).toBeFocused();
+    const original=page.getByRole('link',{name:'打开原文',exact:true});
+    await expect(trigger).toBeDisabled();
+    await original.focus();await page.keyboard.press('Tab');await expect(trigger).toBeFocused();
+    menuScript.resolve();
+    await expect(trigger).toBeEnabled();await expect(trigger).toBeFocused();
+    await page.keyboard.press('Shift+Tab');await expect(original).toBeFocused();
+    await page.keyboard.press('Tab');await expect(trigger).toBeFocused();
     await trigger.click();await menu.getByRole('menuitem',{name:'本次关闭直到下次访问',exact:true}).click();await expect(text).toHaveCount(0);await page.reload();await expect(text).toBeVisible();
     await visit(page,web.origin+'/items/figure-a');await expect(notice).toBeVisible();await expect(page.getByText('正文有缺失，请对照原文。',{exact:true})).toHaveCount(0);await expect(details).toHaveCount(0);
     await expect.poll(()=>page.evaluate(()=>localStorage.getItem('agi-dawn-figure-notices-v1:figure-a'))).toBe(null);
@@ -2056,7 +2103,7 @@ for(const engine of [chromium,webkit])test(`figure notices show hover details an
     const denied=await browser.newContext({viewport:{width:390,height:800}});await denied.addInitScript(()=>Object.defineProperty(window,'localStorage',{get(){throw new DOMException('blocked','SecurityError');}}));
     const blocked=await denied.newPage();await visit(blocked,web.origin+'/items/figure-a');await blocked.getByRole('button',{name:'关闭图表提示',exact:true}).click();await blocked.getByRole('menuitem',{name:'永久禁用',exact:true}).click();await expect(blocked.getByText('部分图表可能显示不完整',{exact:true})).toHaveCount(0);await expect(blocked.getByRole('status').filter({hasText:'浏览器未能记住'})).toBeVisible();
     await blocked.getByLabel('阅读设置',{exact:true}).click();await blocked.getByRole('button',{name:'恢复图表提示',exact:true}).click();await expect(blocked.getByText('部分图表可能显示不完整',{exact:true})).toBeVisible();await denied.close();
-  }finally{await browser.close();await web?.stop();}
+  }finally{menuScript.resolve();await browser.close();await web?.stop();}
 });
 
 test("anonymous article browsing preserves source and date filters in the URL", async()=>{

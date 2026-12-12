@@ -310,6 +310,7 @@ export function ReasonDialog({
   const [reason, setReason] = useState("");
   const ref = useRef<HTMLTextAreaElement>(null);
   const opener = useRef<HTMLElement | null>(null);
+  const pressedBackdrop = useRef(false);
   const descriptionId = useId();
   const failed = useRef(false);
   useEffect(() => {
@@ -319,7 +320,21 @@ export function ReasonDialog({
   return (
     <Dialog.Root open={open} onOpenChange={next => { if (!next && !busy) onClose(); }}>
       <Dialog.Portal>
-        <Dialog.Overlay className="reason-dialog-overlay fixed inset-0 z-[75] flex items-end justify-center bg-ink/30 p-3 backdrop-blur-[2px] sm:items-center">
+        <Dialog.Overlay
+          className="reason-dialog-overlay fixed inset-0 z-[75] flex items-end justify-center bg-ink/30 p-3 backdrop-blur-[2px] sm:items-center"
+          onPointerDown={event => {
+            // Radix attaches its document listener in a later task. Handle backdrop clicks here
+            // from the first frame, without also handing the same press to that listener.
+            const backdrop = event.target === event.currentTarget;
+            pressedBackdrop.current = backdrop && event.button === 0 && !event.ctrlKey && !busy;
+            if (backdrop) event.stopPropagation();
+          }}
+          onClick={event => {
+            // A text selection that starts inside the dialog can end on the backdrop.
+            if (pressedBackdrop.current && event.target === event.currentTarget && open && !busy) onClose();
+            pressedBackdrop.current = false;
+          }}
+        >
           <Dialog.Content asChild
             aria-describedby={description ? descriptionId : undefined}
             onOpenAutoFocus={event => {

@@ -394,7 +394,10 @@ for (const engine of [chromium, webkit]) test(`reason dialog contains focus and 
     await save.click();
     await expect.poll(() => commands.length).toBe(1);
     await expect(save).toBeDisabled();
+    await page.mouse.click(1400, 40);
+    await page.keyboard.press("Escape");
     await expect(dialog).toBeVisible();
+    await expect(cancel).toBeDisabled();
     assert.deepEqual(commands[0], { perMinute: 20, perHour: 100, perDay: 1000, version: settings.budgets[0]!.updated_at, reason: "核实后调整预算" });
     release!();
     await expect(save).toBeEnabled();
@@ -413,6 +416,24 @@ for (const engine of [chromium, webkit]) test(`reason dialog contains focus and 
     await expect(opener).toBeFocused();
     assert.deepEqual(commands[1], commands[0]);
 
+    // A click can arrive as soon as the textarea is focused, before the next task.
+    await page.evaluate(() => {
+      const onFocus = (event: FocusEvent) => {
+        if (!(event.target instanceof HTMLTextAreaElement)) return;
+        document.removeEventListener("focusin", onFocus);
+        queueMicrotask(() => {
+          const backdrop = document.elementFromPoint(1400, 40)!;
+          for (const type of ["pointerdown", "pointerup", "click"]) {
+            backdrop.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerType: "mouse", clientX: 1400, clientY: 40 }));
+          }
+        });
+      };
+      document.addEventListener("focusin", onFocus);
+    });
+    await opener.click();
+    await expect(dialog, "the first backdrop click closes the dialog").toHaveCount(0);
+    await expect(opener).toBeFocused();
+
     for (const dismiss of ["escape", "cancel", "outside"] as const) {
       await opener.click();
       await expect(reason).toHaveValue("");
@@ -420,7 +441,17 @@ for (const engine of [chromium, webkit]) test(`reason dialog contains focus and 
       await reason.fill("取消的草稿");
       if (dismiss === "escape") await page.keyboard.press("Escape");
       else if (dismiss === "cancel") await cancel.click();
-      else await page.mouse.click(1400, 40);
+      else {
+        await page.mouse.click(1400, 40, { button: "right" });
+        await expect(reason).toHaveValue("取消的草稿");
+        const box = (await reason.boundingBox())!;
+        await page.mouse.move(box.x + 12, box.y + 12);
+        await page.mouse.down();
+        await page.mouse.move(1400, 40);
+        await page.mouse.up();
+        await expect(reason).toHaveValue("取消的草稿");
+        await page.mouse.click(1400, 40);
+      }
       try {
         await expect(dialog, `${engine.name()}: close via ${dismiss}`).toHaveCount(0);
       } catch (error) {
