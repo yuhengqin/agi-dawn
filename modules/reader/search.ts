@@ -1,7 +1,8 @@
 import type {Db} from "@agidawn/backend/db";
 import {storedMaterials} from "@agidawn/backend/content/capture";
 import {materialRepresentationHash} from "@agidawn/backend/modules";
-import {collapseWhitespace} from "@agidawn/backend/lib/text";
+import {collapseWhitespace,escapeXml,truncate} from "@agidawn/backend/lib/text";
+import {Marked} from "marked";
 import * as cheerio from "cheerio";
 import type {LibraryMatch} from "./contracts.ts";
 
@@ -22,6 +23,20 @@ function snippet(text:string,words:string[]){
   const chars=[...text],start=Math.max(0,[...text.slice(0,at)].length-45),prefix=start>0?"…":"",room=160-prefix.length;
   const suffix=chars.length-start>room?"…":"";
   return prefix+chars.slice(start,start+room-suffix.length).join("")+suffix;
+}
+// Match NoteMarkdown: raw HTML remains literal text and images are represented by their label.
+const noteMarkdown=new Marked({gfm:true,renderer:{
+  html:({text})=>escapeXml(text),
+  image:({text,href})=>escapeXml("图片："+(text.trim()||href)),
+}});
+// Parse only the returned page. A private search can also match a URL or literal Markdown syntax.
+export function notePreview(note:string,words:string[]){
+  const visible=bodyText(noteMarkdown.parse(note,{async:false}));
+  const lower=visible.toLowerCase(),matched=words.filter(word=>lower.includes(word));
+  return {
+    snippet:truncate(visible,160),
+    hit:matched.length?snippet(visible,matched):"关键词位于链接地址或标记中，可编辑笔记查看原文。",
+  };
 }
 /** No public projection/index supplies private body text; only an exact current saved capture may match. */
 export async function searchLibraryBatch(db:Db,rows:LibraryRow[],words:string[]):Promise<Map<string,LibraryMatch[]>>{

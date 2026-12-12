@@ -2,7 +2,14 @@
 // domain it is deployed at; any other address opens in a new tab.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { renderMarkdown } from "../app/lib/markdown.ts";
+import { parseCopyFile, renderMarkdown } from "../app/lib/markdown.ts";
+
+test("simple and sectioned site copy show the draft title once", () => {
+  const simple = parseCopyFile("# 使用规则（开发草稿）\n\n只在本机使用。");
+  assert.equal(simple.title, "使用规则（开发草稿）");
+  assert.equal(simple.body, "只在本机使用。");
+  assert.equal(parseCopyFile("# 说明\n\n## 版本\n\n正文").body, "## 版本\n\n正文");
+});
 
 const SITE = "https://news.example.com";
 const link = (md: string) => /<a [^>]*>/.exec(renderMarkdown(md, SITE).html)?.[0];

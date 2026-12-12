@@ -31,7 +31,7 @@ export default function TermsPage() {
             { to: "/privacy", label: "隐私说明" },
             ...webModules().flatMap((m) => m.termsLinks ?? []),
           ]}
-          note={`${POLICY.terms.name} ${TERMS.doc.meta["版本"] ?? ""} · ${TERMS.doc.meta["生效日期"] ?? ""}`}
+          note={[TERMS.doc.meta["版本"], TERMS.doc.meta["生效日期"]].filter(Boolean).join(" · ")}
         />
       }
     />

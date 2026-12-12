@@ -29,23 +29,24 @@ function DirectoryEntry({to,label,children}:{to:string|null;label:string;childre
 function UpdatedAt({at}:{at:string}){
   return <p className="mt-1.5"><time dateTime={at} title={fullDateTime(at)} suppressHydrationWarning>{relativeTime(at)}</time> 更新</p>;
 }
-function TopicCard({topic}:{topic:TopicSummary}){
+function TopicCard({topic,showRecent}:{topic:TopicSummary;showRecent:boolean}){
   return <DirectoryEntry to={topic.total?`/?${new URLSearchParams({topic:topic.slug})}`:null} label={`topic-${topic.slug}`}>
     <article className="flex min-w-0 flex-1 flex-col [overflow-wrap:anywhere]">
       <h2 id={`topic-${topic.slug}`} className="text-[16px] font-semibold text-ink group-hover:text-accent">{topic.name}</h2>
-      <p className="mt-1.5 line-clamp-2 flex-1 text-[13px] leading-relaxed text-ink-2">{topic.latest?.title??topic.definition}</p>
+      <p className="mt-1.5 line-clamp-2 flex-1 text-[13px] leading-relaxed text-ink-2">{topic.latest&&<span className="text-ink-3">最新文章 · </span>}{topic.latest?.title??topic.definition}</p>
       <footer className="mt-3 text-[12px] text-ink-3">
-        <div className="flex flex-wrap justify-between gap-x-3 gap-y-1"><span>{topic.total.toLocaleString("zh-CN")} 篇文章</span><span>近 30 天 {topic.recent.toLocaleString("zh-CN")} 篇</span></div>
+        <div className="flex flex-wrap justify-between gap-x-3 gap-y-1">{topic.total>0&&<span className="text-accent">查看全部 {topic.total.toLocaleString("zh-CN")} 篇文章</span>}{showRecent&&<span>近 30 天 {topic.recent.toLocaleString("zh-CN")} 篇</span>}</div>
         {topic.latest?<UpdatedAt at={topic.latest.at}/>:<p className="mt-1.5">暂无文章</p>}
       </footer>
     </article>
   </DirectoryEntry>;
 }
 function SourceCard({source}:{source:ReaderSource}){
+  const domain=source.url&&URL.canParse(source.url)?new URL(source.url).hostname.replace(/^www\./,""):"";
   return <DirectoryEntry to={source.articles?`/?${new URLSearchParams({sourceId:source.id})}`:null} label={`source-${source.id}`}>
     <article className="flex min-w-0 flex-1 flex-col [overflow-wrap:anywhere]">
       <h2 id={`source-${source.id}`} className="text-[16px] font-semibold text-ink group-hover:text-accent">{source.name}</h2>
-      {(source.description||source.url)&&<p className="mt-1.5 line-clamp-2 flex-1 text-[13px] leading-relaxed text-ink-2">{source.description||source.url}</p>}
+      <p className="mt-1.5 line-clamp-2 flex-1 text-[13px] leading-relaxed text-ink-2">{source.description?.trim()||domain||(source.articles?"查看该来源的文章":"暂无文章")}</p>
       <footer className="mt-3 text-[12px] text-ink-3"><p>{source.articles.toLocaleString("zh-CN")} 篇已收录文章</p>
         {source.latestAt&&<UpdatedAt at={source.latestAt}/>}</footer>
     </article>
@@ -54,6 +55,7 @@ function SourceCard({source}:{source:ReaderSource}){
 
 export default function Explore(){
   const {view,topics,sources}=useLoaderData<typeof loader>(),bySource=view==="sources";
+  const showRecent=topics.some(topic=>topic.recent>0);
   return <section className="pb-12"><PhoneBar title="探索"/>
     <header className="pt-5 lg:pt-0"><h1 data-page-title className="text-2xl font-semibold text-ink">{SITE.exploreTitle}</h1>
       <p className="mt-2 text-sm text-ink-3">按技术主题或内容来源发现文章，查看最新收录与更新。</p></header>
@@ -63,6 +65,7 @@ export default function Explore(){
     </nav>
     <h2 className="sr-only">{bySource?"来源目录":"技术主题"}</h2>
     {!(bySource?sources.length:topics.length)&&<p className="py-8 text-ink-3">{bySource?"尚未收录来源文章。":sources.some(s=>s.articles>0)?<>暂时没有已整理的主题。<Link className="text-accent underline" to="/explore?view=sources">按来源浏览</Link></>:"还没有收录文章。"}</p>}
-    <ul className="mt-4 divide-y divide-line lg:grid lg:grid-cols-3 lg:gap-3 lg:divide-y-0 xl:grid-cols-4">{bySource?sources.map(source=><li className="min-w-0" key={source.id}><SourceCard source={source}/></li>):topics.map(topic=><li className="min-w-0" key={topic.slug}><TopicCard topic={topic}/></li>)}</ul>
+    {!bySource&&!showRecent&&topics.some(topic=>topic.total>0)&&<p className="mt-4 text-sm text-ink-3">近 30 天各主题均无新增文章，仍可查看此前收录的内容。</p>}
+    <ul className="mt-4 divide-y divide-line lg:grid lg:grid-cols-3 lg:gap-3 lg:divide-y-0 xl:grid-cols-4">{bySource?sources.map(source=><li className="min-w-0" key={source.id}><SourceCard source={source}/></li>):topics.map(topic=><li className="min-w-0" key={topic.slug}><TopicCard topic={topic} showRecent={showRecent}/></li>)}</ul>
   </section>;
 }

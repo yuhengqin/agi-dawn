@@ -6,7 +6,9 @@ import { REPLACEABLE_SOURCE_KINDS, type AdminSource, type AdminSourceDetail, typ
 import { adminGet } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
 import { bj, duration, num } from "../../features/admin/format";
-import { HEALTH_LABEL, KIND_LABEL, MODE_LABEL, TIER_LABEL, VISIBILITY_LABEL } from "../../features/admin/labels";
+import { HEALTH_LABEL, KIND_LABEL, MODE_LABEL, TIER_LABEL, VISIBILITY_LABEL, PROCESSING_LABEL, RUN_LABEL } from "../../features/admin/labels";
+import { useAdminDraft } from "../../features/admin/draft";
+import { useSourceConfig } from "../../features/admin/source-config";
 import { AdminPage, Badge, Button, Card, DataTable, Dot, Empty, Field, healthTone, Input, Json, KV, ReasonDialog, Select, Stat, Textarea, Time } from "../../features/admin/ui";
 
 
@@ -36,30 +38,32 @@ function draftOf(s: AdminSource): Draft {
   };
 }
 
+const fieldLabels: Record<keyof Draft, string> = {
+  name: "名称", kind: "采集方式", interval_minutes: "采集间隔", tier: "等级", participation_mode: "参与方式",
+  first_party: "一手信源", site_fulltext: "站内全文", tags: "标签", config: "采集配置",
+};
+
 export default function SourceDetail({ loaderData }: Route.ComponentProps) {
+  return <SourceEditor key={loaderData.source.id} loaderData={loaderData} />;
+}
+
+function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
   const { source: s, runs, items, stats, history } = loaderData;
-  const { run, pending } = useAdminAction();
-  const [draft, setDraft] = useState<Draft>(() => draftOf(s));
-  const [draftFor, setDraftFor] = useState(s.updated_at);
-  const [preview, setPreview] = useState<AdminSourcePreview | null>(null);
+  const { run, pending, busy } = useAdminAction();
+  const { draft, update: setDraft, conflict, reset, notice, failed } = useAdminDraft(draftOf(s), fieldLabels, {
+    kind: KIND_LABEL, participation_mode: MODE_LABEL, tier: TIER_LABEL,
+  });
+  const configInput = useSourceConfig();
+  const editablePreview = (REPLACEABLE_SOURCE_KINDS as readonly string[]).includes(draft.kind);
+  const previewKey = JSON.stringify([s.id, draft.kind, draft.config, draft.participation_mode, editablePreview ? null : s.updated_at]);
+  const [lastPreview, setPreview] = useState<{ key: string; result: AdminSourcePreview } | null>(null);
+  const preview = lastPreview?.key === previewKey ? lastPreview.result : null;
   const [dialog, setDialog] = useState<null | "save" | "toggle">(null);
-  const [configError, setConfigError] = useState<string | null>(null);
-  if (draftFor !== s.updated_at) {
-    // The source changed (our own save or someone else's): start from the saved state.
-    setDraft(draftOf(s));
-    setDraftFor(s.updated_at);
-  }
   const base = `/api/admin/sources/${encodeURIComponent(s.id)}`;
 
   const patch = (): AdminSourceUpdate["patch"] | null => {
-    let config: unknown;
-    try {
-      config = JSON.parse(draft.config);
-      setConfigError(null);
-    } catch (e) {
-      setConfigError(`配置不是合法 JSON：${(e as Error).message}`);
-      return null;
-    }
+    const config = configInput.parse(draft.config);
+    if (!config) return null;
     const next: Record<string, unknown> = {
       ...draft,
       tags: draft.tags.split(/[,，]/).map((t) => t.trim()).filter(Boolean),
@@ -75,13 +79,8 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
     if (draft.kind !== s.kind) changed.config = config;
     return changed as AdminSourceUpdate["patch"];
   };
-  const changes = (() => {
-    try {
-      return Object.keys(patchPreview(draft, s)).length;
-    } catch {
-      return 1;
-    }
-  })();
+  const fields = Object.keys(patchPreview(draft, s)) as Array<keyof Draft>;
+  const changes = fields.length;
 
   return (
     <AdminPage
@@ -97,21 +96,23 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
         <>
           <Button
             busy={pending === "preview"}
+            disabled={busy}
             onClick={async () => {
-              const p = patch();
-              if (!p) return;
-              const r = changes && (REPLACEABLE_SOURCE_KINDS as readonly string[]).includes(draft.kind)
-                ? await run<AdminSourcePreview>("POST", "/api/admin/sources/preview", { id: s.id, kind: draft.kind, config: p.config ?? s.config, participation_mode: draft.participation_mode }, { label: "preview", revalidate: false })
+              const config = editablePreview ? configInput.parse(draft.config) : s.config;
+              if (!config) return;
+              setPreview(null);
+              const r = editablePreview
+                ? await run<AdminSourcePreview>("POST", "/api/admin/sources/preview", { id: s.id, kind: draft.kind, config, participation_mode: draft.participation_mode }, { label: "preview", revalidate: false })
                 : await run<AdminSourcePreview>("POST", `${base}/preview`, undefined, { label: "preview", revalidate: false });
-              if (r) setPreview(r);
+              if (r) setPreview({ key: previewKey, result: r });
             }}
           >
-            预览当前配置
+            {editablePreview ? "预览当前配置" : "预览已保存配置"}
           </Button>
-          <Button busy={pending === "fetch"} onClick={() => run("POST", `${base}/fetch`, undefined, { label: "fetch", success: "已加入采集队列" })}>
+          <Button disabled={busy} busy={pending === "fetch"} onClick={() => run("POST", `${base}/fetch`, undefined, { label: "fetch", success: "已加入采集队列" })}>
             立即采集
           </Button>
-          <Button tone={s.enabled ? "danger" : "primary"} onClick={event => { event.currentTarget.focus({ preventScroll: true }); setDialog("toggle"); }}>
+          <Button disabled={busy} tone={s.enabled ? "danger" : "primary"} onClick={event => { event.currentTarget.focus({ preventScroll: true }); setDialog("toggle"); }}>
             {s.enabled ? "暂停" : "恢复"}
           </Button>
         </>
@@ -133,8 +134,9 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
       </div>
       {s.last_error && s.health !== "ok" && <div className="mb-5 rounded-card bg-hot-soft px-4 py-3 text-[13px] text-hot ring-1 ring-hot/20">{s.last_error}</div>}
 
+      {lastPreview && !preview && <p className="mb-5 text-sm text-ink-3" role="status">配置已变化，请重新预览。</p>}
       {preview && (
-        <Card className="mb-5" title={`预览：${preview.count} 条（${preview.ms}ms，未入库）`} right={<button onClick={() => setPreview(null)}>收起</button>}>
+        <Card className="mb-5 [overflow-wrap:anywhere]" title={`${editablePreview ? "预览" : "已保存配置预览"}：${preview.count} 条（${preview.ms}ms，未入库）`} right={<button onClick={() => setPreview(null)}>收起</button>}>
           {preview.items.length ? (
             <ul className="space-y-2.5">
               {preview.items.map((i) => (
@@ -151,8 +153,8 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
         </Card>
       )}
 
-      <div className="grid gap-5 xl:grid-cols-[1fr_380px]">
-        <div className="space-y-5">
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
+        <div className="min-w-0 space-y-5">
           <Card title="设置" right={<span>版本 {bj(s.updated_at, true)}</span>}>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="名称">
@@ -160,7 +162,7 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
               </Field>
               {(REPLACEABLE_SOURCE_KINDS as readonly string[]).includes(s.kind) && (
                 <Field label="采集方式" hint="调整后保留信源与历史内容；请填写对应的完整配置并预览">
-                  <Select value={draft.kind} onChange={(e) => { setDraft({ ...draft, kind: e.target.value }); setPreview(null); }}>
+                  <Select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value })}>
                     {REPLACEABLE_SOURCE_KINDS.map(kind => <option key={kind} value={kind}>{KIND_LABEL[kind]}</option>)}
                   </Select>
                 </Field>
@@ -194,14 +196,15 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
             </div>
             <div className="mt-4">
               <Field label="采集配置（JSON）">
-                <Textarea className="font-mono !text-[12px]" rows={Math.min(18, draft.config.split("\n").length + 1)} value={draft.config} onChange={(e) => setDraft({ ...draft, config: e.target.value })} spellCheck={false} />
+                <Textarea className="font-mono !text-[12px]" rows={Math.min(18, draft.config.split("\n").length + 1)} value={draft.config} onChange={(e) => { configInput.clear(); setDraft({ ...draft, config: e.target.value }); }} spellCheck={false} />
               </Field>
-              {configError && <div className="mt-1 text-[12.5px] text-hot">{configError}</div>}
+              {configInput.notice}
             </div>
+            {notice}
             <div className="mt-4 flex items-center justify-end gap-2">
               {changes > 0 && <span className="text-[12.5px] text-ink-3">{changes} 项改动未保存</span>}
-              <Button tone="ghost" disabled={!changes} onClick={() => setDraft(draftOf(s))}>还原</Button>
-              <Button tone="primary" disabled={!changes} onClick={event => { if (patch()) { event.currentTarget.focus({ preventScroll: true }); setDialog("save"); } }}>保存</Button>
+              <Button tone="ghost" disabled={!changes || busy} onClick={() => { reset(); configInput.clear(); }}>还原</Button>
+              <Button tone="primary" disabled={!changes || conflict || busy} onClick={event => { if (patch()) { event.currentTarget.focus({ preventScroll: true }); setDialog("save"); } }}>保存</Button>
             </div>
           </Card>
 
@@ -218,7 +221,7 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
                     <Link to={`/admin/content/${r.id}`} className="line-clamp-2 min-w-[260px] text-ink hover:text-accent">{r.public_title}</Link>
                   ),
                 },
-                { key: "s", label: "状态", render: (r) => <span className="flex gap-1">{r.visibility && r.visibility !== "public" && <Badge tone="warn">{VISIBILITY_LABEL[r.visibility]}</Badge>}<Badge>{r.processing_state}</Badge></span> },
+                { key: "s", label: "状态", render: (r) => <span className="flex gap-1">{r.visibility && r.visibility !== "public" && <Badge tone="warn">{VISIBILITY_LABEL[r.visibility]}</Badge>}<Badge>{PROCESSING_LABEL[r.processing_state] ?? r.processing_state}</Badge></span> },
                 { key: "d", label: "发现", render: (r) => <Time at={r.discovered_at} /> },
               ]}
             />
@@ -250,7 +253,7 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
                   label: "结果",
                   render: (r) => (
                     <span className="inline-flex gap-1">
-                      <Badge tone={r.status === "ok" ? "ok" : r.status === "failed" ? "bad" : "muted"} title={r.error ?? undefined}>{r.status}</Badge>
+                      <Badge tone={r.status === "ok" ? "ok" : r.status === "failed" ? "bad" : "muted"} title={r.error ?? undefined}>{RUN_LABEL[r.status] ?? r.status}</Badge>
                       {!!r.detail?.dropped && <Badge tone="bad" title="有一段更早的帖子没能读完，其中的内容可能漏采">可能漏采</Badge>}
                       {!r.detail?.dropped && !!r.detail?.backlog && <Badge tone="warn" title="帖子多于一轮能读的页数，余下的在后面几轮接着读">续读 {r.detail.backlog} 段</Badge>}
                     </span>
@@ -281,7 +284,8 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
       <ReasonDialog
         open={dialog === "save"}
         title="保存信源设置"
-        description={`${draft.kind !== s.kind ? `采集方式由 ${KIND_LABEL[s.kind]} 调整为 ${KIND_LABEL[draft.kind]}，保留历史内容。` : ""}将修改：${Object.keys(patchPreview(draft, s)).join("、") || "无"}`}
+        description={`${draft.kind !== s.kind ? `采集方式由 ${KIND_LABEL[s.kind]} 调整为 ${KIND_LABEL[draft.kind]}，保留历史内容。` : ""}将修改：${fields.map(key => fieldLabels[key]).join("、") || "无"}`}
+        confirmDisabled={conflict || !changes}
         busy={pending === "save"}
         onClose={() => setDialog(null)}
         onSubmit={async (reason) => {
@@ -289,6 +293,8 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
           if (!p) return false;
           const body: AdminSourceUpdate = { patch: p, version: new Date(s.updated_at).toISOString(), reason };
           const r = await run("PATCH", base, body, { label: "save", success: "已保存" });
+          if (r !== null) reset();
+          else failed();
           return r !== null;
         }}
       />
@@ -302,6 +308,7 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
         onClose={() => setDialog(null)}
         onSubmit={async (reason) => {
           const r = await run("PATCH", base, { patch: { enabled: !s.enabled }, version: new Date(s.updated_at).toISOString(), reason }, { label: "toggle", success: s.enabled ? "已暂停" : "已恢复" });
+          if (r === null) failed();
           return r !== null;
         }}
       />

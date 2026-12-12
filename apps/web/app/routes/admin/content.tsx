@@ -1,10 +1,10 @@
 import { SITE } from "@agidawn/site";
-import { Form, Link, useNavigate, useSearchParams } from "react-router";
+import { Form, Link, useNavigate } from "react-router";
 import type { Route } from "./+types/content";
 import type { AdminContentRow, AdminContentSearch } from "@agidawn/contracts/admin";
 import { adminGet } from "../../lib/admin.server";
-import { VISIBILITY_LABEL } from "../../features/admin/labels";
-import { AdminPage, Badge, Button, Card, DataTable, Empty, Input, Time } from "../../features/admin/ui";
+import { PROCESSING_LABEL, VISIBILITY_LABEL } from "../../features/admin/labels";
+import { AdminPage, Badge, Button, Card, DataTable, Empty, Input, Time, useAdminFilters } from "../../features/admin/ui";
 
 
 export async function loader({ request }: Route.LoaderArgs) {
@@ -18,13 +18,13 @@ export const meta: Route.MetaFunction = () => [{ title: `内容诊断 · ${SITE.
 
 export default function Content({ loaderData }: Route.ComponentProps) {
   const { q, rows } = loaderData;
-  const [sp] = useSearchParams();
+  const { sp, formKey, filtering } = useAdminFilters();
   const navigate = useNavigate();
   return (
     <AdminPage title="内容诊断" subtitle="按 ID、原文链接或标题找到任何一条内容，看它从信源到公开出口的完整链路；下架、仅摘要、人工修正和重处理都在详情页。">
-      <Form method="get" className="mb-5 flex max-w-2xl gap-2">
-        <Input name="q" defaultValue={sp.get("q") ?? ""} placeholder="内容 ID、URL 或标题关键词" aria-label="搜索内容" autoFocus />
-        <Button type="submit" tone="primary">查找</Button>
+      <Form key={formKey} method="get" className="mb-5 flex max-w-2xl gap-2">
+        <Input name="q" disabled={filtering} defaultValue={sp.get("q") ?? ""} placeholder="内容 ID、URL 或标题关键词" aria-label="搜索内容" autoFocus />
+        <Button type="submit" tone="primary" busy={filtering}>查找</Button>
       </Form>
       {q && (
         <Card pad={false} title={`“${q}” 的结果`} right={<span>{rows.length === 50 ? "仅显示最近 50 条" : `${rows.length} 条`}</span>}>
@@ -51,7 +51,7 @@ export default function Content({ loaderData }: Route.ComponentProps) {
                 render: (r) => (
                   <span className="flex flex-wrap gap-1">
                     {r.visibility && <Badge tone={r.visibility === "public" ? "muted" : "warn"}>{VISIBILITY_LABEL[r.visibility] ?? r.visibility}</Badge>}
-                    {!r.visibility && <Badge>{r.processing_state}</Badge>}
+                    {!r.visibility && <Badge>{PROCESSING_LABEL[r.processing_state] ?? r.processing_state}</Badge>}
                   </span>
                 ),
               },

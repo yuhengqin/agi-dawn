@@ -15,6 +15,7 @@ function TopicHeader({refresh,track}:{refresh:Refresh;track:TrackTaxonomyDraft})
   const [open,setOpen]=useState(false),[name,setName]=useState(""),[definition,setDefinition]=useState("");
   const formId=useId(),input=useRef<HTMLInputElement>(null),command=useTaxonomyCommand(input);
   const dirty=name!==""||definition!=="";
+  const trigger=useRef<HTMLButtonElement>(null);
   useTaxonomyDraft(track,formId,dirty);
   useEffect(()=>{if(open)input.current?.focus({preventScroll:true});},[open]);
   return <>
@@ -23,7 +24,7 @@ function TopicHeader({refresh,track}:{refresh:Refresh;track:TrackTaxonomyDraft})
         <h2 id="topics" tabIndex={-1} className="scroll-mt-24 text-lg font-semibold lg:scroll-mt-6">主题</h2>
         <p className="mt-2 text-sm text-ink-3">主题可跨分类关联文章。改名和编辑说明会保留已有归属。</p>
       </div>
-      <button type="button" aria-expanded={open} aria-controls={formId} className={open?secondaryTaxonomyButton:primaryTaxonomyButton}
+      <button ref={trigger} type="button" aria-expanded={open} aria-controls={formId} className={open?secondaryTaxonomyButton:primaryTaxonomyButton}
         disabled={!!command.pending} onClick={()=>setOpen(!open)}>{open?"收起新增":dirty?"新增主题（有草稿）":"新增主题"}</button>
     </header>
     <form id={formId} hidden={!open} method="post" aria-label="新增主题" aria-busy={!!command.pending}
@@ -42,6 +43,9 @@ function TopicHeader({refresh,track}:{refresh:Refresh;track:TrackTaxonomyDraft})
         <label className="block text-sm">主题说明<textarea name="definition" value={definition}
           onChange={event=>{setDefinition(event.target.value);command.clearFeedback();}} required maxLength={2000} rows={3} className={control}/></label>
         <button type="submit" className={primaryTaxonomyButton}>{command.pending==="save"?"新增中…":"新增主题"}</button>
+        {dirty&&<button type="button" className={secondaryTaxonomyButton+" ml-2"} onClick={()=>{
+          setName("");setDefinition("");command.clearFeedback();setOpen(false);trigger.current?.focus();
+        }}>放弃本项草稿</button>}
         {(command.error||command.pending==="read")&&<button type="button" className={secondaryTaxonomyButton+" ml-2"}
           onClick={()=>void command.run("read",async()=>await refresh()?"已刷新主题列表，输入已保留。":"")}>
           {command.pending==="read"?"核对中…":"核对主题列表"}
@@ -59,6 +63,7 @@ function TopicRow({topic,refresh,track,onVersion}:{topic:ManagedTopic;refresh:Re
   const [comparison,setComparison]=useState<ManagedTopic|null>(null);
   const formId=useId(),headingId=useId(),input=useRef<HTMLInputElement>(null),command=useTaxonomyCommand(input);
   const dirty=name!==current.name||definition!==current.definition;
+  const trigger=useRef<HTMLButtonElement>(null);
   const changed=name.trim()!==current.name||definition.trim()!==current.definition;
   useTaxonomyDraft(track,formId,dirty);
   const accept=(value:ManagedTopic)=>{setCurrent(value);setName(value.name);setDefinition(value.definition);};
@@ -73,7 +78,7 @@ function TopicRow({topic,refresh,track,onVersion}:{topic:ManagedTopic;refresh:Re
       <div className="flex flex-wrap items-center gap-2">
         <Link aria-describedby={headingId} className="inline-flex min-h-9 items-center rounded-control px-2 text-sm text-accent underline"
           to={"/admin/reader?"+new URLSearchParams({topic:topic.slug})}>查看{topic.articleCount}篇文章</Link>
-        <button type="button" aria-expanded={open} aria-controls={formId} aria-describedby={headingId} disabled={!!command.pending}
+        <button ref={trigger} type="button" aria-expanded={open} aria-controls={formId} aria-describedby={headingId} disabled={!!command.pending}
           className={secondaryTaxonomyButton} onClick={()=>setOpen(!open)}>{open?"收起编辑":"编辑主题"}</button>
       </div>
     </div>
@@ -107,6 +112,9 @@ function TopicRow({topic,refresh,track,onVersion}:{topic:ManagedTopic;refresh:Re
             setCurrent(value);setComparison(value);onVersion(value);
             return "已核对，修改过的字段已保留。";
           })}>{command.pending==="read"?"核对中…":"核对已保存版本"}</button>
+          {dirty&&<button type="button" className={secondaryTaxonomyButton} onClick={()=>{
+            accept(topic.version>current.version?topic:current);setComparison(null);command.clearFeedback();setOpen(false);trigger.current?.focus();
+          }}>放弃本项草稿</button>}
         </div>
       </fieldset>
       {command.error&&<p role="alert" className="mt-2 text-sm text-hot">{command.error}</p>}

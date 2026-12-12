@@ -6,13 +6,15 @@ import {readerLink} from './ReaderNavigation';
 import {IconChevronDown,IconChevronLeft,IconChevronRight} from '../../components/icons';
 import {IntentLink} from '../../components/ui/IntentLink';
 import {useReaderQuery} from './useReaderQuery';
+import {ListEngagementFeedback} from '../item/ArticleEngagement';
 
 type PaginationProps=Pick<ReaderPageData,'page'|'query'>;
 
 export function ReaderListSummary({page}:Pick<ReaderPageData,'page'>){
   const start=(page.page-1)*page.limit+1,end=start+page.items.length-1;
-  return <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3 text-xs text-ink-3">
+  return <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3 text-xs text-ink-3 lg:min-h-10 lg:py-0.5">
     <p role="status" aria-label="文章分页信息" aria-atomic="true">共 {page.total} 篇{page.total>0&&<> · 当前显示 {start}–{end} 篇</>}</p>
+    <ListEngagementFeedback/>
     {page.total>0&&<span title="缺少发布时间的文章按收录时间排列">按发布时间倒序</span>}
   </div>;
 }

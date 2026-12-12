@@ -6,6 +6,7 @@ import type { Route } from "./+types/runs";
 import type { AdminReceiptIssue, AdminRuns } from "@agidawn/contracts/admin";
 import { adminGet } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
+import { HEALTH_LABEL, RECEIPT_LABEL, RUN_LABEL } from "../../features/admin/labels";
 import { ago, bj, duration, num } from "../../features/admin/format";
 import { AdminPage, Badge, Button, Card, DataTable, Dot, Empty, Field, Json, ReasonDialog, Select, Stat, Time } from "../../features/admin/ui";
 import { loadParts } from "../../site-modules";
@@ -26,7 +27,7 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
   const r = refresh.data ?? loaderData;
   const { run, pending } = useAdminAction();
   const [receipt, setReceipt] = useState<AdminReceiptIssue | null>(null);
-  const [billed, setBilled] = useState("false");
+  const [billed, setBilled] = useState("");
   // Failure group to put back into processing ("" = every failure of the last 30 days).
   const [requeue, setRequeue] = useState<string | null>(null);
 
@@ -82,7 +83,7 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
             rowKey={(j) => j.job}
             columns={[
               { key: "j", label: "任务", render: (j) => <span className="font-mono text-[12.5px]">{j.job}</span> },
-              { key: "s", label: "上次", render: (j) => <Badge tone={j.status === "ok" ? "ok" : j.status === "failed" ? "bad" : "muted"} title={j.error ?? undefined}>{j.status ?? "运行中"}</Badge> },
+              { key: "s", label: "上次", render: (j) => <Badge tone={j.status === "ok" ? "ok" : j.status === "failed" ? "bad" : "muted"} title={j.error ?? undefined}>{j.status ? RUN_LABEL[j.status] ?? j.status : "运行中"}</Badge> },
               { key: "at", label: "时间", render: (j) => <Time at={j.started_at} /> },
               { key: "d", label: "耗时", align: "right", render: (j) => duration(j.started_at, j.finished_at) },
               { key: "f", label: "24h 失败", align: "right", render: (j) => (j.failed_24h ? <span className="text-hot">{j.failed_24h}/{j.runs_24h}</span> : `0/${j.runs_24h}`) },
@@ -107,8 +108,8 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
         </Card>
       )}
 
-      <div className="mt-5 grid gap-5 xl:grid-cols-2">
-        <Card title="需要核对的付费回执" right={<span>{Object.entries(r.receipts.counts).map(([k, v]) => `${k} ${v}`).join(" · ")}</span>} pad={false} scrollable>
+      <div className="mt-5">
+        <Card title="需要核对的付费回执" right={<span>{Object.entries(r.receipts.counts).map(([k, v]) => `${RECEIPT_LABEL[k] ?? k} ${v}`).join(" · ")}</span>} pad={false} scrollable>
           <DataTable
             dense
             rows={r.receipts.issues}
@@ -116,11 +117,11 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
             empty="没有待处理的回执"
             columns={[
               { key: "id", label: "回执", render: (x) => <span className="num">#{x.id}</span> },
-              { key: "s", label: "状态", render: (x) => <Badge tone={x.status === "unknown" ? "bad" : "warn"}>{x.status}</Badge> },
-              { key: "w", label: "服务", render: (x) => <span className="whitespace-nowrap">{x.service}{x.model ? ` · ${x.model}` : ""}</span> },
-              { key: "p", label: "用途", render: (x) => (x.subject && /^[\w-]{10,}$/.test(x.subject) && x.purpose.includes("analy") ? <Link className="text-accent" to={`/admin/content/${x.subject}`}>{x.purpose}</Link> : x.purpose) },
-              { key: "e", label: "错误", render: (x) => <span className="line-clamp-2 text-[12px] text-ink-3" title={x.error ?? ""}>{x.error}</span> },
-              { key: "a", label: "", render: (x) => (x.status === "unknown" ? <Button size="sm" onClick={event => { event.currentTarget.focus({ preventScroll: true }); setReceipt(x); }}>核对</Button> : null) },
+              { key: "s", label: "状态", render: (x) => <Badge tone={x.status === "unknown" ? "bad" : "warn"}>{RECEIPT_LABEL[x.status] ?? x.status}</Badge> },
+              { key: "w", label: "服务", className: "min-w-28 [overflow-wrap:anywhere]", render: (x) => <span>{x.service}{x.model ? ` · ${x.model}` : ""}</span> },
+              { key: "p", label: "用途", className: "min-w-28 [overflow-wrap:anywhere]", render: (x) => (x.subject && /^[\w-]{10,}$/.test(x.subject) && x.purpose.includes("analy") ? <Link className="text-accent" to={`/admin/content/${x.subject}`}>{x.purpose}</Link> : x.purpose) },
+              { key: "e", label: "错误", render: (x) => <span className="line-clamp-2 text-[12px] text-ink-3 [overflow-wrap:anywhere]" title={x.error ?? ""}>{x.error}</span> },
+              { key: "a", label: "操作", className: "sticky right-0 bg-surface", render: (x) => (x.status === "unknown" ? <Button size="sm" onClick={event => { event.currentTarget.focus({ preventScroll: true }); setBilled(""); setReceipt(x); }}>核对</Button> : null) },
             ]}
           />
         </Card>
@@ -135,7 +136,7 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
             empty="信源都按时采集"
             columns={[
               { key: "n", label: "信源", render: (s) => <Link className="text-ink hover:text-accent" to={`/admin/sources/${encodeURIComponent(s.id)}`}>{s.name}</Link> },
-              { key: "h", label: "健康", render: (s) => <Badge tone={s.health === "failing" ? "bad" : s.health === "degraded" ? "warn" : "muted"}>{s.health}</Badge> },
+              { key: "h", label: "健康", render: (s) => <Badge tone={s.health === "failing" ? "bad" : s.health === "degraded" ? "warn" : "muted"}>{HEALTH_LABEL[s.health] ?? s.health}</Badge> },
               { key: "ok", label: "上次成功", render: (s) => <Time at={s.last_ok_at} /> },
               { key: "nx", label: "应抓", render: (s) => <Time at={s.next_fetch_at} /> },
               { key: "e", label: "错误", render: (s) => <span className="line-clamp-1 text-[12px] text-ink-3" title={s.last_error ?? ""}>{s.last_error}</span> },
@@ -179,7 +180,7 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
             columns={[
               { key: "at", label: "开始", render: (t) => <span className="num whitespace-nowrap">{bj(t.started_at)}</span> },
               { key: "j", label: "任务", render: (t) => <span className="font-mono text-[12px]">{t.job}</span> },
-              { key: "s", label: "结果", render: (t) => <Badge tone={t.status === "ok" ? "ok" : t.status === "failed" ? "bad" : "muted"} title={t.error ?? undefined}>{t.status ?? "运行中"}</Badge> },
+              { key: "s", label: "结果", render: (t) => <Badge tone={t.status === "ok" ? "ok" : t.status === "failed" ? "bad" : "muted"} title={t.error ?? undefined}>{t.status ? RUN_LABEL[t.status] ?? t.status : "运行中"}</Badge> },
               { key: "d", label: "耗时", align: "right", render: (t) => duration(t.started_at, t.finished_at) },
             ]}
           />
@@ -194,7 +195,7 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
                 { key: "at", label: "时间", render: (e) => <Time at={e.created_at} /> },
                 { key: "c", label: "客户端", render: (e) => e.client },
                 { key: "k", label: "类型", render: (e) => e.kind },
-                { key: "s", label: "结果", render: (e) => <Badge tone={e.status === "ok" ? "ok" : e.status === "error" ? "bad" : "muted"} title={e.error ?? undefined}>{e.status}</Badge> },
+                { key: "s", label: "结果", render: (e) => <Badge tone={e.status === "ok" ? "ok" : e.status === "error" ? "bad" : "muted"} title={e.error ?? undefined}>{RUN_LABEL[e.status] ?? e.status}</Badge> },
                 { key: "x", label: "摘要", render: (e) => <Json value={e.summary} label="摘要" /> },
               ]}
             />
@@ -223,12 +224,14 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
         title={`核对回执 #${receipt?.id ?? ""}`}
         description="自动恢复后仍未知的请求需要人工放行。核对计费情况；暂时无法核对但已获准恢复时，选择计费未知并写明授权。放行后会再次调用，可能重复计费。"
         confirmLabel="记录并放行"
-        busy={pending === "release"}
+        confirmDisabled={!billed}
+        busy={pending === "release-"+receipt?.id}
         onClose={() => setReceipt(null)}
-        onSubmit={async (note) => (await run("POST", `/api/admin/receipts/${receipt!.id}/release`, { billed: billed === "unknown" ? null : billed === "true", note }, { label: "release", success: "已放行" })) !== null}
+        onSubmit={async (note) => (await run("POST", `/api/admin/receipts/${receipt!.id}/release`, { billed: billed === "unknown" ? null : billed === "true", note }, { label: "release-"+receipt!.id, success: "已放行" })) !== null}
       >
         <Field label="供应商是否计费">
-          <Select value={billed} onChange={(e) => setBilled(e.target.value)}>
+          <Select required disabled={pending !== null} value={billed} onChange={(e) => setBilled(e.target.value)}>
+            <option value="" disabled>请选择核对结果</option>
             <option value="false">未计费（请求没有被接受）</option>
             <option value="true">已计费（结果没有取回）</option>
             <option value="unknown">计费未知（已获准恢复）</option>

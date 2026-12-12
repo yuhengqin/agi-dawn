@@ -5,6 +5,7 @@ import {READER_TOPIC_FILTERS,type ReaderTopicQuery,type TopicGroup,type TopicGro
 import {REPO_ROOT} from "../config.ts";
 import {sql,type Db} from "../db.ts";
 import {READER_FROM} from "./access.ts";
+import {readerTranslationJoin} from "./items.ts";
 import {readerFilters,withSearchCapacity} from './query.ts';
 import {shared} from '../lib/cache.ts';
 export interface Topic {slug:string;name:string;group:TopicGroupKey;definition:string;tags:string[]}
@@ -20,12 +21,14 @@ export async function listTopicSummaries(query:ReaderTopicQuery={}):Promise<Topi
   const {joins,where,terms}=await readerFilters(query);
   // Evaluate the filtered public set once; empty topics remain available as alternatives.
   const run=async(db:Db)=>db<TopicSummaryRow[]>`WITH matches AS MATERIALIZED (
-    SELECT p.article_id,p.title,p.sort_at,p.tags ${READER_FROM} ${terms.length?joins:sql``} WHERE ${where}
-  ) SELECT t.slug,t.name,t.group_key AS "group",t.definition,counts.total,counts.recent,latest.title AS latest_title,latest.sort_at AS latest_at
+    SELECT p.article_id,p.sort_at,p.tags ${READER_FROM} ${terms.length?joins:sql``} WHERE ${where}
+  ) SELECT t.slug,t.name,t.group_key AS "group",t.definition,counts.total,counts.recent,
+      (SELECT coalesce(nullif(translated.title,''),p.title) ${READER_FROM} ${readerTranslationJoin()}
+        WHERE p.article_id=latest.article_id) AS latest_title,latest.sort_at AS latest_at
     FROM article_topics t
     CROSS JOIN LATERAL (SELECT count(*)::int AS total,count(*) FILTER(WHERE m.sort_at>=now()-interval '30 days')::int AS recent
       FROM matches m WHERE m.tags && t.tags) counts
-    LEFT JOIN LATERAL (SELECT m.title,m.sort_at FROM matches m WHERE m.tags && t.tags ORDER BY m.sort_at DESC,m.article_id DESC LIMIT 1) latest ON true
+    LEFT JOIN LATERAL (SELECT m.article_id,m.sort_at FROM matches m WHERE m.tags && t.tags ORDER BY m.sort_at DESC,m.article_id DESC LIMIT 1) latest ON true
     ORDER BY t.position,t.created_at,t.slug`;
   const key=JSON.stringify(READER_TOPIC_FILTERS.map(key=>key==='q'?query.q?.trim()??'':query[key]??null));
   const rows=terms.length?await sharedTopicSearch({key,run}):await run(sql);

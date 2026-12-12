@@ -179,6 +179,32 @@ test('late private saves cannot restore owner state after the quiet session prob
   }finally{release();await browser.close();await web?.stop();}
 });
 
+test('the previous version survives pointer interaction and keeps the library page across versions',async()=>{
+  const browser=await chromium.launch();
+  const time='2026-10-28T18:30:00.000Z',snapshot={id:'current',articleId:'book',title:'Book',sourceName:'Source',createdAt:time,bodyRevision:2,status:'complete',quality:'ready',issues:[],resources:[],bodyHtml:'<p>正文</p>',outline:[],originalUrl:'https://example.org'};
+  const web=await startWebServer(fakeApi(url=>{
+    if(url.pathname==='/api/admin/me')return {name:'Owner',csrf:'fixture'};
+    if(url.pathname==='/api/admin/reader/articles/book')return {article:{id:'book',title:'Book',classificationVersion:0,category:null,topicSlugs:[]},note:{text:'',version:0},state:{status:'read',version:1},currentSnapshot:snapshot};
+    if(url.pathname==='/api/site/categories')return {items:[]};
+    if(url.pathname==='/api/site/topics')return {topics:[]};
+    if(url.pathname.endsWith('/snapshots'))return {items:[snapshot]};
+    if(url.pathname.endsWith('/snapshots/old'))return {...snapshot,id:'old',bodyRevision:1};
+    if(url.pathname.endsWith('/position'))return {position:null,previous:url.pathname.includes('/current/')?{snapshotId:'old',bodyRevision:1}:null};
+  }));
+  try{
+    const page=await browser.newPage({viewport:{width:1440,height:900}});
+    const query='?q=book&status=read&cursor=next';
+    await page.context().addCookies([{name:'testowner',value:'1',url:web.origin}]);
+    await visit(page,web.origin+'/admin/reader/articles/book?'+new URLSearchParams({library:query}));
+    const version=page.getByRole('link',{name:'前往之前阅读的正文版本'});
+    await expect(version).toBeVisible();await page.getByRole('heading',{name:'Book',exact:true}).click();
+    await expect(page.locator('time[datetime="'+time+'"]').first()).toContainText('2026-10-29 02:30');
+    await version.click();await expect(page).toHaveURL(/snapshots\/old\?/);
+    await page.getByRole('link',{name:'当前文章与版本'}).click();
+    await expect(page.getByRole('main').getByRole('link',{name:'私人书库',exact:true})).toHaveAttribute('href','/admin/reader'+query);
+  }finally{await browser.close();await web.stop();}
+});
+
 for(const engine of [chromium,webkit])test(`private reading navigation resumes saved sections across visits and layout changes (${engine.name()})`,async()=>{
   const browser=await engine.launch();let web:WebServer|undefined,position:ReaderPosition|null={snapshotId:'resume-snapshot',bodyRevision:2,anchor:'sec-1',offset:0.25,progress:0.15,version:1,updatedAt:'2026-10-28T00:00:00Z'},puts=0,otherWrites=0;
   const outline=[1,2,3,4].map(n=>({id:'sec-'+n,text:n===2?'Chapter 2: a long section title that remains readable in a narrow viewport':'Chapter '+n,level:n===3?3:2}));
@@ -662,7 +688,9 @@ test('private library confirms only selected articles, submits topic deltas once
     await page.getByRole('button',{name:'批量整理',exact:true}).click();const organizer=page.getByRole('dialog');
     await organizer.getByRole('combobox',{name:'批量分类',exact:true}).selectOption('uncategorized');
     await organizer.getByRole('combobox',{name:'MCP 与工具调用',exact:true}).selectOption('remove');await organizer.getByRole('combobox',{name:'Skills 与扩展',exact:true}).selectOption('add');
-    await organizer.getByRole('button',{name:'检查批量变更',exact:true}).click();
+    await organizer.getByRole('button',{name:'检查批量变更',exact:true}).press('Enter');
+    await expect(organizer.getByRole('heading',{name:'确认整理2篇文章'})).toBeFocused();
+    await page.keyboard.press('Enter');
     const review=organizer.getByRole('region',{name:'确认批量整理',exact:true});await expect(review).toContainText('Article A');await expect(review).toContainText('Article B');await expect(review).not.toContainText('Retained article');
     await expect(review).toContainText('待分类');await expect(review).toContainText('Skills 与扩展');await expect(review).toContainText('MCP 与工具调用');assert.equal(writes.length,0);
     await organizer.getByRole('button',{name:'返回调整',exact:true}).click();await expect(organizer.getByRole('combobox',{name:'Skills 与扩展',exact:true})).toHaveValue('add');
@@ -1051,6 +1079,10 @@ test('topic management compares conflicting versions without losing drafts and c
     await editor.getByRole('button',{name:'保存主题',exact:true}).click();
     await expect(editor.getByRole('alert')).toContainText('输入已保留');await expect(editor.getByRole('textbox',{name:'主题说明',exact:true})).toHaveValue('Unsaved conflicting description');
     await editor.getByRole('button',{name:'核对已保存版本',exact:true}).click();await expect(editor.getByRole('textbox',{name:'主题说明',exact:true})).toHaveValue('Unsaved conflicting description');await expect(editor.getByRole('textbox',{name:'主题名称',exact:true})).toHaveValue('Concurrent name');await expect(editor).toContainText('Other window saved');await expect(add.getByRole('textbox',{name:'主题名称',exact:true})).toHaveValue('Keep new draft');
+    await editor.getByRole('button',{name:'放弃本项草稿'}).click();
+    await expect(editor.getByRole('button',{name:'编辑主题'})).toBeFocused();
+    await editor.getByRole('button',{name:'编辑主题'}).click();
+    await expect(editor.getByRole('textbox',{name:'主题说明',exact:true})).toHaveValue('Other window saved');
     conflict=false;await editor.getByRole('textbox',{name:'主题说明',exact:true}).fill('Final description');await editor.getByRole('button',{name:'保存主题',exact:true}).click();await expect(editor.getByRole('status')).toContainText('已保存');await expect(add.getByRole('textbox',{name:'主题说明',exact:true})).toHaveValue('Keep new description');
     await context.clearCookies();await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(page).toHaveURL(/\/admin\/login/);await expect(page.getByRole('textbox',{name:'主题说明',exact:true})).toHaveCount(0);assert(!(await page.content()).includes('Keep new draft'));
   }finally{await browser.close();await web?.stop();}
@@ -1280,7 +1312,7 @@ test('private library expands formatted whole notes inline, handles 401 expiry a
             id:'lib-note',title:'Library note article',source:'Source',withdrawn:false,category:null,topicSlugs:[],
             classificationVersion:0,state:{articleId:'lib-note',starred:false,status:'reading',version:1,updatedAt:null},
             note:{snippet:'书库展开标题 加粗结论',updatedAt:'2026-10-29T01:02:03Z'},
-            annotationCount:0,annotationUpdatedAt:null,matches:[],
+            annotationCount:0,annotationUpdatedAt:null,matches:url.searchParams.has('q')?[{field:'note',snippet:'书库展开标题 加粗结论'}]:[],
           }],
           nextCursor:null,
           filters:{sources:[{id:'source',name:'Source'}],categories:[{id:'uncategorized',name:'待分类'}],topics:[]},
@@ -1300,6 +1332,8 @@ test('private library expands formatted whole notes inline, handles 401 expiry a
     const context=await browser.newContext({viewport:{width:1280,height:800}});
     await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);
     const page=await context.newPage();
+    await visit(page,web.origin+'/admin/reader?q=加粗');
+    await expect(page.locator('mark',{hasText:'加粗'})).toBeVisible();
     await visit(page,web.origin+'/admin/reader');
     await expect(page.getByText('整篇笔记：书库展开标题 加粗结论',{exact:true})).toBeVisible();
 

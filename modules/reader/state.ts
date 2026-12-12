@@ -6,9 +6,8 @@ import {listCategories} from "@agidawn/backend/publication/categories";
 import {listTopics} from "@agidawn/backend/publication/topics";
 import {encodeCursor,decodeCursor,queryBinding} from "@agidawn/backend/lib/cursor";
 import {searchWords,withSearchCapacity} from "@agidawn/backend/publication/pool";
-import {searchLibraryBatch,type LibraryRow} from "./search.ts";
+import {notePreview,searchLibraryBatch,type LibraryRow} from "./search.ts";
 import type {LibraryMatch} from "./contracts.ts";
-import {collapseWhitespace,truncate} from "@agidawn/backend/lib/text";
 import {isValidDate,beijingMidnight} from "@agidawn/contracts/time";
 
 export const missing = () => Object.assign(new Error("article not found"), { statusCode: 404 });
@@ -154,10 +153,15 @@ export async function readLibrary(input: unknown):Promise<ReaderLibrary> {
     }
     return found;
   }):await candidates(sql,after,q.limit+1);
-  const items = rows.slice(0,q.limit).map(r => ({ id:r.id,title:r.title,source:r.source,withdrawn:r.visibility==="withdrawn",category:r.category,
+  const items = rows.slice(0,q.limit).map(r => {
+    const preview=r.note_updated_at?notePreview(r.note??"",words):null;
+    const hits=(matches.get(r.id)??[]).map(hit=>hit.field==="note"&&preview?{...hit,snippet:preview.hit}:hit);
+    return { id:r.id,title:r.title,source:r.source,withdrawn:r.visibility==="withdrawn",category:r.category,
     topicSlugs:topics.filter(topic=>topic.tags.some(tag=>r.tags?.includes(tag))).map(topic=>topic.slug),classificationVersion:r.classification_version,
     annotationCount:r.annotation_count,annotationUpdatedAt:r.annotation_updated_at?.toISOString()??null,
-    state:{articleId:r.id,starred:r.starred??false,status:r.status??"to-read",version:r.version??0,updatedAt:r.updated_at?.toISOString()??null},note:r.note_updated_at?{snippet:truncate(collapseWhitespace(r.note??""),160),updatedAt:r.note_updated_at.toISOString()}:null,matches:matches.get(r.id)??[] }));
+    state:{articleId:r.id,starred:r.starred??false,status:r.status??"to-read",version:r.version??0,updatedAt:r.updated_at?.toISOString()??null},
+    note:preview&&r.note_updated_at?{snippet:preview.snippet,updatedAt:r.note_updated_at.toISOString()}:null,matches:hits };
+  });
   const last = rows[q.limit-1];
   return {items,nextCursor:rows.length>q.limit&&last?encodeCursor("reader-library",{binding,...position(last)}):null,
     filters:{sources,categories,topics:topics.map(({slug,name,definition})=>({slug,name,definition}))}};

@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {Link,useOutletContext,useRevalidator} from "react-router";
 import * as Dialog from "@radix-ui/react-dialog";
 import {OwnerRequestError,ownerRequest} from "../client.ts";
@@ -27,6 +27,14 @@ export default function LibraryOrganizer({items,filters,navigating,returnSearch,
   const [saving,setSaving]=useState(false),[exporting,setExporting]=useState(false),[message,setMessage]=useState(""),[error,setError]=useState("");
   const savingRef=useRef(false),selectAll=useRef<HTMLInputElement>(null),trigger=useRef<HTMLButtonElement>(null);
   const results=useRef<HTMLDivElement>(null),feedback=useRef<HTMLParagraphElement>(null);
+  const dialog=useRef<HTMLDivElement>(null),heading=useRef<HTMLHeadingElement>(null),check=useRef<HTMLButtonElement>(null);
+  useLayoutEffect(()=>{
+    if(!editing)return;
+    if(review){
+      if(dialog.current)dialog.current.scrollTop=0;
+      heading.current?.focus({preventScroll:true});
+    }else check.current?.focus();
+  },[review]);
   const {expireSession}=useOutletContext<{expireSession:()=>void}>(),revalidator=useRevalidator();
   const busy=saving||navigating||revalidator.state!=="idle",chosen=items.filter(item=>selected.includes(item.id));
   const additions=filters.topics.filter(topic=>actions[topic.slug]==="add"),removals=filters.topics.filter(topic=>actions[topic.slug]==="remove");
@@ -70,7 +78,7 @@ export default function LibraryOrganizer({items,filters,navigating,returnSearch,
     </fieldset>}
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-[75] grid place-items-center bg-ink/30 p-4">
-        <Dialog.Content className="max-h-[min(48rem,90dvh)] w-full max-w-2xl overflow-y-auto rounded-sheet bg-raised p-5 shadow-2xl ring-1 ring-line-strong"
+        <Dialog.Content ref={dialog} className="max-h-[min(48rem,90dvh)] w-full max-w-2xl overflow-y-auto rounded-sheet bg-raised p-5 shadow-2xl ring-1 ring-line-strong"
           onCloseAutoFocus={event=>{
             event.preventDefault();
             if (trigger.current&&!trigger.current.matches(":disabled")) trigger.current.focus({preventScroll:true});
@@ -81,7 +89,7 @@ export default function LibraryOrganizer({items,filters,navigating,returnSearch,
             <Dialog.Close asChild><button type="button" disabled={busy} className={button}>关闭</button></Dialog.Close>
           </div>
           <Dialog.Description className="mt-1 text-sm text-ink-3">已选 {chosen.length} 篇，确认后才会保存。</Dialog.Description>
-    <form method="post" action="/admin/reader" aria-label="批量整理文章" className="mt-4" onSubmit={event=>{event.preventDefault();void submit();}}>
+    <form method="post" action="/admin/reader" aria-label="批量整理文章" className="mt-4" onSubmit={event=>{event.preventDefault();if(!review)void submit();}}>
       <fieldset disabled={busy||exporting} className="min-w-0"><legend className="sr-only">批量整理操作</legend>
         <div hidden={review}>
           <fieldset className="mt-4 min-w-0"><legend className="font-medium">整理内容</legend><div className="mt-1 flex flex-wrap gap-x-6 gap-y-2">{([{value:"classification",label:"分类与主题"},{value:"state",label:"收藏与阅读状态"}] as const).map(option=><label key={option.value} className="flex min-h-12 cursor-pointer items-center gap-3"><input type="radio" name="bulkKind" value={option.value} checked={kind===option.value} onChange={()=>{setKind(option.value);setError("");}} className="size-4 accent-accent"/>{option.label}</label>)}</div></fieldset>
@@ -96,12 +104,16 @@ export default function LibraryOrganizer({items,filters,navigating,returnSearch,
             </div>
           </>}
         </div>
-        {review&&<section aria-label="确认批量整理" className="mt-4 space-y-3"><h2 className="font-semibold">确认整理{chosen.length}篇文章</h2>
+        {review&&<section aria-label="确认批量整理" className="mt-4 space-y-3"><h2 ref={heading} tabIndex={-1} className="font-semibold">确认整理{chosen.length}篇文章</h2>
           {kind==="state"?<><p>收藏：{starred?starred==="true"?"收藏":"取消收藏":"保留"}</p><p>阅读状态：{status?statusLabels[status]:"保留"}</p></>:<><p>分类：{category?filters.categories.find(c=>c.id===category)?.name:"不改变"}</p><p>添加主题：{additions.map(t=>t.name).join("、")||"无"}</p><p>移除主题：{removals.map(t=>t.name).join("、")||"无"}</p></>}
-          <ul className="list-disc space-y-1 break-words pl-5">{chosen.map(item=><li key={item.id}>{item.title}</li>)}</ul>
+          <ul tabIndex={0} aria-label="待整理文章" className="max-h-[min(30dvh,16rem)] list-disc space-y-1 overflow-y-auto break-words pl-5">{chosen.map(item=><li key={item.id}>{item.title}</li>)}</ul>
           <p className="text-sm text-ink-3">任一文章发生冲突，整批都不会保存。整理后，不再符合当前筛选的文章会移出列表。</p>
         </section>}
-        <div className="mt-5 flex flex-wrap gap-3"><button type="submit" className="min-h-12 rounded-control bg-accent px-4 text-accent-contrast disabled:opacity-50">{saving?"整理中…":review?`确认整理${chosen.length}篇`:"检查批量变更"}</button>{review&&<button type="button" className={button} onClick={()=>setReview(false)}>返回调整</button>}</div>
+        <div className="mt-5 flex flex-wrap gap-3">
+          {review&&<button key="back" type="button" className={button} onClick={()=>setReview(false)}>返回调整</button>}
+          {review?<button key="confirm" type="button" onClick={()=>void submit()} className="min-h-12 rounded-control bg-accent px-4 text-accent-contrast disabled:opacity-50">{saving?"整理中…":`确认整理${chosen.length}篇`}</button>
+            :<button key="check" ref={check} type="submit" className="min-h-12 rounded-control bg-accent px-4 text-accent-contrast disabled:opacity-50">检查批量变更</button>}
+        </div>
       </fieldset>
     </form>
     {error&&<div className="mt-4"><p role="alert" className="text-hot">{error}</p><button type="button" disabled={busy} className={button+" mt-3"} onClick={()=>{reset();setMessage("");void revalidator.revalidate();}}>重新载入列表并清除选择</button></div>}

@@ -4,7 +4,7 @@ import type { Route } from "./+types/settings";
 import type { AdminSettings } from "@agidawn/contracts/admin";
 import { adminGet } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
-import { bj, num } from "../../features/admin/format";
+import { num } from "../../features/admin/format";
 import { AdminPage, Badge, Button, Card, DataTable, Input, ReasonDialog } from "../../features/admin/ui";
 import { toast } from "../../features/admin/toast";
 
@@ -40,7 +40,7 @@ function QrSlot({ slot, label, src }: { slot: "wechatQr" | "feishuQr"; label: st
               reader.onerror = reject;
               reader.readAsDataURL(file);
             });
-            await run("POST", "/api/admin/settings/contact-qr", { slot, image }, { label: `qr-${slot}`, success: `${label}已更换，关于页 5 分钟内更新` });
+            await run("POST", "/api/admin/settings/contact-qr", { slot, image }, { label: `qr-${slot}`, success: `${label}已保存，当前关于页不展示二维码。` });
           }}
         />
         <Button className="mt-2" size="sm" busy={pending === `qr-${slot}`} onClick={() => input.current?.click()}>更换图片</Button>
@@ -97,14 +97,13 @@ function BudgetRow({ b }: { b: AdminSettings["budgets"][number] }) {
 export default function SettingsAdmin({ loaderData: s }: Route.ComponentProps) {
   return (
     <AdminPage title="设置" subtitle="不改代码即可替换的运营设置。每次修改都写入审计记录。">
-      <div className="grid gap-5 xl:grid-cols-2">
-        <Card title="关于页二维码">
-          <div className="space-y-5">
-            <QrSlot slot="wechatQr" label="微信公众号二维码" src={s.contact.wechatQr} />
-            <QrSlot slot="feishuQr" label="飞书群二维码" src={s.contact.feishuQr} />
-          </div>
-        </Card>
-      </div>
+      <Card title="联系二维码">
+        <p className="mb-4 text-sm text-ink-3">当前关于页不展示二维码。更换图片只会更新已保存的配置。</p>
+        <div className="grid gap-5 xl:grid-cols-2">
+          <QrSlot slot="wechatQr" label="微信公众号二维码" src={s.contact.wechatQr} />
+          <QrSlot slot="feishuQr" label="飞书群二维码" src={s.contact.feishuQr} />
+        </div>
+      </Card>
       <Card className="mt-5" title="付费请求上限" right={<span>已用：近 1 小时 / 近 24 小时</span>} pad={false}>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[640px] text-[13px]">

@@ -3,6 +3,178 @@ import { test } from "node:test";
 import { chromium, webkit, expect } from "./browser.ts";
 import type { AdminSettings, Timestamp } from "@agidawn/contracts/admin";
 import { fakeApi, startWebServer, visit, type WebServer } from "./web-server.ts";
+import type { IncomingMessage } from "node:http";
+
+const stamp="2026-11-12T00:00:00.000Z",nextStamp="2026-11-12T00:01:00.000Z";
+function owner(url:URL) {
+  if(url.pathname==="/api/admin/me")return {name:"Owner",csrf:"fixture",dev:false};
+  if(url.pathname==="/api/admin/nav-counts")return {runs:2};
+}
+async function jsonBody(req:IncomingMessage){
+  let text="";
+  for await(const part of req)text+=part;
+  return JSON.parse(text);
+}
+
+test("each receipt needs a fresh billing choice and reason, including after cancellation",async()=>{
+  const commands:unknown[]=[];
+  const web=await startWebServer(fakeApi(async(url,res,req)=>{
+    if(url.pathname==="/api/admin/runs")return {checkedAt:stamp,queues:[],processes:[],jobs:[],failedJobs:[],lagging:[],errors:[],retrying:{count:0},timeline:[],ingest:[],modules:{},
+      receipts:{counts:{unknown:2},issues:[1,2].map(id=>({id,status:"unknown",service:"model",purpose:"translation",error:"E".repeat(170)}))}};
+    if(url.pathname.endsWith("/release")){commands.push(await jsonBody(req));res.statusCode=409;return {detail:"需要核对"};}
+    return owner(url);
+  }));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage({viewport:{width:1366,height:860}});
+    await visit(page,web.origin+"/admin/runs");
+    const open=page.getByRole("button",{name:"核对",exact:true}),dialog=page.getByRole("dialog");
+    const billed=dialog.getByRole("combobox"),reason=dialog.getByRole("textbox"),submit=dialog.getByRole("button",{name:"记录并放行"});
+    for(const width of [1280,1366,1440]){
+      await page.setViewportSize({width,height:860});
+      await expect(open.first()).toBeInViewport({ratio:1});
+    }
+    await open.first().click();await expect(billed).toHaveValue("");
+    await billed.selectOption("true");await expect(submit).toBeDisabled();await reason.fill("第一张");
+    await page.keyboard.press("Escape");await open.last().click();
+    await expect(billed).toHaveValue("");await expect(reason).toHaveValue("");
+    await reason.fill("第二张");await expect(submit).toBeDisabled();
+    await billed.selectOption("false");await submit.click();await expect(submit).toBeEnabled();
+    await expect(reason).toHaveValue("第二张");await expect(billed).toHaveValue("false");
+    assert.deepEqual(commands,[{billed:false,note:"第二张"}]);
+    await dialog.getByRole("button",{name:"取消"}).click();await open.last().click();
+    await expect(billed).toHaveValue("");await expect(reason).toHaveValue("");
+  }finally{await browser.close();await web.stop();}
+});
+
+test("changing visibility keeps corrections, uses the new version and requires checking concurrent edits",async()=>{
+  let version=1,title="原题",conflict=false;
+  const commands:unknown[]=[];
+  const web=await startWebServer(fakeApi(async(url,res,req)=>{
+    if(url.pathname==="/api/admin/content/art")return {article:{id:"art",title:"原题",source_id:"demo",body_issues:[],body_status:"ok",processing_state:"new"},
+      publication:{title,summary:"摘要",tags:[],visibility:version===1?"public":"summary-only"},override:{version}};
+    if(url.pathname.endsWith("/visibility")){version++;return {ok:true};}
+    if(url.pathname.endsWith("/override")){
+      const command=await jsonBody(req);commands.push(command);version++;
+      if(conflict){title="他人修改";res.statusCode=409;return {detail:"版本冲突"};}
+      title=command.fields.title;return {ok:true};
+    }
+    return owner(url);
+  }));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage();await visit(page,web.origin+"/admin/content/art");
+    const field=page.getByLabel("标题",{exact:true}),reason=page.getByLabel("状态修改原因"),save=page.getByRole("button",{name:"保存修正"});
+    await field.fill("校正标题");await page.getByLabel("修正原因").fill("核实原题");
+    await reason.fill("范围调整");await page.getByRole("button",{name:"仅摘要"}).click();
+    await expect(page.getByText(/当前：仅摘要/)).toBeVisible();
+    await expect(field).toHaveValue("校正标题");await expect(reason).toHaveValue("");
+    await save.click();await expect(save).toBeDisabled();await expect(page.getByLabel("修正原因")).toHaveValue("");
+    assert.deepEqual(commands,[{version:2,reason:"核实原题",fields:{title:"校正标题"}}]);
+    conflict=true;await field.fill("第二稿");await page.getByLabel("修正原因").fill("再核实");await save.click();
+    await page.getByRole("button",{name:"重新载入核对"}).click();
+    await expect(page.getByText(/标题（已保存）/)).toContainText("他人修改");
+    await expect(field).toHaveValue("第二稿");await expect(save).toBeDisabled();
+    await page.getByRole("button",{name:"已核对，保留我的输入"}).click();await expect(save).toBeEnabled();
+  }finally{await browser.close();await web.stop();}
+});
+
+test("source preview follows the submitted settings and pausing never writes or clears the draft",async()=>{
+  let release!:()=>void;
+  const held=new Promise<void>(resolve=>release=resolve),writes:unknown[]=[];
+  const source={id:"demo",kind:"rss",tags:[],name:"示例",health:"ok",config:{feedUrl:"https://example.org/a"},interval_minutes:15,tier:"T2",participation_mode:"editorial",enabled:true,updated_at:stamp};
+  const web=await startWebServer(fakeApi(async(url,res,req)=>{
+    if(url.pathname==="/api/admin/sources/preview"){await held;return {count:1,ms:5,items:[{title:"配置甲",url:"https://example.org/article"}]};}
+    if(url.pathname==="/api/admin/sources/demo"){
+      if(req.method==="PATCH"){writes.push(await jsonBody(req));source.enabled=false;source.updated_at=nextStamp;return {ok:true};}
+      return {source,items:[],runs:[],stats:{total:0,last7d:0},history:[]};
+    }
+    return owner(url);
+  }));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage();await visit(page,web.origin+"/admin/sources/demo");
+    const name=page.getByLabel("名称",{exact:true}),config=page.getByLabel("采集配置（JSON）"),interval=page.getByLabel("采集间隔（分钟）");
+    const pause=page.getByRole("button",{name:"暂停",exact:true}),preview=page.getByRole("button",{name:"预览当前配置"});
+    await preview.click();await expect(pause).toBeDisabled();
+    const draft='{"feedUrl":"https://example.org/b"}';
+    await config.fill(draft);release();await expect(page.getByText("配置已变化，请重新预览。")).toBeVisible();
+    await expect(page.getByText("配置甲")).toHaveCount(0);
+    await name.fill("草稿名");await interval.fill("21");await pause.click();
+    const dialog=page.getByRole("dialog");await dialog.getByRole("textbox").fill("排查采集");await dialog.getByRole("button",{name:"暂停"}).click();
+    await expect(page.getByRole("button",{name:"恢复",exact:true})).toBeEnabled();
+    await expect(name).toHaveValue("草稿名");await expect(config).toHaveValue(draft);await expect(interval).toHaveValue("21");
+    assert.deepEqual(writes,[{patch:{enabled:false},reason:"排查采集",version:stamp}]);
+    await config.fill('{\n"地址":,}');await preview.click();await expect(page.getByText(/配置不是合法 JSON/)).toContainText("第 2 行");
+  }finally{release();await browser.close();await web.stop();}
+});
+
+test("feedback saves status with the note and retains the draft when a conflict removes the row",async()=>{
+  const writes:unknown[]=[];
+  const row={id:22,created_at:stamp,updated_at:stamp,status:"new",note:"",content:"网址 https://example.org/?q="+"a".repeat(200),email:"a".repeat(170)+"@test.invalid"};
+  const web=await startWebServer(fakeApi(async(url,res,req)=>{
+    if(url.pathname==="/api/admin/feedback"){
+      const filter=url.searchParams.get("status");
+      return {page:1,rows:filter&&filter!==row.status?[]:[row],counts:{[row.status]:1},bans:[]};
+    }
+    if(url.pathname==="/api/admin/feedback/22"){
+      const command=await jsonBody(req);writes.push(command);
+      if(writes.length===1){row.status="resolved";row.updated_at=nextStamp;res.statusCode=409;return {detail:"已更新"};}
+      row.status=command.status;row.note=command.note;return {ok:true};
+    }
+    return owner(url);
+  }));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage({viewport:{width:1024,height:768}});await visit(page,web.origin+"/admin/feedback?status=new");
+    const note=page.getByLabel("处理备注"),status=page.getByLabel("处理状态"),save=page.getByRole("button",{name:"保存处理结果"});
+    await expect(save).toBeVisible();
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),1024);
+    await note.fill("待复查");await status.selectOption("triaged");assert.equal(writes.length,0);
+    await save.click();await page.getByRole("button",{name:"重新载入核对"}).click();
+    await expect(page.getByText(/已移出本页/)).toBeVisible();await expect(page.getByText(/待复查/)).toBeVisible();
+    await page.getByRole("link",{name:"查看全部反馈"}).click();
+    await expect(note).toHaveValue("待复查");await expect(status).toHaveValue("triaged");await expect(save).toBeDisabled();
+    await expect(page.getByText(/处理状态（已保存）/)).toContainText("已解决");
+    await page.getByRole("button",{name:"已核对，保留我的输入"}).click();await save.click();
+    await expect(page.getByText("处理结果未保存")).toHaveCount(0);
+    assert.deepEqual(writes,[stamp,nextStamp].map(version=>({status:"triaged",note:"待复查",version})));
+  }finally{await browser.close();await web.stop();}
+});
+
+for(const engine of [chromium,webkit])test(`admin audit submits both filters and restores search fields on history navigation (${engine.name()})`,async()=>{
+  let release!:()=>void;
+  const held=new Promise<void>(resolve=>release=resolve);
+  const web=await startWebServer(fakeApi(async url=>{
+    if(url.pathname==="/api/admin/audit"){
+      if(url.searchParams.get("action")==="auth.")await held;
+      return {rows:[],page:1};
+    }
+    if(url.pathname==="/api/admin/content")return {rows:[]};
+    if(url.pathname==="/api/admin/sources")return {rows:[],page:1,totals:{total:0,enabled:0,failing:0,degraded:0}};
+    if(url.pathname==="/api/admin/feedback")return {rows:[],page:1,bans:[],counts:{}};
+    return owner(url);
+  }));
+  const browser=await engine.launch();
+  try{
+    const page=await browser.newPage();await visit(page,web.origin+"/admin/audit?page=2");
+    const action=page.getByLabel("按操作筛选"),subject=page.getByLabel("按对象筛选");
+    await action.fill("auth.");await action.press("Enter");
+    await expect(subject).toBeDisabled();await expect(action).toBeDisabled();
+    release();await expect(page).toHaveURL(/audit\?action=auth\.&subject=$/);
+    await expect(page.getByText(/当前筛选/)).toContainText("auth.");
+    await subject.fill("source:id");await page.getByRole("button",{name:"筛选",exact:true}).click();
+    await expect(page.getByText(/当前筛选/)).toContainText("source:id");
+    await page.goBack();await expect(subject).toHaveValue("");await page.goForward();await expect(subject).toHaveValue("source:id");
+    await page.getByRole("link",{name:"清空",exact:true}).click();await expect(action).toHaveValue("");await expect(subject).toHaveValue("");
+    for(const [route,label] of [["content","搜索内容"],["sources","搜索信源"],["feedback","搜索反馈"]] as const){
+      await visit(page,web.origin+"/admin/"+route+"?q=A");
+      const search=page.getByLabel(label,{exact:true});await search.fill("B");await search.press("Enter");
+      await expect(page).toHaveURL(/q=B/);await page.goBack();await expect(search).toHaveValue("A");
+      await page.goForward();await expect(search).toHaveValue("B");
+    }
+  }finally{release();await browser.close();await web.stop();}
+});
 
 test('source drafts are labelled, survive a type switch and discard a stale preview', async () => {
   let release!:()=>void;

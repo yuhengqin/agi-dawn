@@ -2,8 +2,11 @@ import {createContext,useContext,useEffect,useRef,useState,type ReactNode} from 
 import type {ArticleEngagement,ReaderItemSummary} from '@agidawn/contracts/site';
 import {IconEye,IconHeart} from '../../components/icons';
 
-type State={items:Record<string,ArticleEngagement>;ready:boolean;desired:ReadonlyMap<string,boolean>;toggle:(id:string)=>void;feedback:ReactNode};
+type State={items:Record<string,ArticleEngagement>;ready:boolean;desired:ReadonlyMap<string,boolean>;toggle:(id:string)=>void;feedback:ReactNode;listFeedback:ReactNode};
 const EngagementContext=createContext<State|null>(null);
+export function ListEngagementFeedback(){
+  return useContext(EngagementContext)?.listFeedback??null;
+}
 // A new route reads these articles after the previous screen's accepted writes finish.
 const savingLikes=new Map<string,Promise<void>>();
 async function request<T>(url:string,init:RequestInit={}):Promise<T>{
@@ -74,10 +77,9 @@ export function EngagementProvider({items,trackView,children}:{items:ReaderItemS
     const saving=save();savingLikes.set(id,saving);
     try{await saving;}finally{if(savingLikes.get(id)===saving)savingLikes.delete(id);}
   }
-  const feedback=error?<span role="status">{error}{retryable&&<button type="button" className={trackView?'ml-2 min-h-9 underline':'ml-2 min-h-11 underline'} onClick={()=>setAttempt(n=>n+1)}>重试</button>}</span>
+  const feedback=error?<span role="status">{error}{retryable&&<button type="button" className={trackView?'ml-2 min-h-9 underline':'ml-2 min-h-11 underline lg:min-h-9'} onClick={()=>setAttempt(n=>n+1)}>重试</button>}</span>
     :retryView&&<span role="status">阅读数未更新<button type="button" className="ml-2 min-h-9 text-accent underline" aria-label="重试更新阅读数" onClick={retryView}>重试</button></span>;
-  return <EngagementContext.Provider value={{items:values,ready,desired,toggle,feedback:trackView?feedback:null}}>
-    {!trackView&&feedback&&<p className="my-2 text-sm text-ink-3">{feedback}</p>}
+  return <EngagementContext.Provider value={{items:values,ready,desired,toggle,feedback:trackView?feedback:null,listFeedback:trackView?null:feedback}}>
     {children}
   </EngagementContext.Provider>;
 }

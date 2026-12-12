@@ -2,7 +2,7 @@
 // reason dialog (manual changes always carry a reason for the audit log).
 import * as Dialog from "@radix-ui/react-dialog";
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigation, useSearchParams } from "react-router";
 import { ago, bj } from "./format";
 
 export function AdminPage({ title, subtitle, actions, children }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode }) {
@@ -210,6 +210,14 @@ export function Select({ children, ...props }: React.ComponentProps<"select">) {
   );
 }
 
+// 每条历史记录按实际查询重建表单。结果返回前，避免在即将被替换的输入框中继续编辑。
+export function useAdminFilters() {
+  const [sp] = useSearchParams();
+  const location = useLocation();
+  const navigation = useNavigation();
+  return { sp, formKey: location.key, filtering: navigation.location?.pathname === location.pathname };
+}
+
 /** Link-based filter chips bound to one query parameter. */
 export function FilterChips({ param, options }: { param: string; options: Array<{ value: string; label: ReactNode; count?: number }> }) {
   const [sp] = useSearchParams();
@@ -277,6 +285,7 @@ export function ReasonDialog({
   confirmLabel = "确认",
   danger,
   requireReason = true,
+  confirmDisabled = false,
   children,
   onClose,
   onSubmit,
@@ -289,6 +298,7 @@ export function ReasonDialog({
   confirmLabel?: string;
   danger?: boolean;
   requireReason?: boolean;
+  confirmDisabled?: boolean;
   children?: ReactNode;
   onClose: () => void;
   onSubmit: (reason: string) => Promise<boolean | void> | boolean | void;
@@ -303,7 +313,7 @@ export function ReasonDialog({
     if (open) setReason("");
   }, [open]);
   return (
-    <Dialog.Root open={open} onOpenChange={next => { if (!next) onClose(); }}>
+    <Dialog.Root open={open} onOpenChange={next => { if (!next && !busy) onClose(); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="reason-dialog-overlay fixed inset-0 z-[75] flex items-end justify-center bg-ink/30 p-3 backdrop-blur-[2px] sm:items-center">
           <Dialog.Content asChild
@@ -323,7 +333,7 @@ export function ReasonDialog({
               className={`reason-dialog-content relative w-full max-w-lg rounded-sheet bg-raised p-5 shadow-2xl ring-1 ring-line-strong ${className}`}
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (requireReason && !reason.trim()) return;
+                if (busy || confirmDisabled || (requireReason && !reason.trim())) return;
                 const closed = await onSubmit(reason.trim());
                 if (closed !== false) onClose();
               }}
@@ -333,12 +343,12 @@ export function ReasonDialog({
               {children && <div className="mt-4 space-y-3">{children}</div>}
               <div className="mt-4">
                 <Field label={requireReason ? "原因（写进审计记录）" : "备注（可选）"}>
-                  <Textarea ref={ref} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={requireReason ? "为什么做这个改动" : ""} rows={2} />
+                  <Textarea ref={ref} readOnly={busy} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={requireReason ? "为什么做这个改动" : ""} rows={2} />
                 </Field>
               </div>
               <div className="mt-5 flex justify-end gap-2">
-                <Button tone="ghost" onClick={onClose}>取消</Button>
-                <Button type="submit" tone={danger ? "danger" : "primary"} busy={busy} disabled={requireReason && !reason.trim()}>
+                <Button tone="ghost" disabled={busy} onClick={onClose}>取消</Button>
+                <Button type="submit" tone={danger ? "danger" : "primary"} busy={busy} disabled={confirmDisabled || (requireReason && !reason.trim())}>
                   {confirmLabel}
                 </Button>
               </div>

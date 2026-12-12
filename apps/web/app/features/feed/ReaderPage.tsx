@@ -135,6 +135,7 @@ export function ReaderPage({page,sources,topics,categories,query,latestArticleDa
   },[location.key,location.pathname,location.search,location.hash]);
   const listReturn=typeof window!=='undefined'?{idx:(typeof rawIdx==='number'?rawIdx:syncedIdx)??0,to:location.pathname+location.search}:undefined;
   const hasDates=!!(query.from||query.to);
+  const hasFilters=!!(query.topic||query.sourceId||query.category||query.q||hasDates);
   const recoverySource=!hasDates&&(query.category||query.topic||query.q)
     ?sources.find(source=>source.id===query.sourceId&&source.articles>0):undefined;
   const words=query.q?searchWords(query.q).slice(0,6):[];
@@ -145,8 +146,8 @@ export function ReaderPage({page,sources,topics,categories,query,latestArticleDa
     <ReaderToolbar {...{query,sources,datePickerTrigger}}/>
     <ReaderNavigation {...{query,topics,categories}}/>
     <ReaderFilters {...{query,sources,topics,categories}}/>
-    <ReaderListSummary page={page}/>
     <EngagementProvider key={JSON.stringify(query)} items={page.items}>
+    <ReaderListSummary page={page}/>
     {page.items.length===0?<div className="space-y-4 py-10">
       {hasDates?<>
       <h2 className="text-base font-medium text-ink">{emptyDateTitle}</h2>
@@ -157,7 +158,10 @@ export function ReaderPage({page,sources,topics,categories,query,latestArticleDa
       </div>
       {latestArticleDate&&<p className="text-sm text-ink-3">最近有文章的日期：<time dateTime={latestArticleDate}>{latestArticleDate}</time><span className="mx-2">·</span><Link to={readerLink(target,{from:latestArticleDate,to:latestArticleDate})} aria-label={`查看 ${latestArticleDate} 的文章`} className="inline-flex min-h-9 items-center text-accent underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-accent">查看当天文章</Link></p>}
       </>:<>
-        <h2 className="text-base font-medium text-ink">没有符合条件的文章</h2>
+        <h2 className="text-base font-medium text-ink">{hasFilters?'没有符合条件的文章':'暂未收录文章'}</h2>
+        {query.q&&(query.topic||query.sourceId||query.category)&&<p>
+          <Link to={readerLink(target,{topic:null,sourceId:null,category:null})} className="inline-flex min-h-10 items-center text-sm text-accent underline underline-offset-4">保留关键词，移除其他筛选</Link>
+        </p>}
         {recoverySource
           ?<Link to={readerLink(query.limit?{limit:query.limit}:{},{sourceId:recoverySource.id})} className="inline-flex min-h-10 items-center text-sm text-accent underline underline-offset-4">查看 {recoverySource.name} 的 {recoverySource.articles} 篇文章</Link>
           :<p className="text-sm text-ink-3">{query.topic||query.sourceId||query.category||query.q?'可以移除上方的筛选条件，扩大查找范围。':'收录的文章会显示在这里。'}</p>}

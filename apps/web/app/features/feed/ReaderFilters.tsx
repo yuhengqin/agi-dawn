@@ -36,9 +36,12 @@ export function ReaderSearch({query}:{query:Record<string,string>}){
   const cancel=()=>{clearTimeout(timer.current);timer.current=undefined;};
   const search=(value:string,replace:boolean)=>{
     cancel();editedFor.current=null;const href=readerLink(latestQuery.current,{q:value.trim()||null});
-    if(href===location.pathname+location.search&&navigation.state==='idle')return;
+    if(href===location.pathname+location.search&&navigation.state==='idle'){
+      if(!replace)window.scrollTo({top:0,behavior:'instant'});
+      return;
+    }
     // A debounced navigation runs outside a discrete input event; update sibling forms before the next change.
-    submitted.current=href;void navigate(href,{replace,preventScrollReset:true,flushSync:true});
+    submitted.current=href;void navigate(href,{replace,flushSync:true});
   };
   useLayoutEffect(()=>{
     // A reader may have already edited the server-rendered input before React attached.
@@ -102,7 +105,7 @@ export function ReaderSearch({query}:{query:Record<string,string>}){
     <Form role="search" method="get" action="/" className="flex min-w-0 items-center gap-1 rounded-control border border-line bg-surface pl-3 pr-0.5 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent"
       onSubmit={event=>{event.preventDefault();if(!composing.current){const value=input.current?.value??draft;setDraft(value);search(value,false);setRecentOpen(false);if(value.trim())addRecentSearch(value);}}}>
       <PreservedFilters query={query} except={['q']}/>
-      <input ref={input} aria-label="搜索文章" className="reader-search-input min-h-10 w-full min-w-0 bg-transparent text-base text-ink outline-none sm:text-sm" type="search" name="q" maxLength={200} value={draft} placeholder="搜索文章"
+      <input ref={input} aria-label="搜索文章" className="reader-search-input min-h-10 w-full min-w-0 bg-transparent text-base text-ink placeholder:text-ink-4 outline-none sm:text-sm" type="search" name="q" maxLength={200} value={draft} placeholder="搜索文章"
         onFocus={()=>{setFocused(true);if(suppressOpenOnFocus.current)suppressOpenOnFocus.current=false;else setRecentOpen(true);}}
         onBlur={()=>setFocused(false)}
         onClick={()=>setRecentOpen(true)}

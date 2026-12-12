@@ -42,9 +42,14 @@ export function ReaderNavigation({categories,topics,query}:Pick<ReaderPageData,'
   const visible=ordered.slice(0,visibleCount).filter(t=>t.total>0),extraSelected=selected&&!visible.includes(selected);
   const hasTopics=ordered.length>0||!!query.topic,hasCategories=categories.length>0||!!query.category;
   const allVisible=visible.length>=ordered.length;
+  const filtered=!!(query.q||query.category||query.sourceId||query.from||query.to);
   const topicLinks=<nav aria-label="全部技术主题" className="grid grid-cols-2 gap-1">
     <Link className={`${navLink} lg:hidden`} to={readerLink(target,{topic:null})} aria-current={!query.topic?'page':undefined}>全部主题</Link>
-    {ordered.map(t=><Link key={t.slug} className={`${navLink} justify-between gap-3${visible.includes(t)?' lg:hidden':''}`} to={readerLink(target,{topic:t.slug})} aria-label={t.name} aria-description={`共${t.total}篇文章`} aria-current={query.topic===t.slug?'page':undefined}><span>{t.name}</span><span aria-hidden="true" className="text-xs tabular-nums text-ink-4">{t.total}</span></Link>)}
+    {ordered.some(t=>t.total===0)&&<p className="col-span-2 px-3 py-2 text-xs text-ink-3">{filtered?'0 篇表示当前条件下没有匹配文章。“只看此主题”会移除其他筛选。':'0 篇的主题暂未收录文章。'}</p>}
+    {ordered.map(t=>t.total===0?<div key={t.slug} className="flex flex-wrap items-center justify-between gap-x-2 px-3 py-2 text-[13px] text-ink-3">
+      <span aria-current={query.topic===t.slug?'page':undefined}>{t.name} · 0 篇</span>
+      {filtered&&<Link className="text-xs text-accent underline" aria-label={`只看此主题：${t.name}`} to={readerLink(query.limit?{limit:query.limit}:{},{topic:t.slug})}>只看此主题</Link>}
+    </div>:<Link key={t.slug} className={`${navLink} justify-between gap-3${visible.includes(t)?' lg:hidden':''}`} to={readerLink(target,{topic:t.slug})} aria-label={t.name} aria-description={`共${t.total}篇文章`} aria-current={query.topic===t.slug?'page':undefined}><span>{t.name}</span><span aria-hidden="true" className="text-xs tabular-nums text-ink-4">{t.total}</span></Link>)}
   </nav>;
   const tab="flex min-h-11 shrink-0 items-center whitespace-nowrap border-b-2 border-transparent py-2 text-[13px] text-ink-3 hover:text-accent aria-[current=page]:border-accent aria-[current=page]:font-semibold aria-[current=page]:text-accent";
   return <div ref={container} className={`reader-navigation relative mt-5 min-h-11 grid-cols-2 gap-4 border-b border-line lg:gap-5 ${hasCategories||hasTopics?'grid':'hidden'} ${hasTopics?'lg:flex':'lg:hidden'}`}>

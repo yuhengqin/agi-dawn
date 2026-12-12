@@ -1,10 +1,10 @@
 import { SITE } from "@agidawn/site";
-import { Form, Link, useSearchParams } from "react-router";
+import { Form, Link } from "react-router";
 import type { Route } from "./+types/audit";
 import type { AdminAudit, AdminAuditRow } from "@agidawn/contracts/admin";
 import { adminGet } from "../../lib/admin.server";
 import { bj } from "../../features/admin/format";
-import { AdminPage, Card, DataTable, Input, Json, Pager } from "../../features/admin/ui";
+import { AdminPage, Button, Card, DataTable, Input, Json, Pager, useAdminFilters } from "../../features/admin/ui";
 
 
 export async function loader({ request }: Route.LoaderArgs) {
@@ -22,13 +22,16 @@ function subjectLink(subject: string | null) {
 }
 
 export default function Audit({ loaderData }: Route.ComponentProps) {
-  const [sp] = useSearchParams();
+  const { sp, formKey, filtering } = useAdminFilters();
   return (
     <AdminPage title="审计记录" subtitle="所有人工操作：谁、何时、改了什么、为什么。">
-      <Form method="get" className="mb-4 flex max-w-xl gap-2">
-        <Input name="action" defaultValue={sp.get("action") ?? ""} placeholder="操作前缀，例如 content. 或 source." aria-label="按操作筛选" />
-        <Input name="subject" defaultValue={sp.get("subject") ?? ""} placeholder="对象，例如 source:openai-blog" aria-label="按对象筛选" />
+      <Form key={formKey} method="get" className="mb-4 flex max-w-3xl items-center gap-2">
+        <Input name="action" disabled={filtering} defaultValue={sp.get("action") ?? ""} placeholder="操作前缀，例如 content. 或 source." aria-label="按操作筛选" />
+        <Input name="subject" disabled={filtering} defaultValue={sp.get("subject") ?? ""} placeholder="对象，例如 source:openai-blog" aria-label="按对象筛选" />
+        <Button type="submit" tone="primary" busy={filtering}>筛选</Button>
+        <Link className="shrink-0 px-2 text-sm text-accent underline" to="/admin/audit">清空</Link>
       </Form>
+      {(sp.get("action") || sp.get("subject")) && <p className="mb-3 break-words text-sm text-ink-3">当前筛选　{[sp.get("action") && "操作前缀："+sp.get("action"), sp.get("subject") && "对象："+sp.get("subject")].filter(Boolean).join(" · ")}</p>}
       <Card pad={false}>
         <DataTable
           rows={loaderData.rows}

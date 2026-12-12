@@ -1099,6 +1099,32 @@ for(const engine of [chromium,webkit])test(`empty reader results can remove only
   }finally{await browser.close();await web?.stop();}
 });
 
+for(const engine of [chromium,webkit])test(`search shows the beginning of the results and history restores the selected article (${engine.name()})`,async()=>{
+  const browser=await engine.launch();
+  const items=Array.from({length:25},(_,i)=>feedItem({id:'result-'+i,title:'Result '+i}));
+  const web=await startWebServer(fakeApi((url,res)=>{
+    if(url.pathname==='/api/site/articles')return readerPage(items,url);
+    if(url.pathname==='/api/site/topics')return {topics:[]};
+    if(['/api/site/sources','/api/site/categories'].includes(url.pathname))return {items:[]};
+    if(url.pathname==='/api/site/items/result-12')return itemDetail({id:'result-12',title:'Result 12'});
+    // A delayed engagement failure must not push the restored article down the page.
+    if(url.pathname==='/api/site/engagement'){res.statusCode=503;return {};}
+  }));
+  try{
+    const page=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'});
+    await visit(page,web.origin+'/');await page.evaluate(()=>scrollTo(0,1400));await page.keyboard.press('/');
+    const input=page.getByRole('searchbox',{name:'搜索文章'}),first=page.getByRole('link',{name:'Result 0',exact:true});
+    await expect(input).toBeFocused();await input.fill('result');await expect(page).toHaveURL(/q=result/);
+    await expect(first).toBeInViewport();await expect(input).toBeFocused();
+    await page.evaluate(()=>scrollTo(0,1400));await input.press('Enter');await expect(first).toBeInViewport();
+    const later=page.getByRole('link',{name:'Result 12',exact:true});await later.evaluate(el=>el.scrollIntoView({block:'center'}));
+    const y=await page.evaluate(()=>scrollY);assert(y>500);await later.click();await expect(page).toHaveURL(/items\/result-12/);
+    await page.goBack();await expect(later).toBeInViewport();await expect(later).toBeFocused();
+    await expect(page.getByText(/互动数据暂时无法加载/)).toBeVisible();
+    await expect.poll(()=>page.evaluate(()=>scrollY)).toBeCloseTo(y,0);
+  }finally{await browser.close();await web.stop();}
+});
+
 test('searched topic shortcuts come from the article response and keep empty alternatives in the overflow',async()=>{
   const browser=await chromium.launch();
   const topics=[{slug:'mcp',name:'Empty topic',total:0},{slug:'positive',name:'Available topic',total:1}];
@@ -1115,7 +1141,13 @@ test('searched topic shortcuts come from the article response and keep empty alt
     await expect(tabs.getByRole('link',{name:'Available topic'})).toBeVisible();
     await expect(tabs.getByRole('link',{name:'Empty topic'})).toHaveCount(0);
     await page.locator('summary').filter({hasText:'Empty topic'}).click();
-    await expect(page.getByRole('navigation',{name:'全部技术主题'}).getByRole('link',{name:'Empty topic'})).toHaveAttribute('aria-current','page');
+    const overflow=page.getByRole('navigation',{name:'全部技术主题'});
+    await expect(overflow.getByText('Empty topic · 0 篇',{exact:true})).toHaveAttribute('aria-current','page');
+    await expect(overflow.getByRole('link',{name:'只看此主题：Empty topic'})).toHaveAttribute('href','/?topic=mcp');
+    await page.keyboard.press('Escape');
+    await page.getByRole('link',{name:'保留关键词，移除其他筛选'}).click();
+    await expect(page).toHaveURL(web.origin+'/?q=match');
+    await visit(page,web.origin+'/');await expect(page.getByRole('heading',{name:'暂未收录文章'})).toBeVisible();
     assert.equal(extraSearches,0);
   }finally{await browser.close();await web.stop();}
 });
@@ -1714,7 +1746,9 @@ for(const engine of [chromium,webkit])test(`short articles finish their visible 
     web=await startWebServer(fakeApi(url=>{if(url.pathname==='/api/site/items/'+short.id)return short;if(url.pathname==='/api/site/items/'+summary.id)return summary;if(url.pathname==='/api/site/engagement')return {items:[]};}));
     const page=await browser.newPage({viewport:{width:390,height:844}});await visit(page,web.origin+'/items/'+short.id);
     await expect(page.getByRole('progressbar',{name:'正文阅读进度'})).toHaveAttribute('aria-valuenow','100');
-    await visit(page,web.origin+'/items/'+summary.id);await expect(page.getByRole('progressbar',{name:'正文阅读进度'})).toHaveCount(0);await expect(page.getByRole('link',{name:'打开原文',exact:true})).toBeVisible();
+    await visit(page,web.origin+'/items/'+summary.id);await expect(page.getByRole('progressbar',{name:'正文阅读进度'})).toHaveCount(0);
+    await expect(page.getByRole('link',{name:'前往原文阅读',exact:true})).toBeVisible();
+    await expect(page.getByRole('link',{name:'打开原文',exact:true})).toHaveCount(0);
   }finally{await browser.close();await web?.stop();}
 });
 
@@ -1742,7 +1776,8 @@ for(const engine of [chromium,webkit])test(`translated title and summary remain 
     web=await startWebServer(fakeApi(url=>{if(url.pathname==='/api/site/items/'+article.id)return article;}));
     const page=await browser.newPage({viewport:{width:390,height:800}});await visit(page,web.origin+'/items/'+article.id);
     await expect(page.getByRole('heading',{level:1})).toHaveText('只有摘要的文章');await expect(page.getByText('中文摘要。',{exact:true})).toBeVisible();
-    await expect(page.getByRole('group',{name:'文章语言'})).toHaveCount(0);await expect(page.getByRole('link',{name:'打开原文',exact:true})).toHaveAttribute('href',article.links.original);
+    await expect(page.getByRole('group',{name:'文章语言'})).toHaveCount(0);await expect(page.getByRole('link',{name:'前往原文阅读',exact:true})).toHaveAttribute('href',article.links.original);
+    await expect(page.locator(`a[href="${article.links.original}"]`)).toHaveCount(1);
     await expect(page.getByRole('region',{name:'文章正文',exact:true})).toHaveCount(0);
   }finally{await browser.close();await web?.stop();}
 });
@@ -2061,7 +2096,10 @@ test('reader topic counts follow the other filters without the selected topic or
     await visit(page,web.origin+'/?sourceId=source&category=coding&q=tools&from=2026-11-01&to=2026-11-13&topic=topic-11&page=2&limit=50');
     assert.deepEqual(topicQueries.at(-1),{sourceId:'source',category:'coding',q:'tools',from:'2026-11-01',to:'2026-11-13'});
     const trigger=page.locator('summary').filter({hasText:/技术主题 11/}),topic=page.getByRole('navigation',{name:'全部技术主题'}).getByRole('link',{name:'技术主题 11',exact:true});
-    await trigger.click();await expect(topic).toContainText('0');await expect(topic).toHaveAttribute('aria-description','共0篇文章');await page.keyboard.press('Escape');
+    await trigger.click();await expect(topic).toHaveCount(0);
+    await expect(page.getByText('技术主题 11 · 0 篇',{exact:true})).toBeVisible();
+    await expect(page.getByRole('link',{name:'只看此主题：技术主题 11',exact:true})).toHaveAttribute('href','/?limit=50&topic=topic-11');
+    await page.keyboard.press('Escape');
     await page.getByLabel('当前筛选',{exact:true}).getByRole('link',{name:'移除来源：Source',exact:true}).click();
     await expect(page).not.toHaveURL(/sourceId=/);await trigger.click();await expect(topic).toContainText('11');
     assert.deepEqual(topicQueries.at(-1),{category:'coding',q:'tools',from:'2026-11-01',to:'2026-11-13'});

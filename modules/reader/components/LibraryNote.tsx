@@ -4,8 +4,16 @@ import {OwnerRequestError,ownerRequest} from "../client.ts";
 import type {LibraryMatch,ReaderNote,ReaderState} from "../contracts.ts";
 import {withLibrarySearch} from "../library-navigation.ts";
 import {fullDateTime} from "../../../apps/web/app/lib/format.ts";
+import {searchWords} from "@agidawn/contracts/search";
 
 const NoteMarkdown=lazy(()=>import("./NoteMarkdown.tsx"));
+
+function highlightedNote(text:string,returnSearch:string){
+  const words=searchWords(new URLSearchParams(returnSearch).get("q")??"").sort((a,b)=>b.length-a.length);
+  if(!words.length)return text;
+  const escaped=words.map(word=>word.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"));
+  return text.split(new RegExp("("+escaped.join("|")+")","gi")).map((part,i)=>i%2?<mark key={i}>{part}</mark>:part);
+}
 
 /** Inline expandable whole-article note view for the private library list. */
 export default function LibraryNote({articleId,snippet,updatedAt,returnSearch,hit}:{
@@ -34,7 +42,7 @@ export default function LibraryNote({articleId,snippet,updatedAt,returnSearch,hi
   },[articleId,open,attempt,expireSession]);
 
   return <div className="mt-3 text-sm leading-relaxed">
-    {!open&&<p className="break-words"><span className="font-medium">{hit?'整篇笔记（命中关键词）':'整篇笔记'}：</span>{hit?.snippet??snippet}</p>}
+    {!open&&<p className="break-words"><span className="font-medium">{hit?'整篇笔记（命中关键词）':'整篇笔记'}：</span>{hit?highlightedNote(hit.snippet,returnSearch):snippet}</p>}
     <p className="mt-1 text-ink-3">笔记保存：<time dateTime={updatedAt}>{fullDateTime(updatedAt)}</time></p>
     <details className="mt-1" onToggle={event=>{const shown=event.currentTarget.open;setOpen(shown);if(!shown)setNote(null);}}>
       <summary className="w-fit cursor-pointer py-1 text-sm font-medium text-accent">展开整篇笔记</summary>

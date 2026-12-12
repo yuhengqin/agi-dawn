@@ -4,6 +4,7 @@ import { Link, useNavigate } from "react-router";
 import type { Route } from "./+types/source-new";
 import type { AdminSourceCreated, AdminSourcePreview } from "@agidawn/contracts/admin";
 import { useAdminAction } from "../../features/admin/action";
+import { useSourceConfig } from "../../features/admin/source-config";
 import { bj } from "../../features/admin/format";
 import { KIND_LABEL, MODE_LABEL, TIER_LABEL } from "../../features/admin/labels";
 import { AdminPage, Button, Card, Empty, Field, Input, Select, Textarea } from "../../features/admin/ui";
@@ -25,24 +26,14 @@ export default function NewSource() {
   const { run, pending } = useAdminAction();
   const [form, setForm] = useState({ id: "", name: "", kind: "rss", tier: "T2", participation_mode: "editorial", interval_minutes: SOURCE_DEFAULTS.intervalMinutes, first_party: false, site_fulltext: SOURCE_DEFAULTS.siteFulltext, tags: "" });
   const [configs, setConfigs] = useState<Record<string, string>>({ rss: JSON.stringify(TEMPLATES.rss, null, 2) });
-  const [error, setError] = useState<string | null>(null);
-  const [preview, setPreview] = useState<{ id: string; kind: string; config: string; result: AdminSourcePreview } | null>(null);
+  const configInput = useSourceConfig();
+  const [preview, setPreview] = useState<{ id: string; kind: string; config: string; mode: string; result: AdminSourcePreview } | null>(null);
   const [duplicate, setDuplicate] = useState<{ id: string; kind: string; config: string; result: { id: string; name: string } } | null>(null);
   const config = configs[form.kind] ?? JSON.stringify(TEMPLATES[form.kind] ?? {}, null, 2);
   const matchesCurrent = (entry: { id: string; kind: string; config: string }) =>
     entry.id === form.id && entry.kind === form.kind && entry.config === config;
-  const currentPreview = preview && matchesCurrent(preview) ? preview.result : null;
+  const currentPreview = preview && matchesCurrent(preview) && preview.mode === form.participation_mode ? preview.result : null;
   const currentDuplicate = duplicate && matchesCurrent(duplicate) ? duplicate.result : null;
-
-  const parsed = () => {
-    try {
-      setError(null);
-      return JSON.parse(config) as Record<string, unknown>;
-    } catch (e) {
-      setError(`配置不是合法 JSON：${(e as Error).message}`);
-      return null;
-    }
-  };
 
   return (
     <AdminPage title="新建信源" subtitle="填写来源和采集方式后，可以先预览文章。创建时会检查重复地址。">
@@ -59,7 +50,7 @@ export default function NewSource() {
               <Select
                 value={form.kind}
                 onChange={(e) => {
-                  setForm({ ...form, kind: e.target.value });setError(null);
+                  setForm({ ...form, kind: e.target.value });configInput.clear();
                 }}
               >
                 {Object.entries(KIND_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -96,11 +87,11 @@ export default function NewSource() {
             <Field label="采集配置（JSON）">
               <Textarea className="font-mono !text-[12px]" rows={10} value={config} onChange={(e) => {
                 const value = e.target.value;
-                setError(null);
+                configInput.clear();
                 setConfigs((current) => ({ ...current, [form.kind]: value }));
               }} spellCheck={false} />
             </Field>
-            {error && <div className="mt-1 text-[12.5px] text-hot">{error}</div>}
+            {configInput.notice}
           </div>
           {currentDuplicate && (
             <div className="mt-4 rounded-card bg-amber/10 px-4 py-3 text-[13px] text-ink-2 ring-1 ring-amber/25">
@@ -110,12 +101,14 @@ export default function NewSource() {
           <div className="mt-5 flex justify-end gap-2">
             <Button
               busy={pending === "preview"}
+              disabled={!!pending}
               onClick={async () => {
-                const c = parsed();
+                const c = configInput.parse(config);
                 if (!c) return;
                 const key = { id: form.id, kind: form.kind, config };
-                const r = await run<AdminSourcePreview>("POST", "/api/admin/sources/preview", { id: form.id || "draft", kind: form.kind, config: c }, { label: "preview", revalidate: false });
-                if (r) setPreview({ ...key, result: r });
+                setPreview(null);
+                const r = await run<AdminSourcePreview>("POST", "/api/admin/sources/preview", { id: form.id || "draft", kind: form.kind, config: c, participation_mode: form.participation_mode }, { label: "preview", revalidate: false });
+                if (r) setPreview({ ...key, mode: form.participation_mode, result: r });
               }}
             >
               预览抓取
@@ -123,9 +116,9 @@ export default function NewSource() {
             <Button
               tone="primary"
               busy={pending === "create"}
-              disabled={!form.id || !form.name}
+              disabled={!!pending || !form.id || !form.name}
               onClick={async () => {
-                const c = parsed();
+                const c = configInput.parse(config);
                 if (!c) return;
                 const key = { id: form.id, kind: form.kind, config };
                 const r = await run<AdminSourceCreated>(
@@ -149,7 +142,7 @@ export default function NewSource() {
           ) : currentPreview.items.length ? (
             <ul className="space-y-3">
               {currentPreview.items.map((i) => (
-                <li key={i.url} className="text-[13px]">
+                <li key={i.url} className="text-[13px] [overflow-wrap:anywhere]">
                   <a href={i.url} target="_blank" rel="noreferrer" className="font-medium text-ink hover:text-accent">{i.title}</a>
                   <div className="text-[12px] text-ink-4">{i.publishedAt ? bj(i.publishedAt, true) : "无发布时间"}</div>
                   {i.excerpt && <div className="mt-0.5 line-clamp-2 text-[12.5px] text-ink-3">{i.excerpt}</div>}

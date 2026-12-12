@@ -2,6 +2,7 @@ import {useLayoutEffect,useRef,useState,type ChangeEvent,type FormEvent} from "r
 import {Form,Link,useLoaderData,useLocation,useNavigate,useNavigation,useNavigationType,type LoaderFunctionArgs} from "react-router";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {searchWords} from "@agidawn/contracts/search";
+import {SITE} from "@agidawn/site";
 import {IconCheck,IconChevronDown,IconFilter} from "../../../apps/web/app/components/icons.tsx";
 import {Menu} from "../../../apps/web/app/components/ui/Menu.tsx";
 import {adminGet} from "../../../apps/web/app/lib/admin.server.ts";
@@ -12,6 +13,8 @@ import SavedViews,{describeLibraryQuery} from "../components/SavedViews.tsx";
 import LibraryDates from "../components/LibraryDates.tsx";
 
 export const headers=()=>({"Cache-Control":"no-store"});
+const pageName=(query:Record<string,string>)=>["recorded","true"].includes(query.hasNote??"")&&query.sort==="note-updated"?"私人笔记回顾":"私人书库";
+export const meta=({location}:{location:{search:string}})=>[{title:`${pageName(Object.fromEntries(new URLSearchParams(location.search)))} · ${SITE.name} 后台`}];
 export const shouldRevalidate=()=>true;
 
 function keywordError(value:string) {
@@ -91,7 +94,7 @@ function KeywordSearch({page,onApply}:{
       maxLength={200} enterKeyHint="search" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false}
       placeholder="搜索私人书库" onChange={()=>{if (error) setError("");}}
       aria-invalid={error?true:undefined} aria-describedby={error?"library-keyword-error library-search-help":"library-search-help"}
-      className={control+" aria-invalid:border-hot"}/>
+      className={control+" placeholder:text-ink-4 aria-invalid:border-hot"}/>
     {error&&<p id="library-keyword-error" role="alert" className="mt-2 text-sm text-hot">{error}</p>}
   </Form>;
 }
@@ -189,7 +192,7 @@ export default function LibraryPage() {
   const hasCursor=!!page.query.cursor;
   return <section className="mx-auto max-w-7xl px-5 py-7">
     <div className="flex flex-wrap items-center justify-between gap-x-5">
-      <h1 className="text-2xl font-semibold">{["recorded","true"].includes(page.query.hasNote??"")&&page.query.sort==="note-updated"?"私人笔记回顾":"私人书库"}</h1>
+      <h1 className="text-2xl font-semibold">{pageName(page.query)}</h1>
       <div className="flex flex-wrap gap-x-5">
         <Link to={noteReviewHref(page.query)} className={action}>笔记回顾</Link>
         <Link to="/admin/reader/taxonomy#topics" className={action}>管理主题</Link>

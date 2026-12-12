@@ -37,7 +37,7 @@ export function useReadingPosition(snapshot:SnapshotView,rootRef:RefObject<HTMLD
       }).catch(fail).finally(()=>{running=false;if(pending&&!stopped){if(active)timer=setTimeout(persist,750);else persist();}});
     };
     const capture=()=>{if(!armed||!ready||stopped)return;const point=atPosition(root,ids);if(point){pending=point;clearTimeout(timer);timer=setTimeout(persist,750);}};
-    const navigate=()=>{stopRestore();armed=true;if(active)setOffer(null);};
+    const navigate=()=>{stopRestore();armed=true;if(active)setOffer(current=>current?.previous?current:null);};
     const keydown=(event:KeyboardEvent)=>{if(event.target instanceof Element&&event.target.closest('input,textarea,select,button,a,summary,[contenteditable]'))return;if(['ArrowDown','ArrowUp','PageDown','PageUp','Home','End',' '].includes(event.key))navigate();};
     const pointer=(event:PointerEvent)=>{if(event.target instanceof Element&&event.target.closest('input,textarea,select,button,a,summary,[contenteditable]'))return;navigate();};
     const load=async()=>{

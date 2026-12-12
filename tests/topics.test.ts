@@ -80,18 +80,27 @@ test('topic search counts follow translation revisions and current fulltext perm
     await sql`INSERT INTO reader_metadata_translations(article_id,source_title,source_summary,title,summary,status) VALUES(${id},'Original title','Original summary','可检索标题','中文摘要','translated')`;
     await sql`INSERT INTO reader_translations(article_id,body_revision,source_html,body_html,status,complete) VALUES(${id},${article!.body_revision},${article!.body_html},'<p>人工<em>智能</em> 正文证据</p>','translated',true)
       ON CONFLICT(article_id) DO UPDATE SET body_revision=excluded.body_revision,source_html=excluded.source_html,body_html=excluded.body_html,status=excluded.status,complete=true`;
-    const count=async(q:string)=>{
+    const facet=async(q:string)=>{
       const response=await app.inject('/api/site/topics?'+new URLSearchParams({sourceId:source,q}));assert.equal(response.statusCode,200,response.body);
-      const total=response.json<TopicsResponse>().topics.find(topic=>topic.slug===slug)!.total;
-      assert.equal(total,(await loadReaderList({sourceId:source,q,topic:slug})).total);return total;
+      const topic=response.json<TopicsResponse>().topics.find(topic=>topic.slug===slug)!;
+      const list=await loadReaderList({sourceId:source,q,topic:slug}),first=list.items[0];
+      assert.equal(topic.total,list.total);
+      assert.equal(topic.latest?.title,first?.metadataTranslation?.title??first?.title);
+      return topic;
     };
+    const count=async(q:string)=>(await facet(q)).total;
+    assert.equal((await facet('')).latest?.title,'可检索标题');
     assert.equal(await count('人工智能'),1);assert.equal(await count('可检索标题'),1);
     await sql`UPDATE sources SET site_fulltext=false WHERE id=${source}`;
+    assert.equal((await facet('')).latest?.title,'可检索标题');
     assert.equal(await count('人工智能'),0);assert.equal(await count('可检索标题'),1);
     await sql`UPDATE sources SET site_fulltext=true WHERE id=${source}`;
     await sql`UPDATE articles SET body_revision=body_revision+1 WHERE id=${id}`;
     assert.equal(await count('人工智能'),0);
-    await sql`UPDATE publications SET title='Changed title' WHERE article_id=${id}`;
+    await sql`UPDATE publications SET summary='Changed summary' WHERE article_id=${id}`;
+    assert.equal((await facet('')).latest?.title,'Original title');
+    await sql`UPDATE publications SET title='Changed title',summary='Original summary' WHERE article_id=${id}`;
+    assert.equal((await facet('')).latest?.title,'Changed title');
     assert.equal(await count('可检索标题'),0);
   }finally{installModules(installed);}
 });

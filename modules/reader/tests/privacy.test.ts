@@ -509,6 +509,14 @@ test('private keyword search spans displayed fields and saved notes without expo
   assert.deepEqual(await search('alpha'),[]);assert.deepEqual(await search('beta'),[]);assert.equal((await search('renamed')).length,1);
   assert.equal((await saveNote(1,'Epsilon revised note')).statusCode,200);assert.deepEqual(await search('delta'),[]);assert.equal((await search('epsilon')).length,1);
   assert.equal((await saveNote(2,'')).statusCode,200);assert.deepEqual(await search('epsilon'),[]);
+  const markdown='## 阅读要点\n\n- **标题**与[链接](https://example.org/secret-path)\n- `let x = 1`\n\n'+'前文'.repeat(110)+' **尾部命中**';
+  assert.equal((await saveNote(3,markdown)).statusCode,200);
+  const [review]=await search('尾部命中');
+  assert.match(review.note.snippet,/^阅读要点 标题与链接 let x = 1/);
+  assert.match(review.matches[0].snippet,/尾部命中$/);
+  assert.doesNotMatch(review.note.snippet,/secret-path|##|\*\*/);
+  assert.match((await search('secret-path'))[0].matches[0].snippet,/链接地址/);
+  assert.equal((await app.inject({url:base,headers})).json().note.text,markdown);
   for(const q of ['gamma','delta','Epsilon']){const response=await app.inject('/api/site/articles?'+new URLSearchParams({q}));assert(!response.json().items.some((a:{id:string})=>a.id===articleId));}
   const publicDetail=(await app.inject('/api/site/items/'+articleId)).body;assert(!publicDetail.includes('Gamma bodytail'));assert(!publicDetail.includes('Epsilon revised note'));assert(!publicDetail.includes('matches'));
   assert.equal((await app.inject('/api/admin/reader/library?q=delta')).statusCode,401);

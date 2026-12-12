@@ -1,4 +1,5 @@
 import {useEffect} from "react";
+import {SITE} from "@agidawn/site";
 import {Link,useLoaderData,useLocation,type LoaderFunctionArgs,type ShouldRevalidateFunction} from "react-router";
 import {adminGet} from "../../../apps/web/app/lib/admin.server.ts";
 import {CategoryCatalog,categoryCatalogPath,type Category} from "../components/CategoryCatalog.tsx";
@@ -7,6 +8,7 @@ import {useTaxonomyDraftGuard} from "../components/TaxonomyForms.ts";
 import type {ManagedTopic} from "../contracts.ts";
 
 export const headers=()=>({"Cache-Control":"no-store"});
+export const meta=()=>[{title:`分类与主题 · ${SITE.name} 后台`}];
 // Returning to the top of the page via browser history can clear the hash.
 export const shouldRevalidate:ShouldRevalidateFunction=({currentUrl,nextUrl})=>
   currentUrl.pathname!==nextUrl.pathname||currentUrl.search!==nextUrl.search||currentUrl.hash===nextUrl.hash;

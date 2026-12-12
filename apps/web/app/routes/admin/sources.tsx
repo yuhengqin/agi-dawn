@@ -1,11 +1,11 @@
 import { SITE } from "@agidawn/site";
-import { Form, Link, useNavigate, useSearchParams } from "react-router";
+import { Form, Link, useNavigate } from "react-router";
 import type { Route } from "./+types/sources";
 import type { AdminSources } from "@agidawn/contracts/admin";
 import { adminGet } from "../../lib/admin.server";
 import { num } from "../../features/admin/format";
 import { HEALTH_LABEL, KIND_LABEL, MODE_LABEL } from "../../features/admin/labels";
-import { AdminPage, Badge, ButtonLink, Card, DataTable, Dot, FilterChips, healthTone, Input, Pager, Select, Stat, Time } from "../../features/admin/ui";
+import { AdminPage, Badge, ButtonLink, Card, DataTable, Dot, FilterChips, healthTone, Input, Pager, Select, Stat, Time, useAdminFilters } from "../../features/admin/ui";
 
 
 
@@ -18,7 +18,7 @@ export const meta: Route.MetaFunction = () => [{ title: `信源 · ${SITE.name} 
 
 export default function Sources({ loaderData }: Route.ComponentProps) {
   const { rows, totals, page } = loaderData;
-  const [sp] = useSearchParams();
+  const { sp, formKey, filtering } = useAdminFilters();
   const navigate = useNavigate();
   return (
     <AdminPage
@@ -34,9 +34,9 @@ export default function Sources({ loaderData }: Route.ComponentProps) {
       </div>
       <Card pad={false}>
         <div className="flex flex-col gap-3 border-b border-line p-3 lg:flex-row lg:items-center lg:justify-between">
-          <Form method="get" className="flex w-full max-w-md gap-2" preventScrollReset>
+          <Form key={formKey} method="get" className="flex w-full max-w-md gap-2" preventScrollReset>
             {["kind", "health", "mode"].map((k) => sp.get(k) && <input key={k} type="hidden" name={k} value={sp.get(k)!} />)}
-            <Input name="q" defaultValue={sp.get("q") ?? ""} placeholder="名称、ID 或地址" aria-label="搜索信源" />
+            <Input name="q" disabled={filtering} defaultValue={sp.get("q") ?? ""} placeholder="名称、ID 或地址" aria-label="搜索信源" />
           </Form>
           <div className="flex flex-wrap items-center gap-3">
             <FilterChips param="health" options={[{ value: "", label: "全部" }, { value: "failing", label: "失败" }, { value: "degraded", label: "不稳定" }, { value: "paused", label: "暂停" }]} />

@@ -63,7 +63,7 @@ export default function ChangelogPage() {
           ))}
         </div>
       </AsideCard>
-      <AsideCard title="按月份" className="hidden lg:block">
+      {months.size > 0 && <AsideCard title="按月份" className="hidden lg:block">
         <nav aria-label="按月份" className="-mx-2 -mb-1">
           {[...months.entries()].map(([month, m]) => {
             const [y, mo] = month.split("-").map(Number) as [number, number];
@@ -74,7 +74,7 @@ export default function ChangelogPage() {
             );
           })}
         </nav>
-      </AsideCard>
+      </AsideCard>}
       <AsideCard title="有想法或遇到问题">
         <p className="text-[13px] leading-[1.75] text-ink-3">想要的功能、用着不顺的地方，都可以在反馈页告诉我们。</p>
         <InfoLink viewTransition to="/feedback" className="mt-3 inline-flex items-center gap-1 text-[13px] font-medium text-accent hover:underline">
@@ -92,7 +92,10 @@ export default function ChangelogPage() {
         <h1 data-page-title="" className="text-[24px] font-semibold leading-[1.3] text-ink">更新日志</h1>
         <p className="mt-1.5 text-[13px] text-ink-3">新功能、调整、下线，都写在这里。</p>
       </header>
-      <ChangelogEntries releases={visibleReleases} />
+      {visibleReleases.length ? <ChangelogEntries releases={visibleReleases} /> :
+        <div role="status" className="border-t border-line py-6 text-sm text-ink-3">
+          {data.releases.length ? <>这个类型暂无记录。<button type="button" className="ml-2 text-accent underline" onClick={() => setKind(null)}>查看全部</button></> : "暂无更新记录。"}
+        </div>}
     </ReadingLayout>
     </>
   );

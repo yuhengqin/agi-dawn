@@ -7,8 +7,9 @@ import type {SnapshotView} from '../contracts.ts';
 import {useCurrentSection} from '../../../apps/web/app/lib/motion.ts';
 import {useContainedScroll} from '../../../apps/web/app/components/ui/Page.tsx';
 import {useReadingPosition} from './useReadingPosition.ts';
+import {withLibrarySearch} from '../library-navigation.ts';
 
-export default function SnapshotReading({snapshot}:{snapshot:SnapshotView}){
+export default function SnapshotReading({snapshot,libraryReturnSearch}:{snapshot:SnapshotView;libraryReturnSearch:string}){
   const [message,setMessage]=useState('');
   const root=useRef<HTMLDivElement>(null),mobile=useRef<HTMLDetailsElement>(null),[open,setOpen]=useState(false);
   const [directory,overscroll]=useContainedScroll<HTMLDivElement>();
@@ -27,7 +28,7 @@ export default function SnapshotReading({snapshot}:{snapshot:SnapshotView}){
     <div className="my-5 min-h-11 text-sm" aria-label="继续阅读">
       {reading.loading&&<p className="text-ink-3">正在载入阅读位置…</p>}
       {reading.offer?.position&&<button className="min-h-11 rounded-control border border-line px-4 text-accent" onClick={reading.resume}>继续阅读（{Math.round(reading.offer.position.progress*100)}%）</button>}
-      {reading.offer?.previous&&<p className="text-ink-3">此正文尚无阅读位置。<Link className="text-accent underline" to={'/admin/reader/snapshots/'+reading.offer.previous.snapshotId}>前往之前阅读的正文版本</Link></p>}
+      {reading.offer?.previous&&<p className="text-ink-3">上次阅读的是正文修订 {reading.offer.previous.bodyRevision}。<Link className="text-accent underline" to={withLibrarySearch('/admin/reader/snapshots/'+reading.offer.previous.snapshotId,libraryReturnSearch)}>前往之前阅读的正文版本</Link></p>}
       {reading.error&&<p role="alert" className="text-hot">{reading.error} <button className="min-h-11 text-accent underline" disabled={reading.loading} onClick={reading.reload}>载入阅读位置</button></p>}
       {reading.message&&<p role="status" className="mt-2 text-ink-3">{reading.message}</p>}
     </div>

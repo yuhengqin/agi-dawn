@@ -94,7 +94,7 @@ function ItemReading({item}:{item:ReaderItemDetail&{bodyKey:string|null}}){const
           {languageLabel&&<span className="article-language">{languageLabel}</span>}
           </div>
         </div>
-          <a href={item.links.original} target="_blank" rel="noreferrer" className="article-tool-link article-original-link text-accent">打开原文<IconExternal size={16}/></a>
+          {(html||!statusNotice)&&<a href={item.links.original} target="_blank" rel="noreferrer" className="article-tool-link article-original-link text-accent">打开原文<IconExternal size={16}/></a>}
         </div>
         {item.intro&&<p className="article-intro" data-search-content>{item.intro}</p>}
       </header>

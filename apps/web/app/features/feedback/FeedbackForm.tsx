@@ -148,7 +148,7 @@ export function FeedbackForm({ from = "", visible = true, onClose, onSubmitted }
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submission.current) return;
-    if (draft.content.trim().length < 2) return setState({ kind: "error", message: "请写下反馈内容。" });
+    if (draft.content.trim().length < 2) return setState({ kind: "error", message: "请至少输入 2 个字，首尾空白不计入。" });
     const request = new AbortController();
     submission.current = request;
     flushDraft();
@@ -231,6 +231,7 @@ export function FeedbackForm({ from = "", visible = true, onClose, onSubmitted }
             <div className="relative">
               <textarea
                 id={fieldId + "-content"}
+                aria-describedby={fieldId + "-length"}
                 required
                 rows={onClose ? 5 : 9}
                 maxLength={MAX_TEXT}
@@ -243,6 +244,9 @@ export function FeedbackForm({ from = "", visible = true, onClose, onSubmitted }
                 {draft.content.length} / {MAX_TEXT}
               </span>
             </div>
+            <p id={fieldId + "-length"} aria-live="polite" className="mt-1.5 text-[13px] text-ink-3">
+              至少 2 个字，首尾空白不计入。{draft.content.length > 0 && draft.content.trim().length < 2 && "请再补充一点具体情况。"}
+            </p>
           </div>
 
           <div>
