@@ -43,15 +43,15 @@ ${restart}${stop}
 UMask=0077
 `;
   };
-  const timer=(title:string,time:string)=>`${owner}[Unit]\nDescription=AGI黎明 ${title}\nPartOf=agi-dawn.target\n\n[Timer]\nOnCalendar=*-*-* ${time} Asia/Shanghai\nPersistent=true\n`;
+  const timer=(title:string,calendar:string)=>`${owner}[Unit]\nDescription=AGI黎明 ${title}\nPartOf=agi-dawn.target\n\n[Timer]\nOnCalendar=${calendar} Asia/Shanghai\nPersistent=true\n`;
   const units:Record<string,string>={
     'agi-dawn-api.service':service('API','apps/api/src/main.ts'),
     'agi-dawn-web.service':service('Web','apps/web/server.ts'),
     'agi-dawn-worker.service':service('Worker','apps/worker/src/main.ts',[],'worker'),
     'agi-dawn-backup.service':service('local backup','scripts/backup-reader.ts',['--local-only'],'oneshot'),
     'agi-dawn-observe.service':service('observation','scripts/reader-status.ts',['--write'],'oneshot'),
-    'agi-dawn-backup.timer':timer('daily local backup','04:10:00'),
-    'agi-dawn-observe.timer':timer('daily observation','20:00:00'),
+    'agi-dawn-backup.timer':timer('weekly local backup','Sun *-*-* 04:10:00'),
+    'agi-dawn-observe.timer':timer('daily observation','*-*-* 20:00:00'),
     'agi-dawn.target':`${owner}[Unit]\nDescription=AGI黎明 local reader\nWants=agi-dawn-api.service agi-dawn-web.service agi-dawn-worker.service agi-dawn-backup.timer agi-dawn-observe.timer\n\n[Install]\nWantedBy=default.target\n`,
   };
   // Validate every existing unit before writing any of them.

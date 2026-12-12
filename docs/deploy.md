@@ -155,7 +155,9 @@ node scripts/local-reader.ts stop
 
 2026-10-31采集间隔更新：执行新增迁移 `0107_source_collection_interval_default.sql`，重新构建web并重启API、worker与web；worker启动会清除旧自动调频定时任务及其待执行队列，保留历史执行记录。迁移只调整数据库默认值，不覆盖已有来源；本机11个来源另行更新为720分钟，下一次采集按上次采集完成时间加12小时重新计算，避免仍沿用旧的1小时计划。不删除文章、来源游标或私人阅读数据。失败等待不短于来源间隔；无新文章告警改为1440分钟（24小时）。若私有环境中填写过 `ALERT_QUIET_MINUTES`，也需同步调整该覆盖值。到期检查、正文处理与翻译频率保持。
 
-本地备份timer每天上海时间04:10执行现有 `--local-only`，观察timer每天20:00写本地报告；均不上传、不发消息。可手动运行：
+本机备份定时器每周日上海时间 04:10 执行 `--local-only`，保留最近三组完整备份。两次成功备份之间最多可能积累一周的新记录，漏跑或失败时可能更久。重大数据变更前仍应单独备份。观察定时器每天 20:00 写本地报告。两者均不上传、不发消息。已配置对象存储的 worker 有独立的备份排程，不受本机定时器调整影响。
+
+将旧的每日备份切换到每周时，在已核实归属的运行副本执行 `node scripts/local-reader.ts install`，再执行 `systemctl --user restart agi-dawn-backup.timer` 并用 `systemctl --user list-timers agi-dawn-backup.timer` 核对下次时间。定时器保留错过后补跑的行为。手动备份与观察命令如下。
 
 ```bash
 systemctl --user start agi-dawn-backup.service

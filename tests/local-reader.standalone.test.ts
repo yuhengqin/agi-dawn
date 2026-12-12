@@ -27,6 +27,19 @@ test('generated Linux units are accepted by the installed systemd with a space i
     assert.equal(Number(workerTimeout[1]),Number(composeTimeout[1]));
     assert.ok(Number(workerTimeout[1])*1000>STOP_TIMEOUT_MS);
     await promisify(execFile)('systemd-analyze',['--user','verify',...files]);
+    async function dates(timer:string){
+      const unit=await readFile(path.join(dir,'units',`agi-dawn-${timer}.timer`),'utf8');
+      const calendars=Array.from(unit.matchAll(/^OnCalendar=(.+)$/gm),match=>match[1]);
+      assert.equal(calendars.length,1);
+      assert.match(unit,/^Persistent=true$/m);
+      const {stdout}=await promisify(execFile)('systemd-analyze',[
+        'calendar','--iterations=2','--base-time=2026-12-09 01:00:00 UTC',calendars[0],
+      ],{env:{...process.env,TZ:'UTC',LC_ALL:'C'}});
+      return stdout.match(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC/g);
+    }
+    // Sunday morning in Shanghai falls on Saturday evening in UTC.
+    assert.deepEqual(await dates('backup'),['2026-12-12 20:10:00 UTC','2026-12-19 20:10:00 UTC']);
+    assert.deepEqual(await dates('observe'),['2026-12-09 12:00:00 UTC','2026-12-10 12:00:00 UTC']);
   }finally{await rm(dir,{recursive:true,force:true});}
 });
 test('installation refuses another worktree without modifying any unit',async()=>{

@@ -7,7 +7,7 @@ import type postgres from "postgres";
 import { FIRST_ONLINE_MIGRATION, migrationPlan, type MigrationPlan } from "./migration-safety.ts";
 
 /**
- * The daily backup's pg_dump holds ACCESS SHARE on every table and one snapshot for minutes, so DDL hits
+ * A backup's pg_dump holds ACCESS SHARE on every table and one snapshot for minutes, so DDL hits
  * its lock timeout and a concurrent index build is left invalid. Wait for that dump,
  * up to `waitMs`; other lock holders still fail fast. pg_dump names its connection after itself.
  */
