@@ -317,6 +317,7 @@ export async function collectSource(sourceId: string, opts: { force?: boolean } 
       const x = await fetchXSearch(source, rename);
       candidates = x.candidates;
       paidReceiptIds = x.receiptIds;
+      if (x.coveredAt) nextCursor.lastOkAt = x.coveredAt;
       if (x.lastId && !(nextCursor.lastTweetId && BigInt(String(nextCursor.lastTweetId)) > BigInt(x.lastId))) nextCursor.lastTweetId = x.lastId;
       // A search longer than one run keeps its position for the next runs (shown in the admin).
       if (rename) {
@@ -372,8 +373,7 @@ export async function collectSource(sourceId: string, opts: { force?: boolean } 
     await fillScheduledPublications(sourceId, { current: tx => currentRun(tx, run), queued: queuePublished });
 
     if (firstImport || rename && !nextCursor.initializedAt) nextCursor.initializedAt = new Date().toISOString();
-    // A continued page covers older posts, not the time since the first page.
-    if (!rename?.next) nextCursor.lastOkAt = new Date().toISOString();
+    if (source.kind !== "x_search") nextCursor.lastOkAt = new Date().toISOString();
     const current = await sql.begin(async (tx) => {
       if (!await currentRun(tx, run, true)) return false;
       await recordFetch(tx, sourceId, run.id, { found, created, detail, cursor: nextCursor });
@@ -457,7 +457,8 @@ export async function collectXShard(key: string, sourceIds: string[]): Promise<{
         active++;
         const m = run.source;
         const { newest, ...count } = counts.get(m.id)!;
-        const cursor: Record<string, unknown> = { ...m.cursor, lastTweetId: newest, lastOkAt: new Date().toISOString() };
+        const cursor: Record<string, unknown> = { ...m.cursor, lastTweetId: newest };
+        if (read.coveredAt) cursor.lastOkAt = read.coveredAt;
         if (read.backlog.length) cursor.xBacklog = read.backlog;
         else delete cursor.xBacklog;
         await recordFetch(tx, m.id, run.id, { ...count, detail, cursor });

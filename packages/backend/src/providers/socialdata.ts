@@ -39,6 +39,7 @@ export interface SdTweet {
 export interface SearchResult {
   tweets: SdTweet[];
   nextCursor: string | null;
+  requestedAt: string;
   receiptId: number;
   reused: boolean;
 }
@@ -90,8 +91,9 @@ export async function searchTweets(query: string, opts: { purpose: string; subje
   const type = opts.type ?? "Latest";
   const sp = new URLSearchParams({ query, type });
   if (opts.cursor) sp.set("cursor", opts.cursor);
+  const requestedAt = new Date().toISOString();
   const receipt = await get<{ tweets?: SdTweet[] }>(`/twitter/search?${sp}`,
-    { purpose: opts.purpose, subject: opts.subject, waitForPendingMs: 60_000, identity: { query, type, cursor: opts.cursor ?? null, window: opts.window }, requestSummary: { query, type } },
+    { purpose: opts.purpose, subject: opts.subject, waitForPendingMs: 60_000, identity: { query, type, cursor: opts.cursor ?? null, window: opts.window }, requestSummary: { query, type, requestedAt } },
     {
       // Deeper pages of a search over two dozen accounts can take well over 20 seconds.
       timeoutMs: 60_000,
@@ -102,7 +104,13 @@ export async function searchTweets(query: string, opts: { purpose: string; subje
       },
     });
   const json = receipt.response as { tweets?: SdTweet[]; next_cursor?: string | null };
-  return { tweets: json.tweets ?? [], nextCursor: json.next_cursor ?? null, receiptId: receipt.receiptId, reused: receipt.reused };
+  // A replay can be much later than the original search. Older receipts only prove coverage
+  // from the start of their half-hour window.
+  const started = receipt.requestSummary?.requestedAt;
+  return {
+    tweets: json.tweets ?? [], nextCursor: json.next_cursor ?? null, receiptId: receipt.receiptId, reused: receipt.reused,
+    requestedAt: typeof started === "string" && Number.isFinite(Date.parse(started)) ? started : opts.window,
+  };
 }
 
 /** The provider escapes these three plain-text characters. One pass preserves literal entity text. */

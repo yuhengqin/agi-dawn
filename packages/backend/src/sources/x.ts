@@ -98,6 +98,8 @@ export interface RenameRead { since: string; next?: string }
 
 export interface XRead {
   tweets: SdTweet[];
+  /** Only a first page observes new posts. Continuing an older search preserves its coverage. */
+  coveredAt: string | null;
   /** Paid search pages whose business effects must be committed before their receipts complete. */
   receiptIds: number[];
   lastId: string | null;
@@ -132,6 +134,7 @@ export async function readXSearch(base: string, opts: { lastId: string | null; b
   const receiptIds = new Set<number>();
   const query = lastId ? `${base} since_id:${lastId}` : base;
   let cursor: string | null = opts.rename?.next ?? null;
+  let coveredAt: string | null = null;
   let pages = 0;
   let truncated = false;
   for (;;) {
@@ -150,6 +153,7 @@ export async function readXSearch(base: string, opts: { lastId: string | null; b
       backlog.push({ query, next: cursor });
       break;
     }
+    if (!cursor) coveredAt = res.requestedAt;
     pages += 1;
     receiptIds.add(res.receiptId);
     all.push(...res.tweets);
@@ -193,7 +197,7 @@ export async function readXSearch(base: string, opts: { lastId: string | null; b
   const seen = new Set<string>();
   const tweets = all.filter((t) => !t.retweeted_status && !seen.has(t.id_str) && !!seen.add(t.id_str));
   const maxId = tweets.reduce<string | null>((m, t) => (m === null || BigInt(t.id_str) > BigInt(m) ? t.id_str : m), lastId);
-  return { tweets, receiptIds: [...receiptIds], lastId: maxId, backlog, pages, truncated, backlogPages, dropped };
+  return { tweets, coveredAt, receiptIds: [...receiptIds], lastId: maxId, backlog, pages, truncated, backlogPages, dropped };
 }
 
 /**

@@ -181,6 +181,7 @@ export interface ReceiptResult {
   receiptId: number;
   response: unknown;
   reused: boolean;
+  requestSummary?: Record<string, unknown>;
 }
 
 const PENDING_STALE_MS = 10 * 60 * 1000;
@@ -199,6 +200,7 @@ interface ReceiptRow {
   id: number;
   status: string;
   response: unknown;
+  request: Record<string, unknown>;
   created_at: Date;
   updated_at: Date;
 }
@@ -280,7 +282,7 @@ async function legacyMpReceipt(tx: Db, req: ReceiptRequest, key: string, canAdop
   if (!ids.length) return;
   const [row] = await tx<ReceiptRow[]>`
     SELECT * FROM (
-      SELECT id,status,response,created_at,updated_at FROM receipts WHERE id IN ${tx(ids)} ORDER BY id FOR UPDATE
+      SELECT id,status,response,request,created_at,updated_at FROM receipts WHERE id IN ${tx(ids)} ORDER BY id FOR UPDATE
     ) AS matches
     ORDER BY (status IN ('received','completed')) DESC, (status IN ('pending','unknown')) DESC, id DESC LIMIT 1`;
   if (canAdopt && row) {
@@ -301,7 +303,7 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
     await tx`SELECT pg_advisory_xact_lock(hashtext(${"budget:" + req.service}))`;
     if (req.legacyJinaBody) await adoptJinaBodyReceipt(tx, logicalKey, req.legacyJinaBody);
     let [existing] = await tx<ReceiptRow[]>`
-      SELECT id, status, response, created_at, updated_at FROM receipts WHERE logical_key = ${logicalKey} FOR UPDATE`;
+      SELECT id, status, response, request, created_at, updated_at FROM receipts WHERE logical_key = ${logicalKey} FOR UPDATE`;
     if (req.legacyMpArticle && (!existing || existing.status === "failed")) {
       const legacy = await legacyMpReceipt(tx, req, logicalKey, !existing);
       if (legacy && (!existing || legacy.status !== "failed")) existing = legacy;
@@ -351,14 +353,14 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
     return { kind: "call" as const, id: row!.id, attemptId };
   });
 
-  if (claimed.kind === "reuse") return { receiptId: claimed.row.id, response: claimed.row.response, reused: true };
+  if (claimed.kind === "reuse") return { receiptId: claimed.row.id, response: claimed.row.response, requestSummary: claimed.row.request, reused: true };
   if (claimed.kind === "busy") {
     const deadline = performance.now() + (req.waitForPendingMs ?? 0);
     for (let wait=100; performance.now()<deadline; wait=Math.min(wait*2,1000)) {
       await delay(wait, undefined, {signal: shutdownSignal.signal});
-      const [saved] = await sql<ReceiptRow[]>`SELECT id, status, response FROM receipts WHERE id=${claimed.row.id}`;
+      const [saved] = await sql<ReceiptRow[]>`SELECT id, status, response, request FROM receipts WHERE id=${claimed.row.id}`;
       if (saved?.status === "received" || saved?.status === "completed") {
-        return { receiptId: saved.id, response: saved.response, reused: true };
+        return { receiptId: saved.id, response: saved.response, requestSummary: saved.request, reused: true };
       }
       if (saved?.status === "unknown") throw new ReceiptUnknownError(saved.id, "Paid request outcome is unknown");
       if (saved?.status !== "pending") break;
@@ -413,7 +415,7 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
     // A real answer is the only proof that access is back; it releases a stop without waiting for it.
     await clearStop(tx, providerStopKey(req.service, req.model));
   });
-  return { receiptId, response: outcome.response, reused: false };
+  return { receiptId, response: outcome.response, requestSummary: req.requestSummary, reused: false };
 }
 
 async function startAttempt(tx: Db, receiptId: number, attempt: number, req: ReceiptRequest): Promise<number> {

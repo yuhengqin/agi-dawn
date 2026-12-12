@@ -106,7 +106,7 @@ async function accounts() {
   }
   // Posted after the rename, newer than the newest stored post, by the renamed accounts.
   later.push({ id: tid(10), handle: h("newa") }, { id: tid(11), handle: h("newa") }, { id: tid(12), handle: h("newf") }, { id: tid(13), handle: h("newg") });
-  const source = async (k: Key) => (await sql<{ name: string; config: { query: string }; cursor: { lastTweetId: string } }[]>`
+  const source = async (k: Key) => (await sql<{ name: string; config: { query: string }; cursor: { lastTweetId: string; lastOkAt: string } }[]>`
     SELECT name, config, cursor FROM sources WHERE id = ${id(k)}`)[0]!;
   return { all, id, h, tid, watermark, source, newest: (k: Key) => tid(all[k].posts[0]!.n) };
 }
@@ -185,15 +185,61 @@ test("a single-source run taking over a rename inherits the missed interval and 
   assert.equal((await sql`SELECT 1 FROM articles WHERE source_id=${target}`).length,3);
 });
 
-test("a rename continues across page limits without a queued shard skipping the remainder", async () => {
-  const {id,h,tid}=await accounts();
+for (const minutes of [5, 17, 31]) test(`a shard after a rename replay at +${minutes} min covers posts since the paid first page`, async t => {
+  const start = Math.floor(Date.now() / 1_800_000) * 1_800_000 + 60_000 - minutes * DAY;
+  t.mock.timers.enable({apis:["Date"], now:start});
+  const {id, h, newest} = await accounts();
+  const target = id("renamed"), handle = h("newa");
+  await sql`UPDATE sources SET enabled=false WHERE id<>${target} AND kind='x_search'`;
+  const offset = searches.length;
+  await sql`CREATE FUNCTION fail_rename_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'interrupted first page'; END $$`;
+  await sql`CREATE TRIGGER fail_rename BEFORE INSERT ON articles FOR EACH ROW EXECUTE FUNCTION fail_rename_insert()`;
+  try {
+    const report = await followXRenames({pauseMs:0});
+    assert.equal(report.renamed.find(row => row.sourceId === target)?.status, "failed");
+  } finally {
+    await sql`DROP TRIGGER fail_rename ON articles`;
+    await sql`DROP FUNCTION fail_rename_insert()`;
+  }
+  const [failed] = await sql`SELECT cursor FROM sources WHERE id=${target}`;
+  assert.equal(failed!.cursor.xRename.since, newest("renamed"));
+  const [receipt] = await sql`SELECT status FROM receipts WHERE subject=${"source:"+target} AND purpose='source_fetch'`;
+  assert.equal(receipt?.status, "received");
+  if (minutes === 5) await sql`UPDATE receipts SET request=request-'requestedAt'
+    WHERE subject=${"source:"+target} AND purpose='source_fetch'`;
+  const snowflake = (minute: number) => BigInt(start + minute * 60_000 - 1288834974657) << 22n;
+  t.mock.timers.setTime(start + 4 * 60_000);
+  const post = String(snowflake(4));
+  later.push({id:post, handle});
+  t.mock.timers.setTime(start + minutes * 60_000);
+  const resumed = await collectSource(target);
+  assert.equal(resumed.status, "ok");
+  assert.equal(resumed.created, minutes === 31 ? 3 : 2);
+  assert.equal(searches.length - offset, minutes === 31 ? 2 : 1);
+  assert.equal((await collectXShard("resume-"+minutes,[target])).status, "ok");
+  const boundary = /since_id:(\d+)/.exec(searches.at(-1)!)![1]!;
+  assert.equal((await sql`SELECT 1 FROM articles WHERE identity_key=${"x:"+post} AND source_id=${target}`).length, 1);
+  // The old receipt only identifies the half-hour window, which opened one minute before start.
+  const covered = minutes === 31 ? 31 : minutes === 5 ? -1 : 0;
+  assert.equal(BigInt(boundary), snowflake(covered - 10), searches.at(-1)!);
+});
+
+test("a rename continues across page limits without a queued shard skipping the remainder", async t => {
+  const start = Date.now();
+  t.mock.timers.enable({apis:["Date"], now:start});
+  const {id,h,tid,source}=await accounts();
   const target=id("renamed");
   paging=h("newa").toLowerCase();
   try {
     for(let i=100;i<122;i++)later.push({id:tid(i),handle:h("newa")});
     await followXRenames({pauseMs:0});
     assert.equal((await collectXShard("old-plan",[target])).status,"skipped");
-    for(let i=0;i<2;i++)assert.equal((await collectSource(target)).status,"ok");
+    for(let i=0;i<2;i++) {
+      t.mock.timers.setTime(start + (i+1)*20*60_000);
+      assert.equal((await collectSource(target)).status,"ok");
+      assert.equal(Date.parse((await source("renamed")).cursor.lastOkAt), start);
+    }
     assert.equal((await sql`SELECT 1 FROM articles WHERE source_id=${target}`).length,25);
     assert.equal((await collectXShard("after-replay",[target])).status,"ok");
   } finally {paging=undefined;}

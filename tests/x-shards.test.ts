@@ -58,7 +58,7 @@ process.env.SOCIALDATA_BASE_URL = socialdata.url;
 process.env.SOCIALDATA_API_KEY = "test-key";
 config.allowPrivateNetworkFetch = true;
 
-const cursorOf = async (id: string) => (await sql<{ cursor: { lastTweetId: string } }[]>`SELECT cursor FROM sources WHERE id = ${id}`)[0]!.cursor;
+const cursorOf = async (id: string) => (await sql<{ cursor: { lastTweetId: string; lastOkAt?: string } }[]>`SELECT cursor FROM sources WHERE id = ${id}`)[0]!.cursor;
 
 before(async () => {
   await sql`UPDATE budgets SET per_minute = 1000, per_hour = 10000, per_day = 100000 WHERE service = 'socialdata'`;
@@ -228,8 +228,10 @@ test("a shard storage failure closes all runs without advancing its coverage", a
 });
 
 test("paid search receipts and coverage commit together for single sources and shards", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const start = Math.floor(Date.now() / 1_800_000) * 1_800_000 + 60_000;
+  t.mock.timers.enable({ apis: ["Date"], now: start });
   for (const [i, kind] of ["single", "shard"].entries()) {
+    t.mock.timers.setTime(start + i * 1_800_000);
     const watermark = String(WATERMARK - 30n - BigInt(i));
     const key = `editorial:commit-${T}`;
     const subject = kind === "single" ? `source:${IDS[0]}` : `x-shard:${key}`;
@@ -247,7 +249,10 @@ test("paid search receipts and coverage commit together for single sources and s
     assert.ok(pending.every((r) => r.status === "received" && r.completed_at === null));
     for (const id of ids) assert.equal((await cursorOf(id)).lastTweetId, watermark, `${kind} rolls back its coverage`);
     const hits = socialdata.hits();
+    const beforeReplay = Date.now();
+    t.mock.timers.setTime(beforeReplay + 17 * 60_000);
     assert.equal((await collect()).status, "ok");
+    for (const id of ids) assert.equal(Date.parse((await cursorOf(id)).lastOkAt!), beforeReplay, kind);
     assert.equal(socialdata.hits(), hits, `${kind} reuses the saved pages after a database failure`);
     const completed = await sql`SELECT status, completed_at FROM receipts WHERE subject = ${subject} AND request->>'query' LIKE ${`%since_id:${watermark}`}`;
     assert.ok(completed.every((r) => r.status === "completed" && r.completed_at !== null));
