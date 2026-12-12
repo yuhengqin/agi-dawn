@@ -79,3 +79,41 @@ test('an answer may quote a subset of the figures but cannot swap the units or i
   assert.equal(usable('The rate dropped by 5 percentage points.','费率下降 5%。'),false);
   assert.equal(usable('The dataset has 15 rows.','数据集有 15 万行。'),false);
 });
+
+test('token prices must bind direction, currency, cost and denominator in the same pricing clause',()=>{
+  const check=(quote:string,answer:string)=>checkedAnswer({claims:[{source:1,quote,answer}]},[quote]).claims.length===1;
+  const prices='Input is $3 per million tokens. Output is $9 per thousand tokens.';
+  for(const bad of [
+    '每千输入 token 收费 3 美元。','每百万输出 token 收费 3 美元。','输出每千词元 3 美元。',
+    '每百万输入 token 收费 9 美元。','每百万输入 token 收费 3 美元，输出每百万 token 收费 9 美元。',
+    '每千输入 token 收费 3 美元，每百万输出 token 收费 9 美元。','每千 token 收费 9 美元。',
+    '输入收费 9 美元。','每千输出 token。输入的价格为 3 美元。','输出按每百万 token 计费。',
+    '输入 token 每千收费 3 美元。','输出 token 的价格是每百万 9 美元。',
+    '每千输入 token 收费 3 美元，输出每百万 token 收费 9 美元。','输入每千收费 3 美元。',
+  ])assert.equal(check(prices,bad),false,bad);
+  for(const good of [
+    '输入每百万 token 收费 3 美元。','每 1,000 个输出词元的费用是 $9。',
+    '输出收费 9 美元 / 1K tokens，输入收费 3 美元 / 1M tokens。',
+    '输入 3 美元/百万 token；输出 9 美元/千 token。','每百万输入 token，价格是 3 美元。',
+    '输入 token 每百万收费 3 美元。','输出词元的价格是每千 9 美元。','输入收费 3 美元。',
+  ])assert.ok(check(prices,good),good);
+  for(const [quote,answer] of [
+    ['Input: USD 3.50 / 1M tokens, output: EUR 9 / 1K tokens.','每 100 万输入 token 收费 3.5 美元。'],
+    ['$3 per million input tokens and $9 per thousand output tokens.','输出每千 token 收费 9 美元。'],
+    ['输入每百万词元 3 美元，输出每千词元 9 美元。','Output costs USD 9 per 1000 tokens.'],
+    ['Inputs cost $3 per million tokens. Outputs cost $9 per million tokens.','每百万输出 token 收费 9 美元。'],
+    ['The fee is $3 per million tokens.','每百万 token 收费 3 美元。'],
+    ['每百万输入 token 3 美元，每百万输出 token 9 美元。','每一百万输入词元收取 3 美元。'],
+    ['输出 token 每千 9 美元，输入 token 每百万 3 美元。','Output costs USD 9 per 1000 tokens.'],
+  ] as const)assert.ok(check(quote,answer),quote);
+  for(const [quote,answer] of [
+    ['Input costs $3 per million tokens and output costs $9 per million tokens.','每百万输入词元收费 9 美元。'],
+    ['Input costs $3 per million tokens, output costs €3 per thousand tokens.','每千输出 token 收费 3 美元。'],
+    ['Input and output cost $3 and $9 per million tokens.','每百万输入 token 价格为 3 美元。'],
+    ['Input and output cost $3 and $9 per million tokens.','每百万 token 收费 9 美元。'],
+    ['The fee is $3 per million tokens.','每百万输出 token 价格为 3 美元。'],
+    ['The setup price is $3. Tokens cost $9 per thousand tokens.','每千 token 价格为 3 美元。'],
+    ['Input is $3 per million tokens.','每百万输入和输出 token 均收费 3 美元。'],
+    ['Cached input is $3 per million tokens.','输入每百万 token 价格为 3 美元。'],
+  ] as const)assert.equal(check(quote,answer),false,quote);
+});

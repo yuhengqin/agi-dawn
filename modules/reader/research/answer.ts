@@ -2,7 +2,7 @@ import {z} from 'zod';
 import {sql} from '@agidawn/backend/db';
 import {Conflict} from '@agidawn/backend/audit';
 import type {ResearchAnswer,ResearchHit,ResearchRef} from '../contracts.ts';
-import {quantities} from '../quantities.ts';
+import {quantities,supportsTokenPrices} from '../quantities.ts';
 import {refKey} from '../research-links.ts';
 import {reference,resolveEvidence} from './documents.ts';
 import {generateAnswer,LocalInferenceError} from './local.ts';
@@ -28,6 +28,7 @@ export function checkedAnswer(raw:unknown,passages:string[]):ResearchAnswer{
     if(answer.rates.some(rate=>!quote.rates.includes(rate)))continue;
     if(answer.figures.some(value=>!quote.figures.some(ref=>
       ref.n===value.n&&ref.percent===value.percent&&ref.money===value.money)))continue;
+    if(quote.rates.length&&quote.figures.some(f=>f.money)&&!supportsTokenPrices(item.quote,item.answer))continue;
     claims.push(item);
   }
   return {claims};
