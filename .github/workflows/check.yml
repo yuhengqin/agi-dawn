@@ -79,6 +79,8 @@ jobs:
         run: |
           set -o pipefail
           node --test apps/web/tests/*.test.ts 2>&1 | tee "$RUNNER_TEMP/web-tests.log"
+      - name: Desktop reading screenshots
+        run: npm run test:visual -w @agidawn/web -- --output "$RUNNER_TEMP/visual-regression"
 
       # Each test file runs on its own copy of agidawn_ci (tests/databases.ts), which the run migrates and
       # leaves empty; the smoke check then reads that empty database.
@@ -107,6 +109,7 @@ jobs:
           if-no-files-found: warn
           path: |
             ${{ runner.temp }}/web-test-artifacts/
+            ${{ runner.temp }}/visual-regression/
             ${{ runner.temp }}/web-tests.log
             ${{ runner.temp }}/backend-tests.log
             ${{ runner.temp }}/api.log

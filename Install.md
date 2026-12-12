@@ -101,9 +101,10 @@ npm run test:standalone
 DATABASE_URL=postgres://127.0.0.1:5432/reader_test npm test
 npm run build -w @agidawn/web
 node --test apps/web/tests/*.test.ts
+npm run test:visual -w @agidawn/web
 ```
 
-数据库测试会创建并清理克隆库，测试库名必须以 `_test` 或 `_ci` 结尾。自动测试使用本地假服务，运行前清除继承的真实服务凭据和出站代理，关闭外部推送。完整 Web 测试需要 Playwright Chromium、WebKit 和系统运行库。按改动选择检查，命令与隔离约定见 [AGENTS.md](AGENTS.md#运行与验证)。
+数据库测试会创建并清理克隆库，测试库名必须以 `_test` 或 `_ci` 结尾。自动测试使用本地假服务，运行前清除继承的真实服务凭据和出站代理，关闭外部推送。完整 Web 测试需要 Playwright Chromium、WebKit 和系统运行库。[桌面截图基准](docs/reader/visual-regression.md)以 Linux x64 和锁文件指定的 Chromium 为准。按改动选择检查，命令与隔离约定见 [AGENTS.md](AGENTS.md#运行与验证)。
 
 ### 阅读性能基准
 
