@@ -144,13 +144,33 @@ test('changed costs, percentages and added markup are corrected individually, va
 
 test('factual checks accept translated units and the edited reference corpus while catching specific past mistakes',()=>{
   for(const sample of samples)assert.equal(factualIssue(sample.source,sample.reference),undefined,sample.id);
-  for(const sample of samples.filter(item=>['tab-completion','weight-availability'].includes(item.id)))
+  for(const sample of samples.filter(item=>['model-token-cost','tab-completion','weight-availability'].includes(item.id)))
     assert.ok(factualIssue(sample.source,sample.observed),sample.id);
   assert.equal(factualIssue('USD 1.5 million, 8.2 percent','150 万美元，8.2%'),undefined);
   assert.equal(factualIssue('An increase of 3 percentage points.','增长 3 个百分点。'),undefined);
   assert.ok(factualIssue('Price $200','售价 200 欧元'));
   assert.ok(factualIssue('The price is unchanged.','价格维持在 100 美元。'));
   assert.ok(factualIssue('Limit 400 tokens.','限制 40 个 token。'));
+});
+
+test('model prices keep their billing basis and percentage points remain distinct from percentages',async()=>{
+  const price='Input now costs $3 per million tokens.';
+  assert.match(factualIssue(price,'输入现在每百万令牌成本为 $3')!,/token/);
+  assert.ok(factualIssue(price,'每千个输入 token 费用为 3 美元。'));
+  assert.ok(factualIssue('The rate fell by 5 percentage points.','费率降低了 5%。'));
+  assert.ok(factualIssue('The rate fell by 5%.','费率降低了 5 个百分点。'));
+  assert.equal(factualIssue('Use an access token for authentication.','使用访问令牌完成认证。'),undefined);
+  assert.equal(factualIssue('Each crypto token costs $2.','每个加密代币的价格为 2 美元。'),undefined);
+  assert.equal(factualIssue(price,'每 100 万个输入 token 费用为 3 美元。'),undefined);
+  assert.equal(factualIssue('Pricing is $3 / 1M input tokens.','每百万输入 token 收费 3 美元。'),undefined);
+  let sent=0;
+  const result=await translateHtml('<p>'+price+'</p><p>Retain your access token.</p>',async(parts,retry)=>{
+    if(!sent++)return {t:['每百万代币的费用为 3 美元。','请保留你的访问令牌。'],receiptId:1};
+    assert.deepEqual(parts,[price]);assert.match(retry!.retryReasons[0]!,/token/);
+    return {t:['每百万输入 token 费用为 3 美元。'],receiptId:2};
+  });
+  assert.equal(sent,2);assert.equal(result.complete,true);
+  assert.match(result.html,/每百万输入 token/);assert.match(result.html,/访问令牌/);
 });
 
 test('long articles share a bounded outline, surrounding prose and relevant terminology without protected payloads',async()=>{
