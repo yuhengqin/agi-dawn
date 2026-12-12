@@ -6,7 +6,7 @@ import { config } from "@agidawn/backend/config";
 import { guardedFetch } from "@agidawn/backend/lib/http-fetch";
 import { assertPageContent } from "@agidawn/backend/lib/page-content";
 import { isSignInUrl } from "@agidawn/backend/content/extract";
-import { AuditError, type Detail } from "./content-audit-sample.ts";
+import { AuditError, publisherUrl, type Detail } from "./content-audit-sample.ts";
 import { blocks, compareReference } from "./content-audit-blocks.ts";
 
 const maxBytes = 8 * 1024 * 1024;
@@ -37,8 +37,16 @@ async function localPage(base: string, path: string) {
 
 // Fetch only the selected publication, never a user-supplied target or browser subresources.
 async function publisherPage(url: string) {
-  if (config.allowPrivateNetworkFetch || isSignInUrl(url)) throw new AuditError("原站地址或网络安全配置不适用于公开对照。");
-  const result = await guardedFetch(url, { maxBytes, timeoutMs: 20000, redirectPolicy: "same-origin" });
+  if (config.allowPrivateNetworkFetch) throw new AuditError("网络配置不适用于公开对照。");
+  const result = await guardedFetch(url, {
+    maxBytes, timeoutMs: 20000, redirectPolicy: "same-origin",
+    assertTarget(target) {
+      const address = new URL(target);
+      if (!publisherUrl(target, url) || isSignInUrl(address.origin + decodeURIComponent(address.pathname))) {
+        throw new AuditError("原站地址或跳转不符合公开抽检条件，已停止访问。");
+      }
+    },
+  });
   if (result.status !== 200) throw new AuditError(`原站 HTTP ${result.status}，不重试或绕过访问限制。`);
   if (isSignInUrl(result.url) || !result.headers.get("content-type")?.includes("text/html")) {
     throw new AuditError("原站返回登录页或非 HTML 内容。");

@@ -87,7 +87,7 @@ export function publisherUrl(value: string, listing: string | null) {
   if (!listing || !URL.canParse(listing) || !URL.canParse(value)) return null;
   const url = new URL(value), feed = new URL(listing);
   if (url.protocol !== "https:" || url.origin !== feed.origin || url.port || url.username || url.password
-    || url.search || url.hash || !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(url.hostname)
+    || /[?#]/.test(url.href) || !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(url.hostname)
     || /(?:^|\.)(?:localhost|internal|local|jina\.ai|api\.github\.com)$/.test(url.hostname)) return null;
   return url.href;
 }

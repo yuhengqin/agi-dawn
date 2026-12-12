@@ -82,6 +82,8 @@ export interface GuardedFetchOptions {
   maxRedirects?: number;
   /** Keeps every hop on the original origin when the URL itself may carry credentials (never relaxes the automatic rule). */
   redirectPolicy?: "same-origin";
+  /** Additional caller restrictions on the first URL and each redirect, before resolution or dispatch. */
+  assertTarget?: (url: string) => void;
   /** "egress" by default; see EgressRoute. */
   route?: EgressRoute;
   /**
@@ -141,6 +143,7 @@ export async function guardedFetch(input: string, opts: GuardedFetchOptions = {}
     };
     const check = (target: string) => {
       const destination = new URL(target);
+      opts.assertTarget?.(destination.href);
       const resolver = curlHost(destination) ? async (host: string) => {
         const addresses = await resolve(destination); pinned.set(host, addresses); return addresses;
       } : proxied(destination, route, privateHosts) ? egressResolver() : undefined;

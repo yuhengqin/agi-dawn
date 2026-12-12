@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
+import dns from "node:dns/promises";
+import tls from "node:tls";
+import { createRequire, syncBuiltinESMExports } from "node:module";
+import type { Agent as HttpAgent, Dispatcher, MockPool } from "undici";
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -157,4 +161,53 @@ test("Playwright reads independent offline DOM, ignores controls and hidden vari
   assert.equal(denied.status, "unknown");
   assert.ok("stage" in denied && denied.stage === "publisher-dom");
   assert.deepEqual(requests, ["GET /items/public"]);
+});
+
+test("a live comparison validates each hop before dispatch, including intermediate redirects", async t => {
+  const site = createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(`<a class="article-original-link" href="${url}">Original</a><div class="article-prose">${first}</div>`);
+  });
+  await new Promise<void>(resolve => site.listen(0, "127.0.0.1", resolve));
+  const local = "http://127.0.0.1:" + (site.address() as { port: number }).port;
+  const { Agent, MockAgent } = createRequire(new URL("../packages/backend/package.json", import.meta.url))("undici") as typeof import("undici");
+  const network = new MockAgent();
+  network.disableNetConnect();
+  const origin = network.get<MockPool>("https://example.org");
+  const sent: string[] = [];
+  t.mock.method(tls, "connect", () => { throw new Error("unexpected TLS connection"); });
+  t.mock.method(dns, "lookup", async () => [{ address: "93.184.216.34", family: 4 }]);
+  syncBuiltinESMExports();
+  const real = Agent.prototype.dispatch;
+  t.mock.method(Agent.prototype, "dispatch", function(this: HttpAgent, opts: Dispatcher.DispatchOptions, handler: Dispatcher.DispatchHandler) {
+    if (String(opts.origin) === local) return real.call(this, opts, handler);
+    sent.push(opts.path);
+    return origin.dispatch(opts, handler);
+  });
+  t.after(async () => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    site.close();
+    await network.close();
+  });
+  const detail = { url, original: first, translated: null, storedAt, path: "/items/public" };
+  const compare = () => comparePages(detail, { site: local, live: true });
+  origin.intercept({ path: "/article" }).reply(200, "<article>" + first + "</article>",
+    { headers: { "content-type": "text/html" } }).persist();
+  origin.intercept({ path: "/moved" }).reply(301, "", { headers: { location: "/article" } });
+  origin.intercept({ path: "/post" }).reply(302, "", { headers: { location: "/moved" } });
+  const ok = await compare();
+  assert.equal(ok.status, "no-difference-found", JSON.stringify({ ok, sent }));
+  assert.deepEqual(sent, ["/post", "/moved", "/article"]);
+  for (const target of ["/login?next=/post", "/sign-in", "/lo%67in", "/ordinary?x=1", "/article#part",
+    "https://user:fake@example.org/article", "https://elsewhere.example.org/article", "http://example.org/article"]) {
+    sent.length = 0;
+    origin.intercept({ path: "/post" }).reply(302, "", { headers: { location: target } });
+    origin.intercept({ path: new URL(target, url).pathname + new URL(target, url).search }).reply(302, "", { headers: { location: "/article" } });
+    const result = await compare();
+    assert.deepEqual(sent, ["/post"], target);
+    assert.equal(result.status, "unknown", target);
+    assert.ok("stage" in result && result.stage === "publisher");
+    assert.doesNotMatch(safeJson(result), /next=|x=1|user:fake/);
+  }
 });
