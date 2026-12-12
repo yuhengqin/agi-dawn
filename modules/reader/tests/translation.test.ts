@@ -8,11 +8,11 @@ import {sql,closeDb} from '@agidawn/backend/db';
 import {upsertMaterial} from '@agidawn/backend/content/materials';
 import {publishArticle} from '@agidawn/backend/publication/publish';
 import {installModules} from '@agidawn/backend/modules';
-import {stopBoss} from '@agidawn/backend/jobs/queue';
-import {releaseUnknownReceipt} from '@agidawn/backend/providers/receipts';
+import {recordRun,stopBoss} from '@agidawn/backend/jobs/queue';
+import {paidRequest,releaseUnknownReceipt} from '@agidawn/backend/providers/receipts';
 import {buildApp} from '../../../apps/api/src/app.ts';
 import reader from '../server.ts';
-import {requestTranslation} from '../translation/model.ts';
+import {metadataSystem,requestTranslation} from '../translation/model.ts';
 import {translatePending} from '../translation/index.ts';
 import {translateMetadataPending} from '../translation/metadata.ts';
 
@@ -143,7 +143,10 @@ test('a source revised while the model answers never displays the previous body 
     await upsertMaterial(revised);assert.ok((await detail(articleId)).body?.language !== 'translation');
   }finally{const release=hold;hold=null;release.open(undefined);}
   await active;assert.ok((await detail(articleId)).body?.language !== 'translation');
+  assert.equal((await sql`SELECT status FROM receipts WHERE subject=${'article:'+articleId+'@1'} AND purpose='translate_body'`)[0]?.status,'completed');
   await run();assert.match((await detail(articleId)).body.html,/new price is twenty/);
+  assert.deepEqual(lastInput.context?.outline,['After revision']);
+  assert.doesNotMatch(JSON.stringify(lastInput.context),/Before revision|price is ten/);
 });
 
 test('parallel reading omits mismatched structures and stale translations',async()=>{
@@ -198,6 +201,108 @@ test('pre-context receipts replay without new charges, even after changing the p
   assert.equal(provider.hits(),calls);
   assert.equal((await sql`SELECT status FROM receipts WHERE id=${legacy.receiptId}`)[0]?.status,'completed');
   assert.match((await detail(articleId)).body.html,/中文译文/);
+});
+
+test('an interrupted first generation context and its review replay with no new charge',async()=>{
+  const {articleId}=await upsertMaterial(input('<h2>Prompt caching</h2><p>Keep the context window small.</p>'));
+  const parts=['Prompt caching','Keep the context window small.'];
+  const context={opening:parts[1]!,outline:[parts[0]!],terms:{'context window':'上下文窗口','prompt caching':'提示词缓存'}};
+  process.env.LLM_REVIEW_MODEL='review-fixture';
+  try{
+    const draft=await requestTranslation(articleId,1,parts,undefined,'translate_body',context);
+    const review=await requestTranslation(articleId,1,parts,undefined,'review_body',context,draft.t!);
+    const before=provider.hits();
+    await run();
+    assert.equal(provider.hits(),before);
+    assert.match((await detail(articleId)).body.html,/校对后译文/);
+    const rows=await sql`SELECT status FROM receipts WHERE id IN (${draft.receiptId},${review.receiptId})`;
+    assert.deepEqual(rows.map(row=>row.status),['completed','completed']);
+  }finally{delete process.env.LLM_REVIEW_MODEL;}
+});
+
+test('review gets grounded checks, respects a late withdrawal and reuses both answers after permission returns',async()=>{
+  const previous=process.env.LLM_BASE_URL;
+  const reached=gate(),release=gate();
+  const calls:Array<{model:string;input:{context:{checks?:Array<{kind:string;segment:number;source:string}>}}}>=[];
+  const local=await stub((_hit,req)=>{
+    const {model,messages}=JSON.parse(req.body);
+    calls.push({model,input:JSON.parse(messages[1].content)});
+    const reply=(text:string)=>({choices:[{message:{content:JSON.stringify({t:[text]})}}]});
+    if(model==='review-fixture'){
+      reached.open();
+      return release.promise.then(()=>reply('客户端调用服务器。'));
+    }
+    return reply('服务器调用客户端。');
+  });
+  const {articleId}=await upsertMaterial(input('<p>The client calls the server.</p>'));
+  process.env.LLM_BASE_URL=local.url+'/v1';
+  process.env.LLM_REVIEW_MODEL='review-fixture';
+  const work=run();
+  try{
+    await reached.promise;
+    await sql`UPDATE sources SET site_fulltext=false WHERE id=${source}`;
+    release.open();
+    await work;
+    assert.deepEqual(calls.map(call=>call.model),['translation-fixture','review-fixture']);
+    assert.equal(calls[0]!.input.context.checks,undefined);
+    const [check]=calls[1]!.input.context.checks!;
+    assert.equal(check!.kind,'subject');assert.equal(check!.segment,1);assert.match(check!.source,/client calls the server/);
+    assert.equal((await detail(articleId)).body,null);
+    assert.equal((await sql`SELECT status FROM reader_translations WHERE article_id=${articleId}`)[0]?.status,'pending');
+    await sql`UPDATE sources SET site_fulltext=true WHERE id=${source}`;
+    await run();
+    assert.equal(calls.length,2);
+    assert.match((await detail(articleId)).body.html,/客户端调用服务器/);
+    const [row]=await sql`SELECT request FROM receipts WHERE subject=${'article:'+articleId+'@1'} AND purpose='review_body'`;
+    assert.deepEqual(row!.request.checks,[{kind:'subject',segment:1}]);
+    assert.doesNotMatch(JSON.stringify(row!.request),/client|server|客户端|服务器/);
+  }finally{
+    release.open();await work;
+    process.env.LLM_BASE_URL=previous;delete process.env.LLM_REVIEW_MODEL;
+    await sql`UPDATE sources SET site_fulltext=true WHERE id=${source}`;
+    await local.close();
+  }
+});
+
+test('the regular schedule reports remaining checks by revision without storing prose or paying for review',async()=>{
+  const {articleId}=await upsertMaterial(input('<p>The model does not store prompts.</p>'));
+  await translateMetadataPending();
+  const schedule=reader.schedules?.find(s=>s.name==='reader.translate');assert.ok(schedule);
+  const previous=process.env.LLM_BASE_URL;
+  const local=await stub(()=>({choices:[{message:{content:JSON.stringify({t:['模型会保存提示词。']})}}]}));
+  process.env.LLM_BASE_URL=local.url+'/v1';
+  try{
+    await recordRun(schedule.name,schedule.run);
+    assert.equal(local.hits(),1);
+    const [row]=await sql`SELECT detail FROM job_runs WHERE job='reader.translate' ORDER BY id DESC LIMIT 1`;
+    assert.deepEqual(row!.detail.body.checks,[{articleId,revision:1,total:1,items:[{segment:1,kind:'negation'}]}]);
+    assert.doesNotMatch(JSON.stringify(row!.detail),/prompts|提示词/);
+    const body=(await detail(articleId)).body;
+    assert.equal(body.complete,true);assert.equal(body.checks,undefined);
+  }finally{process.env.LLM_BASE_URL=previous;await local.close();}
+});
+
+test('a failed review leaves the original readable and reuses the paid draft when the reviewer recovers',async()=>{
+  const {articleId}=await upsertMaterial(input('<p>It costs $3.</p>'));
+  const previous=process.env.LLM_BASE_URL;
+  const calls:string[]=[];
+  const local=await stub((hit,req)=>{
+    calls.push(JSON.parse(req.body).model);
+    return {choices:[{message:{content:JSON.stringify({t:[hit===2?'费用为 30 美元。':'费用为 3 美元。']})}}]};
+  });
+  process.env.LLM_BASE_URL=local.url+'/v1';process.env.LLM_REVIEW_MODEL='review-fixture';
+  try{
+    await run();
+    const item=await detail(articleId);
+    assert.equal(item.body.language,'original');assert.match(item.body.html,/It costs \$3/);
+    const rows=await sql`SELECT purpose,status FROM receipts WHERE subject=${'article:'+articleId+'@1'} ORDER BY id`;
+    assert.deepEqual(rows.map(row=>[row.purpose,row.status]),[['translate_body','received'],['review_body','failed']]);
+    await run();
+    assert.deepEqual(calls,['translation-fixture','review-fixture','review-fixture']);
+    assert.match((await detail(articleId)).body.html,/费用为 3 美元/);
+  }finally{
+    process.env.LLM_BASE_URL=previous;delete process.env.LLM_REVIEW_MODEL;await local.close();
+  }
 });
 
 test('the optional independent review uses its own receipt, preserves shielding and observes unresolved bills',async()=>{
@@ -366,6 +471,60 @@ test('metadata respects switches and budgets, replays paid answers and waits on 
   assert.equal((await sql`SELECT attempts FROM reader_metadata_translations WHERE article_id=${articleId}`)[0]!.attempts,0);
   await sql.begin(tx=>releaseUnknownReceipt(tx,Number(receipt.id),'confirmed metadata test release'));
   await runAll();assert.equal(provider.hits(),calls+1);assert.ok((await detail(articleId)).metadataTranslation);
+});
+
+test('metadata uses only public snippet senses and a model change cannot bypass unresolved billing',async()=>{
+  await translateMetadataPending();
+  const {articleId}=await upsertMaterial({...input('<p>Body-only terms and an access token.</p>'),title:'Watermarks in event streams'});
+  await translateMetadataPending();
+  assert.match(JSON.stringify(lastInput),/水位线/);
+  assert.doesNotMatch(JSON.stringify(lastInput),/access token|Body-only|令牌/);
+  const [row]=await sql`UPDATE receipts SET status='unknown' WHERE purpose='translate_metadata' AND subject=${'article:'+articleId+'@0'} RETURNING id`;
+  await sql`UPDATE reader_metadata_translations SET status='pending',title=NULL WHERE article_id=${articleId}`;
+  const before=provider.hits(),previous=process.env.LLM_BASE_URL;
+  const local=await stub(()=>({}));
+  try{
+    process.env.LLM_MODEL='different-model';process.env.LLM_BASE_URL=local.url+'/v1';
+    await translateMetadataPending();
+    assert.equal(local.hits(),0);
+    assert.equal((await sql`SELECT attempts FROM reader_metadata_translations WHERE article_id=${articleId}`)[0]?.attempts,0);
+  }finally{
+    process.env.LLM_MODEL='translation-fixture';process.env.LLM_BASE_URL=previous;await local.close();
+    await sql.begin(tx=>releaseUnknownReceipt(tx,Number(row!.id),'confirmed metadata release'));
+  }
+  await translateMetadataPending();assert.equal(provider.hits(),before+1);
+  await run();
+});
+
+test('metadata with newly added senses reuses an exact pre-glossary receipt',async()=>{
+  const title='Watermarks in photos';
+  const {articleId}=await upsertMaterial({...input(),title,bodyHtml:undefined,bodyText:undefined,bodyStatus:'pending'});
+  const model='translation-fixture';
+  const body={model,messages:[{role:'system',content:metadataSystem},{role:'user',content:JSON.stringify({segments:[title]})}],
+    temperature:0.2,max_tokens:Math.ceil(title.length*1.2)+400,response_format:{type:'json_object'}};
+  const old=await paidRequest({service:'llm',model,purpose:'translate_metadata',subject:'article:'+articleId+'@0',
+    identity:{articleId,bodyRevision:0,base:provider.url+'/v1',body}},
+    async()=>({response:{choices:[{message:{content:JSON.stringify({t:['照片中的水印']})}}]}}));
+  const before=provider.hits();
+  await translateMetadataPending();
+  assert.equal(provider.hits(),before);
+  assert.equal((await detail(articleId)).metadataTranslation.title,'照片中的水印');
+  assert.equal((await sql`SELECT status FROM receipts WHERE id=${old.receiptId}`)[0]?.status,'completed');
+});
+
+test('a title metaphor is checked against its public summary, with no body or extra model call',async()=>{
+  const {articleId}=await upsertMaterial({...input(),title:'The Transposed Organization',excerpt:'A matrix of teams and functions.',
+    bodyHtml:undefined,bodyText:undefined,bodyStatus:'pending'});
+  const previous=process.env.LLM_BASE_URL;
+  const local=await stub(()=>({choices:[{message:{content:JSON.stringify({t:['被颠覆的组织','团队和职能构成的矩阵。']})}}]}));
+  process.env.LLM_BASE_URL=local.url+'/v1';
+  try{
+    const result=await translateMetadataPending();
+    assert.equal(local.hits(),1);
+    const [row]=await sql`SELECT id FROM receipts WHERE subject=${'article:'+articleId+'@0'} AND purpose='translate_metadata'`;
+    assert.deepEqual(result.checks,[{articleId,receiptId:Number(row!.id),field:'title',kind:'term'}]);
+    assert.equal((await detail(articleId)).metadataTranslation.title,'被颠覆的组织');
+  }finally{process.env.LLM_BASE_URL=previous;await local.close();}
 });
 
 test('a metadata backlog still lets a newly collected body translate in the same scheduled run',async()=>{

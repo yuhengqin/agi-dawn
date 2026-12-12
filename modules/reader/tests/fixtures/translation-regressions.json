@@ -1,6 +1,7 @@
 [
   {
     "id": "model-token-cost",
+    "kind": "term",
     "origin": "Anthropic · Harness design for long-running application development，11 月 13 日审校",
     "context": "The author is reporting the time and expense of running an LLM application-development task.",
     "source": "$124 in token costs",
@@ -10,6 +11,7 @@
   },
   {
     "id": "agent-harness",
+    "kind": "term",
     "origin": "Anthropic · Managed Agents，A006-01",
     "context": "The harness invokes Claude and dispatches tool calls. The author is discussing where it can run.",
     "source": "A second issue was that the harness assumed that whatever Claude worked on lived in the container with it.",
@@ -19,6 +21,7 @@
   },
   {
     "id": "tab-completion",
+    "kind": "term",
     "origin": "Geoffrey Huntley · Mirrors，A079-01",
     "context": "An interviewer is watching a candidate write code in an editor.",
     "source": "If they heavily rely upon AI-powered tab completion, they're probably not a good fit.",
@@ -28,6 +31,7 @@
   },
   {
     "id": "omit-sensitive-internals",
+    "kind": "negation",
     "origin": "OpenAI · What makes a great ChatGPT app，A148-01",
     "context": "This advice concerns which information an app should return to the user.",
     "source": "Skip sensitive internals “just in case.”",
@@ -37,6 +41,7 @@
   },
   {
     "id": "matrix-transpose",
+    "kind": "term",
     "origin": "Shrivu Shankar · The Transposed Organization，A183-01",
     "context": "An article title. The author describes an organization as a matrix of teams and functions, then exchanges its rows and columns.",
     "source": "The Transposed Organization",
@@ -46,6 +51,7 @@
   },
   {
     "id": "development-value-and-cost",
+    "kind": "subject",
     "origin": "Geoffrey Huntley，11 月 20 日审校 013 · P15",
     "context": "A developer describes their commercial work on existing projects using Sonnet.",
     "source": "delivering paid for dev worth 100K + for 3K in sonnet tokens in brownfield projects",
@@ -55,6 +61,7 @@
   },
   {
     "id": "output-multiple",
+    "kind": "comparison",
     "origin": "Geoffrey Huntley，11 月 20 日审校 013 · P59",
     "context": "A developer compares how much the team produces using a new approach with its earlier output.",
     "source": "three times the output",
@@ -64,6 +71,7 @@
   },
   {
     "id": "heterogeneous-platform",
+    "kind": "term",
     "origin": "Microsoft · Ignite 2026，11 月 20 日审校 109 · P42",
     "context": "Microsoft is describing a platform it is building with partners.",
     "source": "We are building a heterogeneous platform working across the ecosystem to bring you all the latest innovation.",
@@ -73,6 +81,7 @@
   },
   {
     "id": "weight-availability",
+    "kind": "term",
     "origin": "Microsoft · Ignite 2026，11 月 20 日审校 109 · P21",
     "context": "The platform supports both groups of models mentioned here.",
     "source": "closed and open weight models",
@@ -82,6 +91,7 @@
   },
   {
     "id": "fresh-fuzz-cache",
+    "kind": "term",
     "origin": "Google Developers Blog · Catch Go bugs that fuzzing misses，11 月 13 日补译、11 月 20 日审校 248 · P15",
     "context": "This describes the setup for repeated runs of the same fuzz test.",
     "source": "each with a fresh fuzz cache",

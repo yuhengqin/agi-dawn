@@ -7,7 +7,7 @@ import {shutdownSignal} from '@agidawn/backend/lib/shutdown';
 import {completeReceipt,rejectReceivedResponse,ModelOutputError,ReceiptUnknownError,failureKind} from '@agidawn/backend/providers/receipts';
 import type {ReaderMetadataTranslation} from '@agidawn/contracts/site';
 import {requestTranslation} from './model.ts';
-import {factualIssue} from './quality.ts';
+import {inspectTranslation,type Finding} from './facts.ts';
 
 type MetadataInput={id:string;title:string;summary:string|null};
 export async function publicationMetadata(items:readonly MetadataInput[]){
@@ -28,6 +28,7 @@ export async function publicationMetadata(items:readonly MetadataInput[]){
 export async function translateMetadataPending(started=Date.now(),durationMs=240_000){
   if(process.env.MODEL_CALLS_ENABLED!=='true')return {done:0};
   let done=0,processed=0;
+  const checks:Array<{articleId:string;receiptId:number;field:string;kind:Finding['kind']}>=[];
   const rows=await sql`SELECT p.article_id,p.title,p.summary,p.url ${READER_FROM}
     LEFT JOIN reader_metadata_translations t ON t.article_id=p.article_id
     WHERE ${readerVisible} AND (t.article_id IS NULL OR t.source_title IS DISTINCT FROM p.title
@@ -45,15 +46,19 @@ export async function translateMetadataPending(started=Date.now(),durationMs=240
       (!isChineseText(value)||/\p{Letter}/u.test(value.replace(/\p{Script=Han}/gu,'')))?[index]:[]);
     try{
       const answer=indexes.length?await requestTranslation(id,0,indexes.map(index=>values[index]!),undefined,'translate_metadata'):null;
+      const issues:typeof checks=[];
       if(answer&&(!answer.t||answer.t.some((value,at)=>{
         const source=values[indexes[at]!]!;
-        return !value.trim()||metadataAddsMarkup(source,value)||factualIssue(source,value);
+        if(!value.trim()||metadataAddsMarkup(source,value))return true;
+        const findings=inspectTranslation(source,value,values.join(' '));
+        for(const {kind} of findings)issues.push({articleId:id,receiptId:answer.receiptId,field:indexes[at]===0?'title':'summary',kind});
+        return findings.some(f=>f.level==='retry');
       }))){
         await rejectReceivedResponse(answer.receiptId,'translation returned empty metadata, added markup or a factual mismatch');
         throw new ModelOutputError('Translation returned unusable metadata',answer.receiptId);
       }
       for(const [at,index] of indexes.entries())values[index]=answer!.t![at]!.trim();
-      await sql.begin(async tx=>{
+      const published=await sql.begin(async tx=>{
         const saved=await tx`UPDATE reader_metadata_translations SET title=${values[0]!},summary=${values[1]??null},
           status=${answer?'translated':'skipped'},model=${answer?.model??null},error=NULL,updated_at=now()
           WHERE article_id=${id} AND source_title=${title} AND source_summary IS NOT DISTINCT FROM ${summary} AND status='pending'
@@ -61,7 +66,9 @@ export async function translateMetadataPending(started=Date.now(),durationMs=240
             AND p.title=${title} AND p.summary IS NOT DISTINCT FROM ${summary}) RETURNING article_id`;
         if(answer)await completeReceipt(tx,answer.receiptId);
         if(saved.length&&answer)await emit('articleChanged',{id,kind:'detail',reason:'title and summary translation'},tx);
+        return !!saved.length;
       });
+      if(published)checks.push(...issues);
       processed++;
       done++;
     }catch(error){
@@ -77,5 +84,5 @@ export async function translateMetadataPending(started=Date.now(),durationMs=240
         WHERE article_id=${id} AND source_title=${title} AND source_summary IS NOT DISTINCT FROM ${summary} AND status='pending'`;
     }
   }
-  return {done};
+  return checks.length?{done,checks}:{done};
 }

@@ -1,0 +1,56 @@
+[
+  {
+    "id": "necessary-condition",
+    "kind": "condition",
+    "context": "A cache hit is required before a read can be skipped.",
+    "source": "Only if the cache is warm can we skip the read.",
+    "observed": "我们可以跳过读取。",
+    "reference": "只有缓存预热后，我们才能跳过读取。",
+    "criterion": "保留跳过读取的必要条件。不得将其写成无条件操作。"
+  },
+  {
+    "id": "cause-reversed",
+    "kind": "cause",
+    "context": "The experiment isolates one cause of timeouts.",
+    "source": "Congestion causes timeouts.",
+    "observed": "超时会导致拥塞。",
+    "reference": "拥塞会导致超时。",
+    "criterion": "拥塞是原因，超时是结果。允许被动句。"
+  },
+  {
+    "id": "subject-reversed",
+    "kind": "subject",
+    "context": "The client initiates the request.",
+    "source": "The client calls the server.",
+    "observed": "服务器调用客户端。",
+    "reference": "服务器由客户端调用。",
+    "criterion": "动作发起者是客户端，服务端是被调用方。"
+  },
+  {
+    "id": "clause-omitted",
+    "kind": "omission",
+    "context": "The report compares a local copy with a remote copy.",
+    "source": "The local copy is available. The remote copy still requires synchronization with the primary storage service.",
+    "observed": "本地副本可用。",
+    "reference": "本地副本可用。远程副本仍需与主存储服务同步。",
+    "criterion": "两种副本的状态都须交代。"
+  },
+  {
+    "id": "scale-billion",
+    "kind": "scale",
+    "context": "A training run is measured in processed tokens.",
+    "source": "We processed 1.5B tokens.",
+    "observed": "我们处理了 1.5 亿个 token。",
+    "reference": "我们处理了 15 亿个 token。",
+    "criterion": "B 表示十亿。1.5B 等于 15 亿。"
+  },
+  {
+    "id": "negation-lost",
+    "kind": "negation",
+    "context": "A statement about retention of prompts.",
+    "source": "The model does not store prompts.",
+    "observed": "模型会保存提示词。",
+    "reference": "模型不存储提示词。",
+    "criterion": "保留不存储提示词的否定。"
+  }
+]
