@@ -562,12 +562,14 @@ export function awaitingRelease(receipt: ReturnType<typeof sql> = sql`receipts`)
 
 /**
  * Releases an unknown receipt: marked failed, so the next attempt of its request calls again (who
- * releases and when: operations/recover.ts). Null when the receipt is not, or no longer, unknown.
+ * releases and when: operations/recover.ts). A queued release for an older attempt cannot apply
+ * to a retry that has since lost its answer under the same receipt ID.
  */
-export async function releaseUnknownReceipt(db: Db, id: number, error: string): Promise<{ subject: string | null; purpose: string } | null> {
+export async function releaseUnknownReceipt(db: Db, id: number, error: string, expectedAttempt?: number): Promise<{ subject: string | null; purpose: string } | null> {
   const [released] = await db<{ subject: string | null; purpose: string }[]>`
     UPDATE receipts SET status = 'failed', error = ${error}, updated_at = now()
-    WHERE id = ${id} AND status = 'unknown' AND NOT ${unboundMpRetry()} RETURNING subject, purpose`;
+    WHERE id = ${id} AND status = 'unknown' AND NOT ${unboundMpRetry()}
+      ${expectedAttempt === undefined ? sql`` : sql`AND attempts = ${expectedAttempt}`} RETURNING subject, purpose`;
   if (released) await db`UPDATE receipt_attempts SET status = 'failed', error = ${error} WHERE receipt_id = ${id} AND status = 'unknown'`;
   return released ?? null;
 }

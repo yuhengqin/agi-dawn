@@ -14,9 +14,11 @@ import { AUTO_RELEASE_NOTE, awaitingRelease, markStalePendingReceipts, releaseUn
 const AUTO_RELEASE_AFTER_MS = 30 * 60_000;
 export { AUTO_RELEASE_NOTE };
 
-async function release(id: number, error: string, actor: string, note: string, billed: boolean | null) {
+type Candidate = { id: number; attempts: number };
+
+async function release({id, attempts}: Candidate, error: string, actor: string, note: string, billed: boolean | null) {
   return sql.begin(async (tx) => {
-    const receipt = await releaseUnknownReceipt(tx, id, error);
+    const receipt = await releaseUnknownReceipt(tx, id, error, attempts);
     if (!receipt) return null;
     const requeued = await resumeAfterRelease(receipt, tx);
     await audit(actor, "receipt.release", `receipt:${id}`, note, { status: "unknown" }, { status: "failed", billed, requeued }, { db: tx });
@@ -28,13 +30,14 @@ async function release(id: number, error: string, actor: string, note: string, b
 export async function releaseReceipt(id: number, input: { billed: boolean | null; note: string }, actor: string) {
   if (!input.note?.trim()) throw new Error("note is required");
   if (input.billed !== null && typeof input.billed !== "boolean") throw new Error("billed must be true, false or null");
-  const [row] = await sql<{ status: string; unbound: boolean }[]>`SELECT status, ${unboundMpRetry()} AS unbound FROM receipts WHERE id = ${id}`;
+  const [row] = await sql<(Candidate & { status: string; unbound: boolean })[]>`
+    SELECT id, attempts, status, ${unboundMpRetry()} AS unbound FROM receipts WHERE id = ${id}`;
   if (!row) return null;
   if (row.unbound) throw new Conflict("旧版公众号回执需先核对末次请求的文章归属，仅确认计费不能放行。");
   if (row.status !== "unknown") throw new Conflict("只有结果未知的回执需要人工核对");
   const error = input.billed === null ? `人工放行：计费未知，按授权恢复。${input.note}`
     : `人工核对：${input.billed ? "供应商已计费但结果未取回" : "供应商未计费"}。${input.note}`;
-  return release(id, error, actor, input.note, input.billed);
+  return release(row, error, actor, input.note, input.billed);
 }
 
 /**
@@ -43,8 +46,8 @@ export async function releaseReceipt(id: number, input: { billed: boolean | null
  * Primaries continued by a backup are not awaiting release: that would revive their old request.
  */
 export async function autoReleaseUnknownReceipts(now = Date.now()) {
-  const rows = await sql<{ id: number }[]>`
-    SELECT r.id FROM receipts r
+  const rows = await sql<Candidate[]>`
+    SELECT r.id, r.attempts FROM receipts r
     WHERE ${awaitingRelease(sql`r`)} AND NOT ${unboundMpRetry(sql`r`)}
       AND r.request->>'confirmedArticleId' IS NULL
       AND r.updated_at < ${new Date(now - AUTO_RELEASE_AFTER_MS)}
@@ -53,7 +56,7 @@ export async function autoReleaseUnknownReceipts(now = Date.now()) {
   let released = 0;
   let requeued = 0;
   for (const r of rows) {
-    const done = await release(r.id, AUTO_RELEASE_NOTE, "ops.recover", "结果未知，自动放行一次", null);
+    const done = await release(r, AUTO_RELEASE_NOTE, "ops.recover", "结果未知，自动放行一次", null);
     if (done) released += 1;
     if (done?.requeued) requeued += 1;
   }

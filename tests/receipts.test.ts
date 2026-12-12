@@ -116,6 +116,34 @@ test("a failed newer encoding cannot hide an automatic release on an older recei
   assert.deepEqual(rows.map(r => [r.status, r.attempts]), [["unknown", 2], ["failed", 1]]);
 });
 
+test("a delayed recovery sweep cannot release a second lost attempt after a prompt upgrade", async () => {
+  const old = { service: "recover-" + tag(), purpose: "review_body", model: "same", identity: { v: 2, batch: 1 } };
+  const blocker = { ...old, identity: { v: 2, batch: 0 } };
+  const upgraded = { ...old, identity: { v: 3, batch: 1 }, previousIdentities: [old.identity] };
+  const lost = async () => { throw new Error("connection lost"); };
+  await assert.rejects(paidRequest(blocker, lost), ReceiptUnknownError);
+  await assert.rejects(paidRequest(old, lost), ReceiptUnknownError);
+  await sql`UPDATE receipts SET updated_at=now()-interval '1 hour' WHERE logical_key=${logicalKeyFor(old)}`;
+  const work = await sql.begin(async tx => {
+    // Hold the first row after recovery has selected both attempts. A second sweep can
+    // still release the older request, and the upgrade can retry it before the first resumes.
+    await tx`SELECT id FROM receipts WHERE logical_key=${logicalKeyFor(blocker)} FOR UPDATE`;
+    const sweep = autoReleaseUnknownReceipts(Date.now() + 31 * 60_000);
+    for (let i = 0; i < 500; i++) {
+      const [waiting] = await tx`SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))`;
+      if (waiting) {
+        assert.equal((await autoReleaseUnknownReceipts()).released, 1);
+        await assert.rejects(paidRequest(upgraded, lost), ReceiptUnknownError);
+        return { sweep };
+      }
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    throw new Error("recovery never reached the locked receipt");
+  });
+  assert.equal((await work.sweep).released, 1, "only the blocker is still on its first attempt");
+  await assert.rejects(paidRequest(upgraded, async () => assert.fail("no third purchase")), ReceiptUnknownError);
+});
+
 test("stale recovery waiting on a response transaction preserves its committed answer and attempt", async () => {
   const request = { service: "invariant-recovery-race", purpose: "invariant_test", identity: { race: tag() } };
   const asked = gate();
