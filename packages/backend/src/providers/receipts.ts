@@ -29,9 +29,12 @@ export class ReceiptBusyError extends Error {}
 
 export class ReceiptUnknownError extends Error {
   readonly receiptId: number;
-  constructor(receiptId: number, message: string, options?: ErrorOptions) {
+  /** This invocation actually called the provider, as opposed to finding an unresolved receipt. */
+  readonly attempted: boolean;
+  constructor(receiptId: number, message: string, options?: ErrorOptions & {attempted?: boolean}) {
     super(message, options);
     this.receiptId = receiptId;
+    this.attempted = options?.attempted ?? false;
   }
 }
 
@@ -356,7 +359,7 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
       if (spendingRefused) await stopForRefusal(tx, providerStopKey(req.service, req.model));
     });
     // The first transport failure needs the same durable identity as a later unknown-result retry.
-    if (status === "unknown") throw new ReceiptUnknownError(receiptId, message, { cause: error });
+    if (status === "unknown") throw new ReceiptUnknownError(receiptId, message, { cause: error, attempted: true });
     throw error;
   }
 

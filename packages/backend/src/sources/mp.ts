@@ -9,7 +9,7 @@ import { stripTags } from "../lib/text.ts";
 import { sanitizeBody } from "../content/sanitize.ts";
 import { identityKeyForUrl } from "../lib/url.ts";
 import { dajialaConfigured, mpArticle, mpHistory, type MpArticle } from "../providers/dajiala.ts";
-import { failureKind } from "../providers/receipts.ts";
+import { failureKind, ReceiptUnknownError } from "../providers/receipts.ts";
 
 const MAX_NEW_PER_CHECK = 8;
 /** Posts older than this on the first check of an account are history, not news. */
@@ -19,12 +19,15 @@ const BODY_RETRIES = 3;
 const BODY_RETRY_WINDOW_MS = 3 * 86400_000;
 
 /** The article body, and when it is missing for a reason that may pass (rate limit, server error, lost answer), that reason. */
-async function fetchBody(url: string, sourceId: string, identity: string): Promise<{ body: MpArticle | null; passing: string | null }> {
+async function fetchBody(url: string, sourceId: string, identity: string): Promise<{ body: MpArticle | null; passing: string | null; waiting?: boolean; attempted?: boolean }> {
   try {
     return { body: await mpArticle(url, { subject: sourceId, identity }), passing: null };
   } catch (error) {
     const kind = failureKind(error);
-    if (kind === "budget" || kind === "busy" || kind === "unknown") throw error;
+    if (kind === "budget") throw error;
+    if (kind === "busy" || kind === "unknown") {
+      return {body:null, passing:kind, waiting:true, attempted:error instanceof ReceiptUnknownError && error.attempted};
+    }
     return { body: null, passing: kind === "refused" ? null : String(error instanceof Error ? error.message : error).slice(0, 200) };
   }
 }
@@ -58,9 +61,10 @@ export async function checkMpAccount(sourceId: string, reason: "schedule" | "man
         : [];
       const retryBody = !!known?.retry && known.body_status === "none" && known.retry.attempts < BODY_RETRIES && Date.now() - known.discovered_at.getTime() < BODY_RETRY_WINDOW_MS;
       if (known && !retryBody) continue;
-      fetched += 1;
-      // Without a body the post is listed anyway; analysis works from title and digest.
-      const { body, passing } = await fetchBody(p.url, sourceId, p.sn ?? p.url);
+      // A missing answer belongs to this post. Keep its listing and let the other posts proceed.
+      const { body, passing, waiting, attempted } = await fetchBody(p.url, sourceId, p.sn ?? p.url);
+      if (!waiting || attempted) fetched += 1;
+      if (known && waiting) continue;
       if (known && !body?.content) {
         const retry = passing ? sql`jsonb_set(raw, '{dajiala,bodyRetry}', ${sql.json({ attempts: known.retry!.attempts + 1, error: passing })})` : sql`raw #- '{dajiala,bodyRetry}'`;
         if (!await storeCurrent(run, async tx => {
@@ -88,7 +92,7 @@ export async function checkMpAccount(sourceId: string, reason: "schedule" | "man
           raw: {
             dajiala: {
               position: p.position, sn: p.sn ?? null, original: p.original ?? null, itemShowType: p.item_show_type ?? null, cover: p.cover_url ?? null,
-              ...(passing ? { bodyRetry: { attempts: 1, error: passing } } : {}),
+              ...(passing ? { bodyRetry: { attempts: waiting ? 0 : 1, error: passing } } : {}),
             },
           },
         }, tx);

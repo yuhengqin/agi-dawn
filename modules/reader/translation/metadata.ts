@@ -4,7 +4,7 @@ import {READER_FROM,readerVisible} from '@agidawn/backend/publication/access';
 import {isChineseText} from '@agidawn/backend/lib/text';
 import {cleanSummary,metadataAddsMarkup,plainMetadata} from '@agidawn/backend/content/snippets';
 import {shutdownSignal} from '@agidawn/backend/lib/shutdown';
-import {completeReceipt,rejectReceivedResponse,ModelOutputError,failureKind} from '@agidawn/backend/providers/receipts';
+import {completeReceipt,rejectReceivedResponse,ModelOutputError,ReceiptUnknownError,failureKind} from '@agidawn/backend/providers/receipts';
 import type {ReaderMetadataTranslation} from '@agidawn/contracts/site';
 import {requestTranslation} from './model.ts';
 
@@ -62,8 +62,11 @@ export async function translateMetadataPending(started=Date.now(),durationMs=240
       done++;
     }catch(error){
       const kind=failureKind(error);
-      if(shutdownSignal.signal.aborted||['off','budget','busy','outage'].includes(kind))break;
-      if(kind==='unknown')continue;
+      if(shutdownSignal.signal.aborted||['off','budget','outage'].includes(kind))break;
+      if(kind==='busy'||kind==='unknown'){
+        if(error instanceof ReceiptUnknownError && error.attempted)processed++;
+        continue;
+      }
       processed++;
       await sql`UPDATE reader_metadata_translations SET attempts=attempts+1,status=CASE WHEN attempts+1>=3 THEN 'failed' ELSE 'pending' END,
         error=${(error instanceof Error?error.message:String(error)).slice(0,300)},updated_at=now()

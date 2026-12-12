@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {after,before,test} from 'node:test';
 import {createServer} from 'node:http';
 import {config} from '@agidawn/backend/config';
-import {stub,gate,tag} from '../../../tests/setup.ts';
+import {stub,gate,tag,disconnect} from '../../../tests/setup.ts';
 import {sql,closeDb} from '@agidawn/backend/db';
 import {upsertMaterial} from '@agidawn/backend/content/materials';
 import {publishArticle} from '@agidawn/backend/publication/publish';
@@ -299,6 +299,27 @@ test("thirty waiting metadata receipts leave capacity for the next eligible arti
     await translateMetadataPending();
     assert.equal(provider.hits(), calls+1);
   } finally { await sql`DELETE FROM articles WHERE id IN ${sql(ids)}`; }
+});
+
+test("newly lost metadata responses count towards the batch cap but waiting receipts do not", async () => {
+  const lost = await stub(() => disconnect);
+  const ids: string[] = [];
+  try {
+    process.env.LLM_BASE_URL=lost.url+"/v1";
+    for (let i=0; i<35; i++) ids.push((await upsertMaterial({...input(), title:"Disconnect "+i,
+      bodyHtml:undefined,bodyText:undefined,bodyStatus:"pending"})).articleId);
+    await translateMetadataPending();
+    assert.equal(lost.hits(),30);
+    await translateMetadataPending();
+    assert.equal(lost.hits(),35);
+    const waiting=await sql`SELECT 1 FROM reader_metadata_translations WHERE article_id IN ${sql(ids)}
+      AND status='pending' AND attempts=0`;
+    assert.equal(waiting.length,35);
+  } finally {
+    process.env.LLM_BASE_URL=provider.url+"/v1";
+    await lost.close();
+    if(ids.length) await sql`DELETE FROM articles WHERE id IN ${sql(ids)}`;
+  }
 });
 
 test('a round attempts at most thirty metadata articles even when all paid answers are invalid',async()=>{

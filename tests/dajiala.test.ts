@@ -1,7 +1,7 @@
 // WeChat accounts through Dajiala: a body that failed for a passing reason is fetched again on the
 // next check and the article goes back to analysis; a body already stored is not bought again; the key
 // the requests carry in their query never follows a redirect to another origin.
-import { gate, Reply, stub, tag } from "./setup.ts";
+import { gate, Reply, stub, tag, disconnect } from "./setup.ts";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { after, before, test } from "node:test";
@@ -85,6 +85,34 @@ test("a paused account cannot receive a body or retry flag from its old schedule
   } finally {
     release.open(); process.env.DAJIALA_BASE_URL = dajiala.url; await provider.close();
   }
+});
+
+test("one lost body preserves its listing and leaves the rest of the account usable", async () => {
+  const id="lost-"+tag();
+  await sql`INSERT INTO sources(id,name,kind,config) VALUES(${id},'lost','mp_account',${sql.json({ghid:id})})`;
+  const posts=["First","Second"].map((title,i)=>({title,position:i+1,url:MP_URL+"-"+title,
+    sn:id+title,digest:"Summary "+i,post_time:Math.floor(Date.now()/1000)-300-i}));
+  let lost=0, received=0;
+  const provider=await stub((_hit,req)=>{
+    if(req.url.includes("post_history"))return {code:0,data:posts,remain_money:100};
+    if(new URL(req.url,"http://localhost").searchParams.get("url")===posts[0]!.url){lost++;return disconnect;}
+    received++;return {code:0,title:"Second",content:"<p>Available body</p>"};
+  });
+  process.env.DAJIALA_BASE_URL=provider.url;
+  try {
+    for(let round=0;round<2;round++){
+      const result=await checkMpAccount(id,"manual");
+      assert.equal(result.status,"ok");
+      const rows=await sql`SELECT title,excerpt,body_status,raw->'dajiala'->'bodyRetry' AS retry
+        FROM articles WHERE source_id=${id} ORDER BY title`;
+      assert.equal(rows.length,2);
+      assert.equal(rows[0]!.excerpt,"Summary 0");
+      assert.equal(rows[0]!.body_status,"none");
+      assert.equal(rows[0]!.retry.attempts,0);
+      assert.equal(rows[1]!.body_status,"ok");
+      assert.equal(lost,1);assert.equal(received,1);
+    }
+  } finally { process.env.DAJIALA_BASE_URL=dajiala.url;await provider.close(); }
 });
 
 test("overlapping account checks share a pending paid body without spending the last retry", async () => {

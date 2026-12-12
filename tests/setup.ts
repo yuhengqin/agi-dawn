@@ -52,6 +52,9 @@ if (isMainThread) {
   }
 }
 
+/** Close the connection after receiving the full request, without sending a response. */
+export const disconnect = Symbol('disconnect');
+
 /**
  * A local HTTP stub standing in for a paid provider; `answer` builds every response from the request
  * (it may wait, to hold a request open while a test changes something).
@@ -64,6 +67,7 @@ export async function stub(answer: (hit: number, req: { url: string; body: strin
     req.on("end", async () => {
       hits += 1;
       const out = await answer(hits, { url: req.url ?? "/", body: Buffer.concat(chunks).toString("utf8") });
+      if (out === disconnect) { res.destroy(); return; }
       const reply = out instanceof Reply ? out : { status: 200, json: out };
       res.writeHead(reply.status, { "content-type": "application/json" });
       res.end(JSON.stringify(reply.json));
