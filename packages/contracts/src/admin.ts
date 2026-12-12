@@ -138,6 +138,7 @@ export interface AdminContentRow {
   source: string;
   discovered_at: Timestamp;
   processing_state: string;
+  body_status: string;
   visibility: string | null;
 }
 

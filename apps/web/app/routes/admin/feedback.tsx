@@ -3,9 +3,9 @@ import { useCallback, useEffect, useState } from "react";
 import { Form, Link, useLocation } from "react-router";
 import type { Route } from "./+types/feedback";
 import type { AdminFeedback, AdminFeedbackRow } from "@agidawn/contracts/admin";
-import { adminGet } from "../../lib/admin.server";
+import { adminRead } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
-import { useAdminDraft, useAdminRecord } from "../../features/admin/draft";
+import { AdminRecord, useDraftGuard, useAdminDraft, useAdminRecord } from "../../features/admin/draft";
 import { bj } from "../../features/admin/format";
 import { FEEDBACK_STATUS } from "../../features/admin/labels";
 import { AdminPage, Badge, Button, Card, Empty, FilterChips, Input, Pager, ReasonDialog, Select, Textarea, Time, useAdminFilters } from "../../features/admin/ui";
@@ -13,7 +13,7 @@ import { AdminPage, Badge, Button, Card, Empty, FilterChips, Input, Pager, Reaso
 
 
 export async function loader({ request }: Route.LoaderArgs) {
-  return adminGet<AdminFeedback>(request, `/api/admin/feedback${new URL(request.url).search}`);
+  return adminRead<AdminFeedback>(request, `/api/admin/feedback${new URL(request.url).search}`);
 }
 
 export const meta: Route.MetaFunction = () => [{ title: `反馈 · ${SITE.name} 后台` }];
@@ -86,15 +86,18 @@ function FeedbackCard({ row, baseline, track, reload }: {
       {notice}
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
         <span className="text-sm text-ink-3" role="status">{dirty && "处理结果未保存"}</span>
+        <details>
+          <summary className="cursor-pointer py-1 text-sm text-ink-3">更多操作</summary>
         <fieldset disabled={busy} className="flex min-w-0 flex-wrap gap-1.5">
           <Button tone="ghost" onClick={event => { event.currentTarget.focus({ preventScroll: true }); setDialog(f.banned ? null : "ban"); }} disabled={f.banned} title="拒绝这个来源的后续反馈">封禁来源</Button>
           {f.email && <Button tone="ghost" onClick={event => { event.currentTarget.focus({ preventScroll: true }); setDialog("email-ban"); }} disabled={f.email_banned} title="拒绝填写这个邮箱的反馈，48 小时后自动解除">临时封禁邮箱</Button>}
           <Button tone="ghost" onClick={event => { event.currentTarget.focus({ preventScroll: true }); setDialog("erase"); }} title="按隐私说明删除提交者的资料">删除资料</Button>
         </fieldset>
+        </details>
       </div>
       <ReasonDialog
         open={dialog === "ban"}
-        title="封禁这个反馈来源"
+        title={`封禁反馈 #${f.id} 的来源`}
         description={`同一来源之后提交反馈会被拒绝。来源标识不可还原成 IP。${ADMIN.banNote ?? ""}`}
         danger
         confirmLabel="封禁"
@@ -103,7 +106,7 @@ function FeedbackCard({ row, baseline, track, reload }: {
       />
       <ReasonDialog
         open={dialog === "email-ban"}
-        title="临时封禁这个反馈邮箱"
+        title={`临时封禁反馈 #${f.id} 的邮箱 ${f.email}`}
         description="填写这个邮箱的反馈将暂停 48 小时，换网络或浏览器也生效。邮箱未经验证，请只在确认持续滥用后使用；不会连带封禁其他邮箱或访问网页。"
         danger
         confirmLabel="封禁 48 小时"
@@ -112,8 +115,8 @@ function FeedbackCard({ row, baseline, track, reload }: {
       />
       <ReasonDialog
         open={dialog === "erase"}
-        title="删除提交者资料"
-        description="删除正文、邮箱、页面地址和截图，只保留处理记录。不可恢复。"
+        title={`删除反馈 #${f.id} 的提交者资料`}
+        description={`“${f.content.slice(0,80)}” 的正文、邮箱、页面地址和截图将永久删除，只保留处理记录。`}
         danger
         confirmLabel="删除"
         onClose={() => setDialog(null)}
@@ -124,13 +127,18 @@ function FeedbackCard({ row, baseline, track, reload }: {
 }
 
 export default function FeedbackAdmin({ loaderData }: Route.ComponentProps) {
+  return <AdminRecord value={loaderData}>{record => <Editor loaderData={record} />}</AdminRecord>;
+}
+
+function Editor({ loaderData }: {loaderData: AdminFeedback}) {
   const {record, reload} = useAdminRecord(loaderData, "/api/admin/feedback" + useLocation().search);
   const { rows, counts, bans, page } = record;
-  const { sp, formKey, filtering } = useAdminFilters();
+  const { sp, formKey, filtering, search, setSearch } = useAdminFilters();
   const { run } = useAdminAction();
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
   // Keep editors mounted across revalidation or filter changes, without retaining submitted personal details.
   const [pinned, setPinned] = useState<Baseline[]>([]);
+  useDraftGuard(pinned.length > 0);
   const track = useCallback(({ id, status, note, updated_at }: Baseline, dirty: boolean) => {
     setPinned(current => {
       const existing = current.find(item => item.id === id);
@@ -144,13 +152,14 @@ export default function FeedbackAdmin({ loaderData }: Route.ComponentProps) {
   return (
     <AdminPage title="反馈" subtitle={ADMIN.feedbackNote}>
       <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <FilterChips
+        <FilterChips search={search}
           param="status"
           options={[{ value: "", label: "全部", count: total }, ...Object.entries(FEEDBACK_STATUS).map(([k, v]) => ({ value: k, label: v, count: counts[k] ?? 0 }))]}
         />
-        <Form key={formKey} method="get" className="w-full max-w-xs">
+        <Form key={formKey} method="get" className="flex w-full max-w-xs gap-2">
           {sp.get("status") && <input type="hidden" name="status" value={sp.get("status")!} />}
-          <Input name="q" disabled={filtering} defaultValue={sp.get("q") ?? ""} placeholder="搜索内容、邮箱、页面" aria-label="搜索反馈" />
+          <Input name="q" disabled={filtering} defaultValue={sp.get("q") ?? ""} onChange={event => setSearch(event.target.value)} placeholder="搜索内容、邮箱、页面" aria-label="搜索反馈" />
+          <Button type="submit" tone="primary" busy={filtering}>搜索</Button>
         </Form>
       </div>
       <div className="space-y-3">

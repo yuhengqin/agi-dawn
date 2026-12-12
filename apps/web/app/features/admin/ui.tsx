@@ -7,8 +7,8 @@ import { ago, bj } from "./format";
 
 export function AdminPage({ title, subtitle, actions, children }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode }) {
   return (
-    <div className="mx-auto w-full max-w-[1320px] px-4 pb-24 pt-6 sm:px-6 lg:px-8 lg:pt-8">
-      <header className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+    <div className="mx-auto w-full max-w-[1320px] px-4 pb-20 pt-5 sm:px-6 lg:px-8 [overflow-wrap:anywhere]">
+      <header className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
           <h1 className="text-[22px] font-semibold tracking-tight text-ink sm:text-[24px]">{title}</h1>
           {subtitle && <p className="mt-1 text-[13.5px] leading-relaxed text-ink-3">{subtitle}</p>}
@@ -215,17 +215,23 @@ export function useAdminFilters() {
   const [sp] = useSearchParams();
   const location = useLocation();
   const navigation = useNavigation();
-  return { sp, formKey: location.key, filtering: navigation.location?.pathname === location.pathname };
+  const [typed, setTyped] = useState<{key:string; value:string}>();
+  const search = typed?.key === location.key ? typed.value : sp.get("q") ?? "";
+  return { sp, search, setSearch: (value:string) => setTyped({key:location.key,value}), formKey: location.key, filtering: navigation.location?.pathname === location.pathname };
 }
 
 /** Link-based filter chips bound to one query parameter. */
-export function FilterChips({ param, options }: { param: string; options: Array<{ value: string; label: ReactNode; count?: number }> }) {
+export function FilterChips({ param, options, search }: { search?: string; param: string; options: Array<{ value: string; label: ReactNode; count?: number }> }) {
   const [sp] = useSearchParams();
   const current = sp.get(param) ?? "";
   return (
     <div className="flex flex-wrap gap-1.5">
       {options.map((o) => {
         const next = new URLSearchParams(sp);
+        if (search !== undefined) {
+          if (search.trim()) next.set("q",search.trim());
+          else next.delete("q");
+        }
         if (o.value) next.set(param, o.value);
         else next.delete(param);
         next.delete("page");
@@ -234,6 +240,7 @@ export function FilterChips({ param, options }: { param: string; options: Array<
           <Link
             key={o.value || "all"}
             to={`?${next}`}
+            aria-current={active ? "true" : undefined}
             preventScrollReset
             className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12.5px] transition-colors ${active ? "bg-ink text-bg" : "bg-surface text-ink-2 ring-1 ring-line hover:bg-bg-sunk"}`}
           >
@@ -285,6 +292,7 @@ export function ReasonDialog({
   confirmLabel = "确认",
   danger,
   requireReason = true,
+  showReason = true,
   retainFailedReason = false,
   confirmDisabled = false,
   children,
@@ -299,6 +307,7 @@ export function ReasonDialog({
   confirmLabel?: string;
   danger?: boolean;
   requireReason?: boolean;
+  showReason?: boolean;
   retainFailedReason?: boolean;
   confirmDisabled?: boolean;
   children?: ReactNode;
@@ -338,14 +347,18 @@ export function ReasonDialog({
           <Dialog.Content asChild
             aria-describedby={description ? descriptionId : undefined}
             onOpenAutoFocus={event => {
-              event.preventDefault();
+              if (showReason) event.preventDefault();
               // Invokers focus themselves before opening, including on WebKit mouse clicks.
               opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
               ref.current?.focus({ preventScroll: true });
             }}
             onCloseAutoFocus={event => {
               event.preventDefault();
-              if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
+              const button = opener.current;
+              if (button?.isConnected) {
+                const target = button.matches(":disabled") ? button.closest("tr")?.querySelector<HTMLInputElement>("input:enabled") : button;
+                target?.focus({ preventScroll: true });
+              }
             }}
           >
             <form
@@ -361,11 +374,11 @@ export function ReasonDialog({
               <Dialog.Title className="text-[16px] font-semibold text-ink">{title}</Dialog.Title>
               {description && <Dialog.Description asChild id={descriptionId}><div className="mt-1.5 text-[13px] leading-relaxed text-ink-3 [overflow-wrap:anywhere]">{description}</div></Dialog.Description>}
               {children && <div className="mt-4 space-y-3">{children}</div>}
-              <div className="mt-4">
+              {showReason && <div className="mt-4">
                 <Field label={requireReason ? "原因（写进审计记录）" : "备注（可选）"}>
                   <Textarea ref={ref} readOnly={busy} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={requireReason ? "为什么做这个改动" : ""} rows={2} />
                 </Field>
-              </div>
+              </div>}
               <div className="mt-5 flex justify-end gap-2">
                 <Button tone="ghost" disabled={busy} onClick={onClose}>取消</Button>
                 <Button type="submit" tone={danger ? "danger" : "primary"} busy={busy} disabled={confirmDisabled || (requireReason && !reason.trim())}>

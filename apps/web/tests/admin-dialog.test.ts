@@ -47,6 +47,63 @@ test("each receipt needs a fresh billing choice and reason, including after canc
   }finally{await browser.close();await web.stop();}
 });
 
+test("five admin editors protect departure, recover failed filters and forget drafts on expiry",async()=>{
+  let fail=false,expired=false;
+  const web=await startWebServer(fakeApi(async(url,res,req)=>{
+    const path=url.pathname;
+    if(expired&&path==="/api/admin/me"){res.statusCode=401;return {};}
+    if(path==="/api/admin/content/art")return {article:{id:"art",title:"原题",source_id:"demo",body_issues:[]}};
+    if(path==="/api/admin/sources/demo")return {source:{id:"demo",name:"示例",kind:"rss",tags:[],tier:"T2",participation_mode:"editorial",
+      interval_minutes:15,config:{feedUrl:"https://example.org/rss"},updated_at:stamp},items:[],runs:[],history:[],stats:{total:0,last7d:0}};
+    if(path==="/api/admin/feedback"){
+      if(fail){res.statusCode=503;return {};}
+      return {rows:[{id:1,created_at:stamp,updated_at:stamp,status:"new",content:"反馈正文"}],counts:{new:1},bans:[],page:1};
+    }
+    if(path==="/api/admin/settings")return {contact:{},budgets:[{service:"test",per_minute:1,per_hour:2,per_day:3,updated_at:stamp}]};
+    if(path==="/api/admin/audit")return {rows:[],page:1};
+    if(path==="/api/admin/sources"&&req.method==="POST")return {created:true,source:{id:"demo"}};
+    return owner(url);
+  }));
+  const browser=await chromium.launch();
+  try{
+    for(const [path,label,value] of [["content/art","标题","编辑标题"],["sources/new","名称","新来源"],["sources/demo","名称","草稿名称"],["settings","test 每分钟","15"],["feedback","处理备注","处理草稿"]] as const){
+      const page=await browser.newPage();
+      await visit(page,web.origin+"/admin/"+path);
+      const field=page.getByLabel(label,{exact:true});
+      await field.fill(value);
+      await expect.poll(()=>page.evaluate(()=>!window.dispatchEvent(new Event("beforeunload",{cancelable:true})))).toBe(true);
+      const dismissed=page.waitForEvent("dialog").then(async d=>{assert.equal(d.type(),"confirm");await d.dismiss();});
+      await page.getByRole("link",{name:"审计记录"}).click();await dismissed;
+      await expect(field).toHaveValue(value);
+      if(path==="sources/new"){
+        await page.getByLabel("ID",{exact:false}).first().fill("demo");
+        await page.getByLabel("RSS 订阅地址").fill("https://example.org/rss");
+        await page.getByRole("button",{name:"创建",exact:true}).click();
+        await page.getByRole("button",{name:"确认创建"}).click();
+        await expect(page).toHaveURL(/sources\/demo$/);
+        await expect.poll(()=>page.evaluate(()=>window.dispatchEvent(new Event("beforeunload",{cancelable:true})))).toBe(true);
+      }
+      if(path==="feedback"){
+        fail=true;
+        await page.getByLabel("搜索反馈").fill("关键字");
+        await page.getByRole("link",{name:/处理中/}).click();
+        await expect(page.getByRole("button",{name:"重试加载"})).toBeVisible();
+        await expect(page.getByLabel("搜索反馈")).toHaveValue("关键字");
+        await expect(field).toHaveValue(value);
+        fail=false;
+        await page.getByRole("button",{name:"重试加载"}).click();
+        await expect(page.getByRole("button",{name:"重试加载"})).toHaveCount(0);
+        await expect(field).toHaveValue(value);
+        expired=true;
+        await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+        await expect(page).toHaveURL(/admin\/login/);
+        assert.ok(!(await page.content()).includes(value));
+      }
+      await page.close();
+    }
+  }finally{await browser.close();await web.stop();}
+});
+
 test("run totals and retry confirmation are independent of the forty receipt details", async () => {
   const groups = [{error:"E".repeat(120),n:3,version:"a".repeat(64)}, {error:"",n:1,version:"b".repeat(64)}];
   const commands:unknown[]=[];
@@ -101,6 +158,11 @@ test("changing visibility keeps corrections, uses the new version and requires c
     const field=page.getByLabel("标题",{exact:true}),reason=page.getByLabel("状态修改原因"),save=page.getByRole("button",{name:"保存修正"});
     await field.fill("校正标题");await page.getByLabel("修正原因").fill("核实原题");
     await reason.fill("范围调整");await page.getByRole("button",{name:"仅摘要"}).click();
+    const confirmation=page.getByRole("dialog");
+    await expect(confirmation).toContainText("原题");
+    await expect(confirmation).toContainText("公开 → 仅摘要");
+    assert.equal(version,1);
+    await confirmation.getByRole("button",{name:"确认更改"}).click();
     await expect(page.getByText(/当前：仅摘要/)).toBeVisible();
     await expect(field).toHaveValue("校正标题");await expect(reason).toHaveValue("");
     await save.click();await expect(save).toBeDisabled();await expect(page.getByLabel("修正原因")).toHaveValue("");
@@ -179,6 +241,7 @@ for (const engine of [chromium, webkit]) for (const edit of ["config", "mixed", 
       const config = page.getByLabel("采集配置（JSON）"), save = page.getByRole("button",{name:"保存",exact:true});
       const value = {feedUrl:"https://example.org/new"};
       const draft = edit === "invalid" ? '{\n"feedUrl":,}' : JSON.stringify(value);
+      await page.getByText("高级配置（JSON）",{exact:true}).click();
       await config.fill(draft);
       if (edit === "mixed") {
         await page.getByLabel("标签（逗号分隔）").fill("news, source");
@@ -224,6 +287,7 @@ test("source preview follows the submitted settings and pausing never writes or 
     const pause=page.getByRole("button",{name:"暂停",exact:true}),preview=page.getByRole("button",{name:"预览当前配置"});
     await preview.click();await expect(pause).toBeDisabled();
     const draft='{"feedUrl":"https://example.org/b"}';
+    await page.getByText("高级配置（JSON）",{exact:true}).click();
     await config.fill(draft);release();await expect(page.getByText("配置已变化，请重新预览。")).toBeVisible();
     await expect(page.getByText("配置甲")).toHaveCount(0);
     await name.fill("草稿名");await interval.fill("21");await pause.click();
@@ -317,9 +381,10 @@ test('source drafts are labelled, survive a type switch and discard a stale prev
     const page=await browser.newPage({viewport:{width:390,height:844}});
     await visit(page,web.origin+'/admin/sources/new');
     const config=page.getByRole('textbox',{name:'采集配置（JSON）'}),kind=page.getByRole('combobox',{name:'采集方式'});
+    await page.getByText('高级配置（JSON）',{exact:true}).click();
     await page.getByText('采集配置（JSON）',{exact:true}).click();await expect(config).toBeFocused();
     const rss='{"feedUrl":"https://example.org/saved.xml"}';
-    await config.fill(rss);await kind.selectOption('web_list');await kind.selectOption('rss');await expect(config).toHaveValue(rss);
+    await config.fill(rss);await kind.selectOption('web_list');await kind.selectOption('rss');await page.getByText('高级配置（JSON）',{exact:true}).click();await expect(config).toHaveValue(rss);
     await page.getByRole('button',{name:'预览抓取'}).click();await config.fill('{"feedUrl":"https://example.org/changed.xml"}');
     release();await expect(page.getByText('配置已变化，请重新预览。')).toBeVisible();
     await expect(page.getByRole('link',{name:'原配置预览'})).toHaveCount(0);

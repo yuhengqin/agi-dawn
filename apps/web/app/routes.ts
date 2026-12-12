@@ -25,6 +25,7 @@ export default [
   ...modulePages,
   route("admin/login", "routes/admin-login.tsx"),
   layout("routes/admin/layout.tsx", { id: "admin-layout" }, [
+    layout("routes/admin/recovery.tsx", [
     route("admin", "routes/admin/index.tsx"),
     route("admin/content", "routes/admin/content.tsx"),
     route("admin/content/:id", "routes/admin/content-item.tsx"),
@@ -36,5 +37,6 @@ export default [
     route("admin/settings", "routes/admin/settings.tsx"),
     route("admin/audit", "routes/admin/audit.tsx"),
     ...moduleAdminPages,
+    ]),
   ]),
 ] satisfies RouteConfig;

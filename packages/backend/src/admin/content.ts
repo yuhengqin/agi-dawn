@@ -1,5 +1,6 @@
 // Body retries and content diagnostics. No model, event or report work is reachable here.
 import {z} from "zod";
+import {identityKeyForUrl} from "../lib/url.ts";
 import {sql} from "../db.ts";
 import {audit,auditHistory} from "../audit.ts";
 import {queueProcessing} from "../jobs/content.ts";
@@ -13,12 +14,20 @@ export async function rerun(id:string,step:"extract",requestId:string,actor:stri
     await audit(actor,"content.rerun","content:"+id,"正文重新提取",null,{jobId,step},{db:tx,requestId});return {jobId};
   });
 }
-export async function searchContent(query:string){
-  const term=query.trim();if(!term)return [];
+export async function searchContent(query:string, issue?: string){
+  const term=query.trim();
+  const filter = z.enum(["failed","unconfirmed","withdrawn"]).optional().parse(issue || undefined);
+  if(!term && !filter)return [];
   if(term.length>1000||term.includes("\0"))throw Object.assign(new Error("搜索过长或无效"),{statusCode:400});
-  return sql`SELECT a.id,coalesce(p.title,a.title) AS title,a.url,s.name AS source,a.discovered_at,a.processing_state,p.visibility
+  const pattern="%"+term.replace(/[\\%_]/g,"\\$&")+"%";
+  const key=identityKeyForUrl(term),fragment=identityKeyForUrl(term,{keepFragment:true});
+  return sql`SELECT a.id,coalesce(p.title,a.title) AS title,a.url,s.name AS source,a.discovered_at,a.processing_state,a.body_status,p.visibility
     FROM articles a JOIN sources s ON s.id=a.source_id LEFT JOIN publications p ON p.article_id=a.id
-    WHERE a.id=${term} OR a.url=${term} OR a.title ILIKE ${"%"+term.replace(/[\\%_]/g,"\\$&")+"%"} ORDER BY a.discovered_at DESC,a.id LIMIT 50`;
+    WHERE ${filter==="failed"?sql`a.processing_state='failed'`:filter==="unconfirmed"?sql`a.body_status='unconfirmed'`:
+      filter==="withdrawn"?sql`p.visibility='withdrawn'`:sql`true`}
+      AND (${!term} OR a.id=${term} OR a.url=${term} OR a.identity_key IN (${key},${fragment})
+        OR a.title ILIKE ${pattern} OR p.title ILIKE ${pattern})
+    ORDER BY a.discovered_at DESC,a.id LIMIT 50`;
 }
 export async function contentChain(id:string){
   const [article]=await sql`SELECT a.id,a.source_id,a.url,a.identity_key,a.title,a.author,a.language,a.published_at,a.discovered_at,a.revision,a.body_revision,a.body_quality,a.body_issues,

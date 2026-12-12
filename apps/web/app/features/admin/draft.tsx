@@ -1,6 +1,48 @@
-import { useEffect, useRef, useState } from "react";
-import { useOutletContext } from "react-router";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useBlocker, useOutletContext, useRevalidator } from "react-router";
 import { Button } from "./ui";
+
+// One blocker per page, including pages with several independent row editors.
+export function useDraftGuard(dirty: boolean) {
+  const saved = useRef(false);
+  const blocker = useBlocker(({currentLocation, nextLocation}) =>
+    dirty && !saved.current && currentLocation.pathname !== nextLocation.pathname);
+  useEffect(() => {
+    if (blocker.state !== "blocked") return;
+    if (!dirty || window.confirm("还有未保存的修改。确定放弃草稿并离开？")) blocker.proceed();
+    else blocker.reset();
+  }, [blocker, dirty]);
+  useLayoutEffect(() => {
+    if (!dirty) return;
+    const protect = (event: BeforeUnloadEvent) => {
+      if (saved.current) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", protect);
+    return () => window.removeEventListener("beforeunload", protect);
+  }, [dirty]);
+  return () => { saved.current = true; };
+}
+
+export function LoadFailure({ children }: { children?: ReactNode }) {
+  const refresh = useRevalidator();
+  return <div role="alert" className="my-4 flex flex-wrap items-center gap-3 rounded-control border border-line bg-surface p-3 text-sm">
+    {children ?? "暂时无法加载。请稍后重试。"}
+    <Button busy={refresh.state === "loading"} onClick={() => void refresh.revalidate()}>重试加载</Button>
+  </div>;
+}
+
+// Keep mounted editors on a transient loader failure. Never reuse a record for a different ID.
+export function AdminRecord<T>({ value, children }: { value: T | null; children: (data: T) => ReactNode }) {
+  const [last, setLast] = useState(value);
+  if (value && last !== value) setLast(value);
+  const record = value ?? last;
+  return <>
+    {!value && <div className="mx-auto max-w-[1320px] px-6"><LoadFailure>{last ? "刷新失败，仍显示上次结果。输入已保留，请重试。" : undefined}</LoadFailure></div>}
+    {record && children(record)}
+  </>;
+}
 
 // A failed comparison must not replace the editor with a route error boundary.
 export function useAdminRecord<T>(initial: T, path: string) {

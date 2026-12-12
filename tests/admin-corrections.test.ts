@@ -6,7 +6,7 @@ import { after, test } from "node:test";
 import { sql, closeDb } from "@agidawn/backend/db";
 import { createSource, updateSource } from "@agidawn/backend/admin/sources";
 import { updateBudget } from "@agidawn/backend/admin/settings";
-import { rerun } from "@agidawn/backend/admin/content";
+import { rerun, searchContent } from "@agidawn/backend/admin/content";
 import { overrideFields, setSeoIndexed, setVisibility } from "@agidawn/backend/operations/editorial";
 import { upsertMaterial } from "@agidawn/backend/content/materials";
 import { publishArticle } from "@agidawn/backend/publication/publish";
@@ -23,6 +23,21 @@ after(async () => { await app.close(); await stopBoss(); await closeDb(); });
 async function article() {
   return (await upsertMaterial({ sourceId, url: `https://example.com/${tag()}`, title: "审查材料", bodyText: "正文", bodyStatus: "ok", via: "fetch", publishedAt: new Date() })).articleId;
 }
+
+test("diagnostics find a correction, normalized identity, original title and exceptional states",async()=>{
+  const id=await article();
+  await publishArticle(id);
+  await overrideFields(id,{fields:{title:"校订_100%标题"},version:0,reason:"核对"},"test");
+  const [articleRow]=await sql`SELECT url FROM articles WHERE id=${id}`;
+  for(const q of ["校订_100%","审查材料",articleRow!.url+"?utm_source=diagnostic#part"]) {
+    assert.ok((await searchContent(q)).some(r=>r.id===id&&r.title==="校订_100%标题"));
+  }
+  await sql`UPDATE articles SET processing_state='failed' WHERE id=${id}`;
+  assert.ok((await searchContent("", "failed")).some(r=>r.id===id));
+  assert.equal((await searchContent("其他标题", "failed")).length,0);
+  await setVisibility(id,{visibility:"withdrawn",version:1,reason:"撤下"},"test");
+  assert.ok((await searchContent("", "withdrawn")).some(r=>r.id===id));
+});
 
 test("concurrent source intake creates one source for the same feed", async () => {
   const blocker = await sql.reserve();
