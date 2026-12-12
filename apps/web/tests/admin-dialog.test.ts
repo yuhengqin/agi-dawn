@@ -47,6 +47,46 @@ test("each receipt needs a fresh billing choice and reason, including after canc
   }finally{await browser.close();await web.stop();}
 });
 
+test("an expired session during filtering clears edits and signs back into the filtered HTML page",async()=>{
+  let expired=false;
+  const web=await startWebServer(fakeApi(async(url,res,req)=>{
+    if(url.pathname==="/api/auth/options")return {password:true,feishu:false};
+    if(url.pathname==="/api/auth/password"&&req.method==="POST"){
+      let body="";
+      for await(const chunk of req)body+=chunk;
+      expired=false;
+      res.writeHead(303,{Location:new URLSearchParams(body).get("return")??"/admin"});
+      return res.end();
+    }
+    if(expired&&url.pathname.startsWith("/api/admin/")){res.statusCode=401;return {};}
+    if(url.pathname==="/api/admin/feedback")return {rows:[{id:7,content:"Private sample",note:"",status:"new",created_at:stamp,updated_at:stamp}],counts:{new:1},bans:[],page:1};
+    return owner(url);
+  }));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage();await visit(page,web.origin+"/admin/feedback");
+    await page.getByLabel("处理备注").fill("Private draft");
+    expired=true;
+    await page.getByRole("link",{name:/新反馈/}).click();
+    await expect(page).toHaveURL(/\/admin\/login\?/);
+    const password=page.getByLabel("管理员密码",{exact:true});
+    await expect(password).toBeVisible();
+    assert.ok(!(await page.content()).includes("Private draft"));
+    const target="/admin/feedback?status=new";
+    assert.equal(new URL(page.url()).searchParams.get("return"),target);
+    const documentTarget=target+"&q=a%26b";
+    const direct=await page.request.get(web.origin+documentTarget,{maxRedirects:0});
+    const login=new URL(direct.headers().location!,web.origin);
+    assert.equal(login.pathname,"/api/auth/login");
+    assert.equal(login.searchParams.get("return"),documentTarget);
+    await password.fill(crypto.randomUUID());
+    await page.getByRole("button",{name:"登录",exact:true}).click();
+    await expect(page).toHaveURL(web.origin+target);
+    await expect(page.getByRole("main")).toBeVisible();
+    await expect(page.getByLabel("处理备注")).toHaveValue("");
+  }finally{await browser.close();await web.stop();}
+});
+
 test("temporary identity failure keeps feedback edits and a failed refresh cannot revive erased details",async()=>{
   let meOffline=false,unavailable=false;
   const web=await startWebServer(fakeApi(async(url,res)=>{
