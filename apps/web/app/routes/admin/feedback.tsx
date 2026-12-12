@@ -22,7 +22,8 @@ const TONE: Record<string, "accent" | "warn" | "ok" | "muted"> = { new: "accent"
 
 type Baseline = Pick<AdminFeedbackRow, "id" | "status" | "note" | "updated_at">;
 
-function FeedbackCard({ row, baseline, track, reload }: {
+function FeedbackCard({ row, baseline, track, reload, onErase }: {
+  onErase: () => void;
   reload: () => Promise<void>;
   row?: AdminFeedbackRow;
   baseline: Baseline;
@@ -42,6 +43,7 @@ function FeedbackCard({ row, baseline, track, reload }: {
     <Button onClick={reset}>放弃本项草稿</Button>
   </article>;
   const f = row;
+  const erased = f.content==="（已按要求删除）";
   const base = `/api/admin/feedback/${f.id}`;
   const version = new Date(f.updated_at).toISOString();
   return (
@@ -91,7 +93,7 @@ function FeedbackCard({ row, baseline, track, reload }: {
         <fieldset disabled={busy} className="flex min-w-0 flex-wrap gap-1.5">
           <Button tone="ghost" onClick={event => { event.currentTarget.focus({ preventScroll: true }); setDialog(f.banned ? null : "ban"); }} disabled={f.banned} title="拒绝这个来源的后续反馈">封禁来源</Button>
           {f.email && <Button tone="ghost" onClick={event => { event.currentTarget.focus({ preventScroll: true }); setDialog("email-ban"); }} disabled={f.email_banned} title="拒绝填写这个邮箱的反馈，48 小时后自动解除">临时封禁邮箱</Button>}
-          <Button tone="ghost" onClick={event => { event.currentTarget.focus({ preventScroll: true }); setDialog("erase"); }} title="按隐私说明删除提交者的资料">删除资料</Button>
+          <Button tone="ghost" disabled={erased} onClick={event => { event.currentTarget.focus({ preventScroll: true }); setDialog("erase"); }} title="按隐私说明删除提交者的资料">删除资料</Button>
         </fieldset>
         </details>
       </div>
@@ -120,7 +122,11 @@ function FeedbackCard({ row, baseline, track, reload }: {
         danger
         confirmLabel="删除"
         onClose={() => setDialog(null)}
-        onSubmit={async (reason) => (await run("POST", `${base}/erase`, { reason }, { label: "erase", success: "资料已删除" })) !== null}
+        onSubmit={async reason => {
+          const result = await run("POST", `${base}/erase`, { reason }, { label: "erase", success: "资料已删除" });
+          if (result !== null) onErase();
+          return result !== null;
+        }}
       />
     </article>
   );
@@ -147,7 +153,10 @@ function Editor({ loaderData }: {loaderData: AdminFeedback}) {
       return [...current.filter(item => item.id !== id), { id, status, note, updated_at }];
     });
   }, []);
-  const byId = new Map(rows.map(row => [row.id, row]));
+  // A list response started before a confirmed erasure can still contain the old submission.
+  const [erased,setErased] = useState<number[]>([]);
+  const byId = new Map(rows.map(row => [row.id, erased.includes(row.id)
+    ? {...row,content:"（已按要求删除）",email:null,page_url:null,screenshot:null} : row]));
   const editors = [...pinned.filter(item => !byId.has(item.id)), ...rows];
   return (
     <AdminPage title="反馈" subtitle={ADMIN.feedbackNote}>
@@ -163,7 +172,7 @@ function Editor({ loaderData }: {loaderData: AdminFeedback}) {
         </Form>
       </div>
       <div className="space-y-3">
-        {editors.map(item => <FeedbackCard reload={reload} key={item.id} baseline={item} row={byId.get(item.id)} track={track} />)}
+        {editors.map(item => <FeedbackCard onErase={()=>setErased(ids=>[...ids,item.id])} reload={reload} key={item.id} baseline={item} row={byId.get(item.id)} track={track} />)}
         {!rows.length && <Card><Empty>没有符合条件的反馈</Empty></Card>}
       </div>
       <Pager page={page} hasMore={rows.length === 50} />

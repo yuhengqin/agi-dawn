@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { parse as diagnose, type ParseError } from "jsonc-parser";
-
 import { Field, Input, Textarea } from "./ui";
 
 const templates: Record<string, Record<string, unknown>> = {
@@ -12,8 +11,8 @@ const templates: Record<string, Record<string, unknown>> = {
   external: {},
 };
 
-export function templateFor(kind: string) {
-  return JSON.stringify(templates[kind] ?? {}, null, 2);
+export function templateFor(kind: string, publishedAfter?: unknown) {
+  return JSON.stringify({...templates[kind],publishedAfter}, null, 2);
 }
 
 export function supportsPreview(kind: string) {
@@ -32,7 +31,7 @@ export function sourceError(form: { id?: string; name: string; interval_minutes:
 
 function configError(kind: string, config: Record<string,unknown>) {
   if (kind === "x_search" && !String(config.query ?? "").trim()) return "请填写 X 搜索条件 query。";
-  if (kind === "mp_account" && !String(config.ghid || config.wxid || "").trim()) return "请填写公众号标识 ghid 或 wxid。";
+  if (kind === "mp_account" && !String(config.ghid ?? config.wxid ?? "").trim()) return "请填写公众号标识 ghid，使用 wxid 时删除空的 ghid。";
   if (["rss","web_list","json_list"].includes(kind)) {
     const address = String(kind === "rss" ? config.feedUrl : config.url);
     const url = URL.canParse(address) ? new URL(address) : null;

@@ -82,11 +82,13 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
   const configInput = useSourceConfig();
   const [alternatives,setAlternatives] = useState<Record<string,string>>({});
   const error = sourceError(draft);
+  function initialConfig(kind:string) {
+    if (kind === s.kind) return draftOf(s).config;
+    return templateFor(kind,s.config.publishedAfter);
+  }
   function switchKind(kind:string) {
     configInput.clear();
-    const template = JSON.parse(templateFor(kind));
-    if (s.config.publishedAfter) template.publishedAfter = s.config.publishedAfter;
-    const fallback = kind === s.kind ? draftOf(s).config : JSON.stringify(template,null,2);
+    const fallback = initialConfig(kind);
     setAlternatives(current=>({...current,[draft.kind]:draft.config}));
     setDraft({...draft,kind,config:alternatives[kind] ?? fallback});
   }
@@ -117,8 +119,7 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
   };
   const fields = Object.keys(patchPreview(draft, s)) as Array<keyof Draft>;
   const changes = fields.length;
-  const otherEdits = Object.entries(alternatives).some(([kind,text])=>kind!==draft.kind &&
-    text !== (kind===s.kind?draftOf(s).config:templateFor(kind)));
+  const otherEdits = Object.entries(alternatives).some(([kind,text])=>kind!==draft.kind && text !== initialConfig(kind));
   useDraftGuard(changes > 0 || otherEdits);
   function discard() { reset(); setAlternatives({}); configInput.clear(); }
 
@@ -355,7 +356,7 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
       />
       <ReasonDialog
         open={dialog === "toggle"}
-        title={s.enabled ? "暂停这个信源" : "恢复这个信源"}
+        title={(s.enabled ? "暂停" : "恢复") + `信源「${s.name}」`}
         description={s.enabled ? "暂停后不再采集，已有内容和历史保留。" : "恢复后会立即排队采集一次。"}
         danger={s.enabled}
         confirmLabel={s.enabled ? "暂停" : "恢复"}

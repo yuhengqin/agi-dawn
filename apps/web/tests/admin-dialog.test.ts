@@ -47,6 +47,63 @@ test("each receipt needs a fresh billing choice and reason, including after canc
   }finally{await browser.close();await web.stop();}
 });
 
+test("temporary identity failure keeps feedback edits and a failed refresh cannot revive erased details",async()=>{
+  let meOffline=false,unavailable=false;
+  const web=await startWebServer(fakeApi(async(url,res)=>{
+    if(url.pathname==="/api/admin/me"&&meOffline){res.statusCode=503;return {};}
+    if(url.pathname==="/api/admin/feedback/7/erase"){unavailable=true;return {erased:true};}
+    if(url.pathname==="/api/admin/feedback"){
+      if(unavailable){res.statusCode=503;return {};}
+      return {rows:[{id:7,content:"Private sample",email:"sample@example.org",note:"",status:"new",created_at:stamp,updated_at:stamp}],counts:{new:1},bans:[],page:1};
+    }
+    return owner(url);
+  }));
+  const browser=await chromium.launch();
+  try {
+    const page=await browser.newPage();
+    await visit(page,web.origin+"/admin/feedback");
+    const note=page.getByLabel("处理备注"),retry=page.getByRole("button",{name:"重试加载"});
+    await note.fill("核对中的草稿");
+    meOffline=true;
+    await page.getByRole("link",{name:/新反馈/}).click();
+    await expect(retry).toBeVisible();
+    await expect(page.getByRole("navigation",{name:"后台导航"})).toBeVisible();
+    await expect(note).toBeHidden();
+    meOffline=false;await retry.click();await expect(note).toBeVisible();await expect(note).toHaveValue("核对中的草稿");
+    await page.getByText("更多操作",{exact:true}).click();
+    await page.getByRole("button",{name:"删除资料"}).click();
+    const dialog=page.getByRole("dialog");
+    await expect(dialog).toContainText("#7");
+    await dialog.getByRole("textbox").fill("fixture");
+    await dialog.getByRole("button",{name:"删除",exact:true}).click();
+    await expect(retry).toBeVisible();
+    await expect(page.getByText("Private sample")).toHaveCount(0);
+    await expect(page.getByText("sample@example.org")).toHaveCount(0);
+    await expect(note).toHaveValue("核对中的草稿");
+  }finally{await browser.close();await web.stop();}
+});
+
+test("temporarily restricted publications can still be explicitly withdrawn",async()=>{
+  const commands:unknown[]=[];
+  const web=await startWebServer(fakeApi(async(url,res,req)=>{
+    if(url.pathname==="/api/admin/content/limited")return {article:{id:"limited",title:"受限文章",body_issues:[]},
+      publication:{title:"受限文章",tags:[],visibility:"withdrawn",eligible:false},override:{visibility:commands.length?"withdrawn":null,version:3}};
+    if(url.pathname.endsWith("/visibility")){commands.push(await jsonBody(req));return {ok:true};}
+    return owner(url);
+  }));
+  const browser=await chromium.launch();
+  try {
+    const page=await browser.newPage();await visit(page,web.origin+"/admin/content/limited");
+    const withdraw=page.getByRole("button",{name:"下架",exact:true});
+    await page.getByLabel("状态修改原因").fill("编辑决定");await withdraw.click();
+    await expect(page.getByRole("dialog")).toContainText("未设置 → 已下架");
+    await page.getByRole("button",{name:"确认下架"}).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByText(/当前：已下架 · 人工决定：已下架/)).toBeVisible();
+    assert.deepEqual(commands,[{visibility:"withdrawn",version:3,reason:"编辑决定"}]);
+  }finally{await browser.close();await web.stop();}
+});
+
 test("five admin editors protect departure, recover failed filters and forget drafts on expiry",async()=>{
   let fail=false,expired=false;
   const web=await startWebServer(fakeApi(async(url,res,req)=>{

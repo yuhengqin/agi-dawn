@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { SITE } from "@agidawn/site";
-import { Link, useFetcher } from "react-router";
+import { Link, useRevalidator } from "react-router";
 import { useEffect } from "react";
 import type { Route } from "./+types/runs";
 import type { AdminReceiptIssue, AdminRuns, RetryScope } from "@agidawn/contracts/admin";
-import { adminGet } from "../../lib/admin.server";
+import { AdminRecord } from "../../features/admin/draft";
+import { adminRead } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
 import { HEALTH_LABEL, RECEIPT_LABEL, RUN_LABEL } from "../../features/admin/labels";
 import { ago, bj, duration, num } from "../../features/admin/format";
@@ -14,7 +15,7 @@ import { loadParts } from "../../site-modules";
 
 
 export async function loader({ request }: Route.LoaderArgs) {
-  return adminGet<AdminRuns>(request, "/api/admin/runs");
+  return adminRead<AdminRuns>(request, "/api/admin/runs");
 }
 
 export const meta: Route.MetaFunction = () => [{ title: `运行 · ${SITE.name} 后台` }];
@@ -24,8 +25,11 @@ const STATE_LABEL: Record<string, string> = { created: "排队", retry: "等待�
 const PARTS = await loadParts((m) => m.admin?.runs);
 
 export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
-  const refresh = useFetcher<typeof loader>();
-  const r = refresh.data ?? loaderData;
+  return <AdminRecord value={loaderData}>{r=><Overview r={r}/>}</AdminRecord>;
+}
+
+function Overview({r}:{r:AdminRuns}) {
+  const refresh = useRevalidator();
   const { run, pending } = useAdminAction();
   const [receipt, setReceipt] = useState<AdminReceiptIssue | null>(null);
   const [billed, setBilled] = useState("");
@@ -37,7 +41,7 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
 
   // Live view: refresh every 20 s while visible.
   useEffect(() => {
-    const t = setInterval(() => document.visibilityState === "visible" && refresh.state === "idle" && refresh.load("/admin/runs"), 20_000);
+    const t = setInterval(() => document.visibilityState === "visible" && refresh.state === "idle" && refresh.revalidate(), 20_000);
     return () => clearInterval(t);
   }, [refresh]);
 
@@ -140,7 +144,7 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
             rowKey={(s) => s.id}
             empty="信源都按时采集"
             columns={[
-              { key: "n", label: "信源", render: (s) => <Link className="text-ink hover:text-accent" to={`/admin/sources/${encodeURIComponent(s.id)}`}>{s.name}</Link> },
+              { key: "n", label: "信源", className: "min-w-24", render: (s) => <Link className="text-ink hover:text-accent" to={`/admin/sources/${encodeURIComponent(s.id)}`}>{s.name}</Link> },
               { key: "h", label: "健康", render: (s) => <Badge tone={s.health === "failing" ? "bad" : s.health === "degraded" ? "warn" : "muted"}>{HEALTH_LABEL[s.health] ?? s.health}</Badge> },
               { key: "ok", label: "上次成功", render: (s) => <Time at={s.last_ok_at} /> },
               { key: "nx", label: "应抓", render: (s) => <Time at={s.next_fetch_at} /> },
@@ -166,7 +170,7 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
             columns={[
               { key: "e", label: "错误", render: (e) => <span className="font-mono text-[11.5px] text-ink-2">{e.error || "（空错误信息）"}</span> },
               { key: "n", label: "条数", align: "right", render: (e) => num(e.n) },
-              { key: "x", label: "示例", render: (e) => <Link className="text-accent" to={`/admin/content/${e.example}`}>查看</Link> },
+              { key: "x", label: "示例", className: "whitespace-nowrap", render: (e) => <Link className="text-accent" to={`/admin/content/${e.example}`}>查看</Link> },
               { key: "l", label: "最近", render: (e) => <Time at={e.last} /> },
               { key: "a", label: "操作", align: "right", className: "sticky right-0 bg-surface", render: (e) => <Button size="sm" onClick={event => { event.currentTarget.focus({ preventScroll: true }); confirmRetry(e.error); }}>重新处理</Button> },
             ]}
