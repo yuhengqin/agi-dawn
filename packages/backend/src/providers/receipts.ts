@@ -334,7 +334,9 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
       await checkBudget(tx, req.service, req.model);
       await beforeRequest?.(tx);
       const [r] = await tx<{ attempts: number }[]>`
-        UPDATE receipts SET status = 'pending', attempts = attempts + 1, error = NULL, updated_at = now() WHERE id = ${existing.id} RETURNING attempts`;
+        UPDATE receipts SET status = 'pending', attempts = attempts + 1, error = NULL, updated_at = now(),
+          request = coalesce(request, '{}'::jsonb) || ${tx.json((req.requestSummary ?? {}) as never)}
+        WHERE id = ${existing.id} RETURNING attempts`;
       const attemptId = await startAttempt(tx, existing.id, r!.attempts, req);
       return { kind: "call" as const, id: existing.id, attemptId };
     }

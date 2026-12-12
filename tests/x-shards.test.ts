@@ -41,7 +41,7 @@ const socialdata = await stub(async (_hit, req) => {
   queries.push(q);
   if (failNext) {
     failNext = false;
-    return new Reply(500, { error: "down" });
+    return new Reply(503, { error: "down" });
   }
   const handles = new Set([...q.matchAll(/from:(\w+)/g)].map((m) => m[1]!.toLowerCase()));
   const since = BigInt(/since_id:(\d+)/.exec(q)?.[1] ?? "0");
@@ -294,6 +294,48 @@ test("a shard cannot overwrite the watermark of a member collected separately wh
   assert.equal((await cursorOf(IDS[1]!)).lastTweetId,String(BASE+103n));
   const runs = await sql`SELECT status FROM fetch_runs WHERE source_id=${id} ORDER BY id DESC LIMIT 2`;
   assert.deepEqual(runs.map(row=>row.status), ["ok","skipped"]);
+});
+
+for (const overlap of [false,true]) test(`a retried first page preserves the successful attempt's time on replay (overlap=${overlap})`, async t => {
+  const start = (Math.floor(Date.now() / 1_800_000) - (overlap ? 2 : 1)) * 1_800_000 + 60_000;
+  t.mock.timers.enable({apis:["Date"], now:start});
+  const id = IDS[2]!, lastTweetId = String(WATERMARK - (overlap ? 217n : 218n));
+  await sql`UPDATE sources SET cursor=${sql.json({lastTweetId, initializedAt:new Date().toISOString()})} WHERE id=${id}`;
+  const offset = queries.length;
+  failNext = true;
+  assert.equal((await collectSource(id)).status, "failed");
+  const success = start + 17 * 60_000;
+  t.mock.timers.setTime(success);
+  if (overlap) {
+    const block = held = {entered:gate(), release:gate()};
+    const retry = collectSource(id);
+    await block.entered.promise;
+    t.mock.timers.setTime(success + 30_000);
+    const waiter = collectSource(id);
+    try {
+      for (let i=0; i<200; i++) {
+        const [row] = await sql`SELECT status FROM fetch_runs WHERE source_id=${id} ORDER BY id DESC OFFSET 1 LIMIT 1`;
+        if (row?.status === "skipped") break;
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+    } finally { block.release.open(); }
+    assert.equal((await retry).status, "skipped");
+    assert.equal((await waiter).status, "ok");
+  } else {
+    assert.equal((await collectSource(id)).status, "ok");
+  }
+  const atSuccess = (await cursorOf(id)).lastOkAt;
+  t.mock.timers.setTime(start + 18 * 60_000);
+  assert.equal((await collectSource(id)).status, "ok");
+  const replayed = (await cursorOf(id)).lastOkAt;
+  assert.equal(queries.length - offset, 2);
+  assert.equal(queries[offset], queries[offset+1]);
+  assert.equal((await collectXShard("retry-"+overlap,[id])).status, "ok");
+  assert.equal(queries.length - offset, 3);
+  const boundary = /since_id:(\d+)/.exec(queries.at(-1)!)![1]!;
+  const since = String(BigInt(start + 7*60_000 - 1288834974657) << 22n);
+  const expected = new Date(success).toISOString();
+  assert.deepEqual([atSuccess, replayed, boundary], [expected, expected, since]);
 });
 
 test("overlapping X reads of the same paid page share the first response", async () => {
