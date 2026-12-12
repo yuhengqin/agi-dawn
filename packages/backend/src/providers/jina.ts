@@ -13,14 +13,14 @@ const CONTENT = "\nMarkdown Content:\n";
 
 /**
  * Reads a page through Jina: `raw` is the whole answer, `markdown` the page after its header lines.
- * The receipt key is the target URL plus the day, so a same-day retry of an article's body or detail
- * reuses it. A listing is read afresh on every fetch (`perRead`): with the day key every later fetch saw
+ * Body retries share a receipt across UTC days until the input or explicit refresh changes.
+ * Source details use the URL and day. A listing is read afresh on every fetch (`perRead`): with the day key every later fetch saw
  * the morning's page. Each such read has a receipt of its own, so after one whose outcome is unknown the
  * next fetch pays for a new read instead of waiting on it.
  */
 export async function jinaRead(
   targetUrl: string,
-  opts: { purpose: string; subject: string; format?: "markdown" | "html"; cacheToleranceSeconds?: number; perRead?: boolean },
+  opts: { purpose: string; subject: string; format?: "markdown" | "html"; cacheToleranceSeconds?: number; perRead?: boolean; bodyTask?: { revision: number; refresh: string | null } },
 ): Promise<{ markdown: string; raw: string; receiptId: number }> {
   const key = credential("collectors", "JINA_API_KEY");
   if (!key) throw new Error("JINA_API_KEY is not configured");
@@ -29,8 +29,23 @@ export async function jinaRead(
   const tolerance: Record<string, string> = Number.isInteger(opts.cacheToleranceSeconds) && opts.cacheToleranceSeconds! >= 0 ? { "x-cache-tolerance": String(opts.cacheToleranceSeconds) } : {};
   const now = new Date().toISOString();
   const day = opts.perRead ? now : now.slice(0, 10);
+  const format = opts.format ?? "markdown";
+  const task = opts.purpose === "body_fallback" ? opts.bodyTask ?? { revision: 0, refresh: null } : null;
   const receipt = await paidRequest(
-    { service: "jina", model: null, purpose: opts.purpose, subject: opts.subject, identity: { url: targetUrl, day, format: opts.format ?? "markdown" }, requestSummary: { url: targetUrl } },
+    {
+      service: "jina", model: null, purpose: opts.purpose, subject: opts.subject,
+      identity: task ? { url: targetUrl, format, subject: opts.subject, task } : { url: targetUrl, day, format },
+      requestSummary: task ? { url: targetUrl, task } : { url: targetUrl },
+      // Keep the receipt ID and all release/attempt history. Old body readers always requested Markdown.
+      adoptLegacy: task && format === "markdown" ? async (tx, key) => {
+        await tx`UPDATE receipts SET logical_key=${key}, request=request || ${tx.json({task})}
+          WHERE NOT EXISTS (SELECT 1 FROM receipts WHERE logical_key=${key})
+            AND id=(SELECT id FROM receipts WHERE service='jina' AND purpose='body_fallback'
+              AND subject=${opts.subject} AND request->>'url'=${targetUrl} AND NOT (request ? 'task')
+              AND (status IN ('pending','unknown') OR extract(epoch FROM created_at) >= coalesce(${task.refresh}::numeric,0))
+              ORDER BY (status IN ('pending','unknown')) DESC, id DESC LIMIT 1 FOR UPDATE)`;
+      } : undefined,
+    },
     async () => {
       const res = await guardedFetch(`${base}/${targetUrl}`, {
         headers: { authorization: `Bearer ${key}`, "x-return-format": opts.format ?? "markdown", accept: "text/plain", ...tolerance },

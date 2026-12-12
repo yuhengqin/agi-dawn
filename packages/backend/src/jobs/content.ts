@@ -31,7 +31,7 @@ export async function processArticle(articleId: string): Promise<{ state: string
   if (!input) return { state: "missing" };
   if (input.participation_mode !== "editorial") return { state: "skipped" };
   try {
-    const state = input.body_status === "ok"&&!input.refreshToken ? "ok" : await extractArticleBody(articleId,{force:!!input.refreshToken});
+    const state = input.body_status === "ok"&&!input.refreshToken ? "ok" : await extractArticleBody(articleId,{force:!!input.refreshToken, expected:input});
     if (state === "unconfirmed") throw new Error("全文暂未取得可靠正文");
     if (state === "skipped") { await queueProcessing(articleId); return { state: "stale" }; }
     await sql`UPDATE articles SET processing_state = 'skipped', processing_attempts = 0, processing_error = NULL,
@@ -45,7 +45,7 @@ export async function processArticle(articleId: string): Promise<{ state: string
     const [a] = await sql<{ processing_attempts: number }[]>`SELECT processing_attempts FROM articles WHERE id = ${articleId} AND revision = ${input.revision}`;
     if (!a) return { state: "stale" };
     const kind = failureKind(error);
-    const waiting = kind === "budget" || kind === "busy";
+    const waiting = kind === "budget" || kind === "busy" || kind === "unknown";
     const attempts = a.processing_attempts + (waiting ? 0 : 1);
     const failed = !waiting && (attempts >= MAX_EXTRACT_FAILURES || kind === "refused");
     const retryAt = failed ? null : new Date(Date.now() + (error instanceof BudgetExceededError ? error.retryAfterSeconds * 1000 : 600_000));

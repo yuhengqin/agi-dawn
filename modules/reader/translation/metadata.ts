@@ -33,7 +33,6 @@ export async function translateMetadataPending(started=Date.now(),durationMs=240
       OR t.source_summary IS DISTINCT FROM p.summary OR t.status='pending') ORDER BY p.sort_at DESC,p.article_id`;
   for(const row of rows){
     if(processed>=30||Date.now()-started>durationMs||shutdownSignal.signal.aborted)break;
-    processed++;
     const id=String(row.article_id),title=String(row.title),summary=row.summary===null?null:String(row.summary);
     await sql`INSERT INTO reader_metadata_translations(article_id,source_title,source_summary) VALUES(${id},${title},${summary})
       ON CONFLICT(article_id) DO UPDATE SET source_title=EXCLUDED.source_title,source_summary=EXCLUDED.source_summary,
@@ -59,11 +58,13 @@ export async function translateMetadataPending(started=Date.now(),durationMs=240
         if(answer)await completeReceipt(tx,answer.receiptId);
         if(saved.length&&answer)await emit('articleChanged',{id,kind:'detail',reason:'title and summary translation'},tx);
       });
+      processed++;
       done++;
     }catch(error){
       const kind=failureKind(error);
       if(shutdownSignal.signal.aborted||['off','budget','busy','outage'].includes(kind))break;
       if(kind==='unknown')continue;
+      processed++;
       await sql`UPDATE reader_metadata_translations SET attempts=attempts+1,status=CASE WHEN attempts+1>=3 THEN 'failed' ELSE 'pending' END,
         error=${(error instanceof Error?error.message:String(error)).slice(0,300)},updated_at=now()
         WHERE article_id=${id} AND source_title=${title} AND source_summary IS NOT DISTINCT FROM ${summary} AND status='pending'`;

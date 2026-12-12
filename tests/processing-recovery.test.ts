@@ -11,6 +11,7 @@ import {once} from "node:events";
 import {extractArticleBody} from "@agidawn/backend/content/extract";
 import {setVisibility} from "@agidawn/backend/operations/editorial";
 import {canReadArticleBody} from "@agidawn/backend/publication/access";
+import {logicalKeyFor} from "@agidawn/backend/providers/receipts";
 import {config} from "@agidawn/backend/config";
 import {queueProcessing,processArticle} from '@agidawn/backend/jobs/content';
 
@@ -43,6 +44,46 @@ test('a queued body refresh preserves its full token precision on success and bo
     for(let n=1;n<=3;n++) {await processArticle(failure);const [row]=await sql`SELECT processing_attempts,processing_state,body_html FROM articles WHERE id=${failure}`;assert.equal(row!.processing_attempts,n);assert.equal(row!.processing_state,n===3?'failed':'new');assert.equal(row!.body_html,'<p>Last good body</p>');}
   }finally{if(prior.key===undefined)delete process.env.JINA_API_KEY;else process.env.JINA_API_KEY=prior.key;if(prior.base===undefined)delete process.env.JINA_BASE_URL;else process.env.JINA_BASE_URL=prior.base;await provider.close();server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });
+test("Jina reuses an earlier day's unknown receipt, respects a spent window and identifies new refreshes", async () => {
+  config.allowPrivateNetworkFetch = true;
+  const provider = await stub(() => new Reply(503, {}));
+  const page = await stub(() => new Reply(503, {}));
+  const key = process.env.JINA_API_KEY, base = process.env.JINA_BASE_URL;
+  process.env.JINA_API_KEY = "test-key";
+  process.env.JINA_BASE_URL = provider.url;
+  try {
+    const url = page.url + "/legacy";
+    const {articleId} = await upsertMaterial({sourceId: SOURCE, url, title: "Fallback", bodyStatus: "pending", via: "fetch"});
+    const subject = "article:" + articleId;
+    const old = logicalKeyFor({service:"jina",purpose:"body_fallback",subject,identity:{url,day:"2020-01-01",format:"markdown"}});
+    const [receipt] = await sql`INSERT INTO receipts(logical_key,service,purpose,subject,status,request,created_at)
+      VALUES(${old},'jina','body_fallback',${subject},'unknown',${sql.json({url})},'2020-01-01') RETURNING id`;
+    assert.equal((await processArticle(articleId)).state, "retrying");
+    assert.equal(provider.hits(), 0);
+    await sql`UPDATE receipts SET status='failed' WHERE id=${receipt!.id}`;
+    await processArticle(articleId);
+    assert.equal(provider.hits(), 1);
+    await queueProcessing(articleId, {refresh:true});
+    await sql`UPDATE budgets SET per_minute=1 WHERE service='jina'`;
+    const outcome = await processArticle(articleId);
+    assert.ok(outcome.retryAt && outcome.retryAt.getTime() - Date.now() <= 60000);
+    const [waiting] = await sql`SELECT processing_attempts,body_status FROM articles WHERE id=${articleId}`;
+    assert.equal(waiting!.processing_attempts, 0);
+    assert.equal(waiting!.body_status, "pending");
+    await sql`UPDATE budgets SET per_minute=1000 WHERE service='jina'`;
+    await processArticle(articleId);
+    await processArticle(articleId);
+    const rows = await sql`SELECT id FROM receipts WHERE subject=${subject} ORDER BY id`;
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0]!.id, receipt!.id);
+    assert.equal(provider.hits(), 3);
+  } finally {
+    if (key === undefined) delete process.env.JINA_API_KEY; else process.env.JINA_API_KEY = key;
+    if (base === undefined) delete process.env.JINA_BASE_URL; else process.env.JINA_BASE_URL = base;
+    await provider.close(); await page.close();
+  }
+});
+
 afterEach(async () => {
   await sql`DELETE FROM pgboss.job WHERE data->>'articleId' IN (SELECT id FROM articles WHERE source_id=${SOURCE})`;
 });

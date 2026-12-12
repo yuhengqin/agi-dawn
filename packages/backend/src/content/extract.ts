@@ -196,7 +196,7 @@ export function readableDocument(document: Doc, url: string, rules: PageRules = 
 }
 
 class DirectExtractionError extends Error {}
-export async function extractFromUrl(url: string, subject: string, rules: PageRules = {}, opts: { paidFallback?: boolean } = {}): Promise<ExtractedBody | null> {
+export async function extractFromUrl(url: string, subject: string, rules: PageRules = {}, opts: { paidFallback?: boolean; bodyTask?: { revision: number; refresh: string | null } } = {}): Promise<ExtractedBody | null> {
   if (isVideoPageUrl(url)) return null;
   let failure=new DirectExtractionError('页面未提供可靠正文');
   try {
@@ -215,13 +215,13 @@ export async function extractFromUrl(url: string, subject: string, rules: PageRu
   if (opts.paidFallback === false) return null;
   if(!credential('collectors','JINA_API_KEY'))throw failure;
   try {
-    const page = await jinaRead(url, { purpose: "body_fallback", subject });
+    const page = await jinaRead(url, { purpose: "body_fallback", subject, bodyTask: opts.bodyTask });
     const html = markdownBody(page.markdown, url);
     const text = stripTags(html);
     if (text.length < MIN_BODY_CHARS) return null;
     return { html, text, images: [], via: "jina",quality:"ready",issues:[] };
   } catch (error) {
-    if (error instanceof BudgetExceededError || error instanceof UnavailablePageError) return null;
+    if (error instanceof UnavailablePageError) return null;
     throw error;
   }
 }
@@ -238,23 +238,33 @@ export function pageFetchable(url: string, sourceKind: string): boolean {
 }
 
 /** Fetches and stores the body of one article. Unconfirmed bodies are recorded as such. */
-export async function extractArticleBody(articleId: string,options:{force?:boolean;paidFallback?:boolean}={}): Promise<"ok" | "unconfirmed" | "skipped"> {
-  const [a] = await sql<{ id: string; url: string; body_status: string; revision: number; x_post: { tweetId?: string } | null; config: SourceRow["config"] }[]>`
-    SELECT a.id, a.url, a.body_status, a.revision, a.x_post, s.config
+export async function extractArticleBody(articleId: string,options:{force?:boolean;paidFallback?:boolean;expected?:{revision:number;refreshToken:string|null}}={}): Promise<"ok" | "unconfirmed" | "skipped"> {
+  const [a] = await sql<{ id: string; url: string; body_status: string; revision: number; refreshToken: string | null; x_post: { tweetId?: string } | null; config: SourceRow["config"] }[]>`
+    SELECT a.id, a.url, a.body_status, a.revision, extract(epoch FROM a.body_refresh_requested_at)::text AS "refreshToken", a.x_post, s.config
     FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = ${articleId}`;
   if (!a || a.body_status === "ok"&&!options.force) return "skipped";
+  if (options.expected && (a.revision !== options.expected.revision || a.refreshToken !== options.expected.refreshToken)) return "skipped";
   if (a.x_post?.tweetId) return extractXArticle(a.id, a.x_post.tweetId, a.revision);
   let got:ExtractedBody|null;
-  try{got=await extractFromUrl(a.url, `article:${a.id}`, pageRules(a.config),options);}
-  catch(error){if(error instanceof DirectExtractionError&&await markUnconfirmed(articleId,a.revision)==='skipped')return 'skipped';throw error;}
+  try {
+    got = await extractFromUrl(a.url, `article:${a.id}`, pageRules(a.config), {
+      paidFallback: options.paidFallback, bodyTask: { revision: a.revision, refresh: a.refreshToken },
+    });
+  } catch (error) {
+    if (error instanceof DirectExtractionError && await markUnconfirmed(articleId, a.revision, a.refreshToken) === "skipped") return "skipped";
+    if (error instanceof BudgetExceededError && !(await sql`SELECT 1 FROM articles WHERE id=${articleId}
+      AND revision=${a.revision} AND extract(epoch FROM body_refresh_requested_at)::text IS NOT DISTINCT FROM ${a.refreshToken}`).length) return "skipped";
+    throw error;
+  }
   if (!got) {
-    return markUnconfirmed(articleId, a.revision);
+    return markUnconfirmed(articleId, a.revision, a.refreshToken);
   }
   // The body is new content: a new revision, so an analysis of the body-less input counts as stale.
   return sql.begin(async (tx) => {
     const [row] = await tx<{ title: string; excerpt: string | null; content_hash: string | null; media: MediaItem[] }[]>`
       SELECT title, excerpt, content_hash, media FROM articles
-      WHERE id = ${articleId} AND revision = ${a.revision} AND (body_status <> 'ok' OR ${options.force??false}) FOR UPDATE`;
+      WHERE id = ${articleId} AND revision = ${a.revision} AND extract(epoch FROM body_refresh_requested_at)::text IS NOT DISTINCT FROM ${a.refreshToken}
+        AND (body_status <> 'ok' OR ${options.force??false}) FOR UPDATE`;
     if (!row) return "skipped";
     if(got.author)await tx`UPDATE articles SET author=coalesce(author,${got.author}) WHERE id=${articleId}`;
     const time = a.config.detail?.publishedAtAuthoritative === true ? null : await fillPublicationTime(tx, articleId, got.publishedAt, undefined, got.publicationTime);
@@ -275,9 +285,9 @@ export async function extractArticleBody(articleId: string,options:{force?:boole
   });
 }
 
-async function markUnconfirmed(articleId: string, revision: number): Promise<"unconfirmed" | "skipped"> {
+async function markUnconfirmed(articleId: string, revision: number, refreshToken?: string | null): Promise<"unconfirmed" | "skipped"> {
   const rows = await sql`UPDATE articles SET body_status = CASE WHEN body_status='ok' THEN 'ok' ELSE 'unconfirmed' END, updated_at = now()
-    WHERE id = ${articleId} AND revision = ${revision} RETURNING id`;
+    WHERE id = ${articleId} AND revision = ${revision} AND (${refreshToken === undefined} OR extract(epoch FROM body_refresh_requested_at)::text IS NOT DISTINCT FROM ${refreshToken ?? null}) RETURNING id`;
   return rows.length ? "unconfirmed" : "skipped";
 }
 

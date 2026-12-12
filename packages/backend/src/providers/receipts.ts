@@ -165,6 +165,8 @@ export interface ReceiptRequest {
   attemptTag?: string;
   /** A backup request continues this logical request without resending its unknown primary (marked on the primary). */
   fallbackFor?: string;
+  /** Bind a pre-upgrade receipt to its new key under the same service lock as a new claim. */
+  adoptLegacy?: (tx: Db, logicalKey: string) => Promise<void>;
 }
 
 export interface ReceiptResult {
@@ -257,6 +259,7 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
   const claimed = await sql.begin(async (tx) => {
     // Serialise budget checks per service so concurrent workers cannot overshoot.
     await tx`SELECT pg_advisory_xact_lock(hashtext(${"budget:" + req.service}))`;
+    await req.adoptLegacy?.(tx, logicalKey);
     const [existing] = await tx<ReceiptRow[]>`
       SELECT id, status, response, created_at, updated_at FROM receipts WHERE logical_key = ${logicalKey} FOR UPDATE`;
     if (existing?.status === "received" || existing?.status === "completed") return { kind: "reuse" as const, row: existing };

@@ -281,6 +281,23 @@ test('a metadata backlog still lets a newly collected body translate in the same
   finally{Date.now=now;onAnswer=null;}
 });
 
+test("thirty waiting metadata receipts leave capacity for the next eligible article", async () => {
+  const ids: string[] = [];
+  try {
+    for (let i=0; i<31; i++) ids.push((await upsertMaterial({...input(), title:"Waiting "+i,
+      bodyHtml:undefined, bodyText:undefined, bodyStatus:"pending"})).articleId);
+    await translateMetadataPending();
+    const subjects = ids.map(id => "article:"+id+"@0");
+    const rows = await sql`UPDATE receipts SET status='unknown' WHERE purpose='translate_metadata'
+      AND subject IN ${sql(subjects)} RETURNING subject`;
+    assert.equal(rows.length, 30);
+    await sql`UPDATE reader_metadata_translations SET status='pending',title=NULL WHERE article_id IN ${sql(ids)}`;
+    const calls = provider.hits();
+    await translateMetadataPending();
+    assert.equal(provider.hits(), calls+1);
+  } finally { await sql`DELETE FROM articles WHERE id IN ${sql(ids)}`; }
+});
+
 test('a round attempts at most thirty metadata articles even when all paid answers are invalid',async()=>{
   const ids:string[]=[];
   for(let i=0;i<31;i++)ids.push((await upsertMaterial({...input(),title:'Invalid metadata '+i,bodyHtml:undefined,bodyText:undefined,bodyStatus:'pending'})).articleId);
