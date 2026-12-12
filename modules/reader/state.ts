@@ -5,7 +5,8 @@ import type { ReaderState,ReaderStatePatch,BulkReaderStateResult,ReaderLibrary,R
 import {listCategories} from "@agidawn/backend/publication/categories";
 import {listTopics} from "@agidawn/backend/publication/topics";
 import {encodeCursor,decodeCursor,queryBinding} from "@agidawn/backend/lib/cursor";
-import {searchWords,withSearchCapacity} from "@agidawn/backend/publication/pool";
+import {keywordError,searchWords} from "@agidawn/contracts/search";
+import {withSearchCapacity} from "@agidawn/backend/publication/pool";
 import {notePreview,searchLibraryBatch,type LibraryRow} from "./search.ts";
 import type {LibraryMatch} from "./contracts.ts";
 import {isValidDate,beijingMidnight} from "@agidawn/contracts/time";
@@ -73,7 +74,10 @@ export async function saveBulkState(input:unknown,actor:string):Promise<BulkRead
 const filterId=z.string().min(1).max(100).refine(value=>!value.includes("\0"));
 const calendarDate=z.string().refine(value=>value>="0001-01-01"&&isValidDate(value),"日期必须是有效的 YYYY-MM-DD");
 export const libraryFiltersSchema = z.object({sourceId:filterId.optional(),category:filterId.optional(),topic:filterId.optional(),
-  q:z.string().max(200).refine(value=>!value.includes("\0")).trim().refine(value=>searchWords(value).length<=6,"最多输入6个关键词").optional(),
+  q:z.string().superRefine((value,ctx)=>{
+    const message=keywordError(value);
+    if(message)ctx.addIssue({code:"custom",message});
+  }).trim().optional(),
   starred: z.enum(["true","false"]).optional(), status: z.enum(["to-read","reading","read"]).optional(),
   hasNote:z.enum(["true","false","recorded"]).optional(),sort:z.enum(["collected","note-updated"]).optional(),
   dateField:z.enum(["collected","note-updated"]).optional(),dateFrom:calendarDate.optional(),dateTo:calendarDate.optional() }).strict();

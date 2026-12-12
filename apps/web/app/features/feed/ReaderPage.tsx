@@ -138,7 +138,7 @@ export function ReaderPage({page,sources,topics,categories,query,latestArticleDa
   const hasFilters=!!(query.topic||query.sourceId||query.category||query.q||hasDates);
   const recoverySource=!hasDates&&(query.category||query.topic||query.q)
     ?sources.find(source=>source.id===query.sourceId&&source.articles>0):undefined;
-  const words=query.q?searchWords(query.q).slice(0,6):[];
+  const words=query.q?searchWords(query.q):[];
   const emptyDateTitle=query.from&&query.to?`${query.from===query.to?query.from:`${query.from} 至 ${query.to}`} 暂无文章`:query.from?`${query.from} 起暂无文章`:`截至 ${query.to} 暂无文章`;
   return <section className="reader-feed mx-auto min-w-0 pb-12 [overflow-wrap:anywhere]">
     <PhoneBar title="文章"/>

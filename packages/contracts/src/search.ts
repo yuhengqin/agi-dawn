@@ -1,3 +1,11 @@
+export const MAX_SEARCH_WORDS = 6;
+export function keywordError(value:string) {
+  if (value.length>200) return "关键词最多可输入 200 个字符。";
+  if (value.includes("\0")) return "关键词包含无效字符。";
+  if (searchWords(value).length>MAX_SEARCH_WORDS) return `最多输入 ${MAX_SEARCH_WORDS} 个关键词，请减少后再筛选。`;
+  return "";
+}
+
 /** Shared public matching semantics: Chinese substrings and complete English technical words. */
 export function searchWords(query:string):string[]{
   return query.toLowerCase().replace(/(\p{Script=Han})(?=[a-z])/gu,'$1 ').replace(/([a-z][a-z0-9]*)(?=\p{Script=Han})/gu,'$1 ')

@@ -1,6 +1,6 @@
 import type {ReaderTopicQuery} from '@agidawn/contracts/site';
 import {beijingMidnight} from '@agidawn/contracts/time';
-import {searchWords,searchPattern} from '@agidawn/contracts/search';
+import {keywordError,searchWords,searchPattern} from '@agidawn/contracts/search';
 import {sql,withCustomPlans,type Db} from '../db.ts';
 import {categoryExists} from './categories.ts';
 import {readerTranslationJoin} from './items.ts';
@@ -34,7 +34,9 @@ export async function readerFilters(query:ReaderTopicQuery){
   for(const [key,value] of Object.entries(query))if(typeof value==='string'&&(value.includes('\0')||value.length>(key==='q'?200:100)))throw new ReaderQueryError('invalid article filter');
   if(query.category&&!await categoryExists(query.category))throw new ReaderQueryError('invalid category');
   const from=readerDay(query.from),to=readerDay(query.to);if(from&&to&&from>to)throw new ReaderQueryError('from must not follow to');
-  const words=searchWords(query.q?.trim()??'').slice(0,6),terms=words.map(searchPattern);
+  const error=keywordError(query.q??'');
+  if(error)throw new ReaderQueryError(error);
+  const words=searchWords(query.q??''),terms=words.map(searchPattern);
   const allowed=readerBodyAllowed;
   const joins=sql`${readerTranslationJoin()}
     LEFT JOIN LATERAL (SELECT string_agg(t.name,' ') AS names FROM article_topics t WHERE p.tags && t.tags) AS topic ON true

@@ -235,6 +235,11 @@ test("topic pagination reaches articles within the same millisecond and at ident
 test('article API validates page and size parameters before querying',async()=>{
   const {buildApp}=await import('../apps/api/src/app.ts'),app=await buildApp();
   try{
+    for(const endpoint of ['articles','topics']){
+      const response=await app.inject('/api/site/'+endpoint+'?q=one+two+three+four+five+six+seven');
+      assert.equal(response.statusCode,400);
+      assert.match(response.json().detail,/最多输入 6 个关键词/);
+    }
     for(const query of ['page=0','page=-1','page=1.5','page=1e2','page=Infinity','page=9007199254740992','limit=40','limit=26','limit=25.0','limit=101','page=','cursor=retired']){
       const response=await app.inject('/api/site/articles?'+query);
       assert.equal(response.statusCode,400,query);assert.equal(response.json().code,'invalid_request');

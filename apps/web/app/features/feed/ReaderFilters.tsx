@@ -1,4 +1,5 @@
 import {useEffect,useLayoutEffect,useRef,useState,type Ref} from "react";
+import {keywordError} from "@agidawn/contracts/search";
 import {flushSync} from 'react-dom';
 import {Form,Link,useLocation,useNavigate,useNavigation,useNavigationType,useSubmit} from "react-router";
 import type {ReaderPageData} from "./reader.server";
@@ -15,7 +16,8 @@ export function PreservedFilters({query,except}:{query:Record<string,string>;exc
 
 export function ReaderSearch({query}:{query:Record<string,string>}){
   const location=useLocation(),navigate=useNavigate(),navigation=useNavigation(),navigationType=useNavigationType();
-  const [draft,setDraft]=useState(query.q??''),[focused,setFocused]=useState(false),[recentOpen,setRecentOpen]=useState(false);
+  const initial=new URLSearchParams(location.search).get('q')??query.q??'';
+  const [draft,setDraft]=useState(initial),[focused,setFocused]=useState(false),[recentOpen,setRecentOpen]=useState(false);
   const recentSearches=useRecentSearches();
   const editQuery=useEditReaderQuery();
   const [cleared,setCleared]=useState<string[]>([]);
@@ -35,7 +37,9 @@ export function ReaderSearch({query}:{query:Record<string,string>}){
   useLayoutEffect(()=>{latestQuery.current=target;},[target]);
   const cancel=()=>{clearTimeout(timer.current);timer.current=undefined;};
   const search=(value:string,replace:boolean)=>{
-    cancel();editedFor.current=null;const href=readerLink(latestQuery.current,{q:value.trim()||null});
+    cancel();
+    if(keywordError(value)){editQuery(null);return;}
+    editedFor.current=null;const href=readerLink(latestQuery.current,{q:value.trim()||null});
     if(href===location.pathname+location.search&&navigation.state==='idle'){
       if(!replace)window.scrollTo({top:0,behavior:'instant'});
       return;
@@ -46,7 +50,7 @@ export function ReaderSearch({query}:{query:Record<string,string>}){
   useLayoutEffect(()=>{
     // A reader may have already edited the server-rendered input before React attached.
     const value=input.current?.value;
-    if(value!==undefined&&value!==(query.q??'')){
+    if(value!==undefined&&value!==initial&&!keywordError(value)){
       editedFor.current=location.key;setDraft(value);editQuery({key:location.key,value:value.trim()});
     }
   },[]);
@@ -57,7 +61,7 @@ export function ReaderSearch({query}:{query:Record<string,string>}){
     if(editedFor.current===location.key)return;
     editQuery(null);
     if(ownSearch)return;
-    cancel();editedFor.current=null;setDraft(query.q??'');
+    cancel();editedFor.current=null;setDraft(initial);
   },[location.key]);
   useLayoutEffect(()=>{
     if(navigation.location){cancel();editedFor.current=null;}
@@ -91,9 +95,11 @@ export function ReaderSearch({query}:{query:Record<string,string>}){
   },[]);
   const changed=(value:string)=>{
     setDraft(value);editedFor.current=navigation.location?.key??location.key;cancel();if(composing.current)return;
+    if(keywordError(value)){editQuery(null);return;}
     flushSync(()=>editQuery({key:editedFor.current!,value:value.trim()}));
     if(!value)search('',true);else timer.current=setTimeout(()=>search(value,true),300);
   };
+  const error=keywordError(draft);
   const showRecent=recentOpen&&!draft&&(recentSearches.length>0||cleared.length>0);
   return <div ref={container} className="relative min-w-0"
     onBlur={event=>{if(!event.relatedTarget||!event.currentTarget.contains(event.relatedTarget as Node))setRecentOpen(false);}}
@@ -103,9 +109,9 @@ export function ReaderSearch({query}:{query:Record<string,string>}){
       }
     }}>
     <Form role="search" method="get" action="/" className="flex min-w-0 items-center gap-1 rounded-control border border-line bg-surface pl-3 pr-0.5 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent"
-      onSubmit={event=>{event.preventDefault();if(!composing.current){const value=input.current?.value??draft;setDraft(value);search(value,false);setRecentOpen(false);if(value.trim())addRecentSearch(value);}}}>
+      onSubmit={event=>{event.preventDefault();if(!composing.current){const value=input.current?.value??draft;setDraft(value);search(value,false);setRecentOpen(false);if(value.trim()&&!keywordError(value))addRecentSearch(value);}}}>
       <PreservedFilters query={query} except={['q']}/>
-      <input ref={input} aria-label="搜索文章" className="reader-search-input min-h-10 w-full min-w-0 bg-transparent text-base text-ink placeholder:text-ink-4 outline-none sm:text-sm" type="search" name="q" maxLength={200} value={draft} placeholder="搜索文章"
+      <input ref={input} aria-invalid={!!error} aria-describedby={error?"reader-search-error":undefined} aria-label="搜索文章" className="reader-search-input min-h-10 w-full min-w-0 bg-transparent text-base text-ink placeholder:text-ink-4 outline-none sm:text-sm" type="search" name="q" maxLength={200} value={draft} placeholder="搜索文章"
         onFocus={()=>{setFocused(true);if(suppressOpenOnFocus.current)suppressOpenOnFocus.current=false;else setRecentOpen(true);}}
         onBlur={()=>setFocused(false)}
         onClick={()=>setRecentOpen(true)}
@@ -122,6 +128,7 @@ export function ReaderSearch({query}:{query:Record<string,string>}){
       {draft&&<button type="button" aria-label="清除搜索" className="min-h-10 min-w-8 text-lg text-ink-3" onClick={()=>{composing.current=false;changed('');input.current?.focus();}}>×</button>}
       <button type="submit" aria-label="搜索" title="搜索" className="grid size-11 shrink-0 place-items-center rounded-mark text-accent hover:bg-accent/10 focus-visible:outline-2 focus-visible:outline-accent"><IconSearch size={20}/></button>
     </Form>
+    {error&&<p id="reader-search-error" role="alert" className="mt-1 text-sm text-hot">搜索条件未生效。{error}</p>}
     {showRecent&&<div className="reader-recent-searches" aria-label="最近搜索">
       <div className="reader-recent-searches-header">
         <span>{cleared.length?'最近搜索已清空':'最近搜索'}</span>
@@ -131,7 +138,7 @@ export function ReaderSearch({query}:{query:Record<string,string>}){
         }}>撤销</button>:<button type="button" className="reader-recent-searches-clear" onMouseDown={event=>event.preventDefault()} onClick={()=>{setCleared(recentSearches);clearRecentSearches();input.current?.focus();}}>清空历史</button>}
       </div>
       <div className="reader-recent-searches-list">
-        {recentSearches.map(term=><button key={term} type="button" className="reader-recent-search-item" onMouseDown={event=>event.preventDefault()} onClick={()=>{setDraft(term);addRecentSearch(term);setRecentOpen(false);search(term,false);}}>{term}</button>)}
+        {recentSearches.map(term=><button key={term} type="button" className="reader-recent-search-item" onMouseDown={event=>event.preventDefault()} onClick={()=>{setDraft(term);if(!keywordError(term))addRecentSearch(term);setRecentOpen(false);search(term,false);}}>{term}</button>)}
       </div>
     </div>}
   </div>;

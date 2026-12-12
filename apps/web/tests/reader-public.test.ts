@@ -1114,7 +1114,16 @@ for(const engine of [chromium,webkit])test(`search shows the beginning of the re
     const page=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'});
     await visit(page,web.origin+'/');await page.evaluate(()=>scrollTo(0,1400));await page.keyboard.press('/');
     const input=page.getByRole('searchbox',{name:'搜索文章'}),first=page.getByRole('link',{name:'Result 0',exact:true});
-    await expect(input).toBeFocused();await input.fill('result');await expect(page).toHaveURL(/q=result/);
+    await expect(input).toBeFocused();
+    const tooLong="one two three four five six seven";
+    await input.fill(tooLong);
+    await input.press("Enter");
+    await expect(input).toHaveAttribute("aria-invalid","true");
+    await expect(page.getByText(/最多输入 6 个关键词/)).toBeVisible();
+    await expect(input).toHaveValue(tooLong);
+    await page.waitForTimeout(400);
+    assert.equal(new URL(page.url()).searchParams.has("q"),false);
+    await input.fill('result');await expect(page).toHaveURL(/q=result/);
     await expect(first).toBeInViewport();await expect(input).toBeFocused();
     await page.evaluate(()=>scrollTo(0,1400));await input.press('Enter');await expect(first).toBeInViewport();
     const later=page.getByRole('link',{name:'Result 12',exact:true});await later.evaluate(el=>el.scrollIntoView({block:'center'}));

@@ -5,7 +5,7 @@ import {findTopic} from "./topics.ts";
 import {READER_COLUMNS,toReaderItem,withReaderMetadata,type ReaderRow} from "./items.ts";
 import {READER_FROM} from "./access.ts";
 import {shared} from "../lib/cache.ts";
-import {searchWords,matchRanges,visibleSummaryPrefix} from '@agidawn/contracts/search';
+import {matchRanges,visibleSummaryPrefix} from '@agidawn/contracts/search';
 import type {ReaderMatch,ReaderMetadataTranslation} from '@agidawn/contracts/site';
 import {searchSnippet} from './search-text.ts';
 import {readerFilters,ReaderQueryError,withSearchCapacity} from './query.ts';
@@ -13,8 +13,6 @@ export {ReaderQueryError,SearchBusyError,withSearchCapacity} from './query.ts';
 type SearchFields={translated_title:string|null;translated_summary:string|null;translated_body:string|null;search_body:string|null;topic_names:string|null};
 type ReaderPageRow={total:number;page:number;page_count:number;topics?:ReaderListPage['topics']}&((ReaderRow&SearchFields)|{id:null});
 const sharedReaderSearch=shared((input:{key:string;run:(db:Db)=>Promise<ReaderPageRow[]>})=>input.key,input=>withSearchCapacity(input.run));
-export {searchWords};
-export function searchTerms(q:string){return searchWords(q).slice(0,6).map(t=>t.replace(/[\\%_]/g,m=>"\\"+m));}
 export async function loadReaderList(query:ReaderListQuery):Promise<ReaderListPage>{
   const limit=query.limit??READER_PAGE_SIZES[0],page=query.page??1;
   if(!READER_PAGE_SIZES.some(size=>size===limit))throw new ReaderQueryError("limit must be 25, 50 or 100");

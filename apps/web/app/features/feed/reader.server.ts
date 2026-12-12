@@ -1,3 +1,4 @@
+import {keywordError} from "@agidawn/contracts/search";
 import { data,redirect } from "react-router";
 import { READER_PAGE_SIZES, READER_TOPIC_FILTERS, type ReaderListPage, type ReaderTopicCount } from "@agidawn/contracts/site";
 import { beijingDate } from "@agidawn/contracts/time";
@@ -19,6 +20,10 @@ export async function loadReaderPage(request:Request) {
   const rawLimit=params.get('limit'),limitNumber=rawLimit?Number(rawLimit):null;
   if(rawLimit!==null&&(!Number.isSafeInteger(limitNumber)||!READER_PAGE_SIZES.includes(limitNumber as (typeof READER_PAGE_SIZES)[number]))){
     params.delete('limit');throw redirect(params.size?`/?${params}`:'/');
+  }
+  if (keywordError(params.get("q") ?? "")) {
+    params.delete("q");
+    params.delete("page");
   }
   const topicParams=new URLSearchParams([...params].filter(([key])=>READER_TOPIC_FILTERS.some(filter=>filter===key)));
   const loadTopics=async()=>(await loadOr404<{topics:ReaderTopic[]}>(`/api/site/topics${topicParams.size?'?'+topicParams:''}`,{signal:request.signal})).topics;

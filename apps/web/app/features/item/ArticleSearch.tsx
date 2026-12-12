@@ -1,6 +1,6 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {useLocation} from 'react-router';
-import {matchRanges,searchWords} from '@agidawn/contracts/search';
+import {keywordError,matchRanges,searchWords} from '@agidawn/contracts/search';
 import type {ReaderItemDetail} from '@agidawn/contracts/site';
 import {IconChevronDown,IconChevronUp} from '../../components/icons';
 import {revealRangeHorizontally} from '../../lib/reading-position';
@@ -31,7 +31,7 @@ function textMatches(root:HTMLElement,words:string[]):Range[]{
 
 export function ArticleSearch({item,onNavigate}:{item:ReaderItemDetail;onNavigate:()=>void}){
   const location=useLocation(),params=new URLSearchParams(location.search),raw=params.get('q')??'';
-  const query=raw.length<=200&&!raw.includes('\0')?raw.trim():'';
+  const query=keywordError(raw)?'':raw.trim();
   const originalFields=[...new Set(params.getAll('match').slice(0,10)
     .filter(hint=>/^(title|summary|body):original$/.test(hint)).map(hint=>hint.split(':')[0] as 'title'|'summary'|'body')
     .filter(field=>field==='body'?item.body?.language==='translation':!!item.metadataTranslation?.[field]))];
@@ -72,7 +72,7 @@ export function ArticleSearch({item,onNavigate}:{item:ReaderItemDetail;onNavigat
     const root=panel.current?.closest('article');if(!root)return;
     if(hidden)return;
     ranges.current=[];setCount(null);setAllWordsVisible(false);
-    const words=searchWords(query).slice(0,6);
+    const words=searchWords(query);
     if(!words.length)return;
     const contents=[...root.querySelectorAll<HTMLElement>('[data-search-content]')];
     const update=()=>{

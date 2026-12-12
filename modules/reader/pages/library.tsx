@@ -1,7 +1,7 @@
 import {useLayoutEffect,useRef,useState,type ChangeEvent,type FormEvent} from "react";
 import {Form,Link,useLoaderData,useLocation,useNavigate,useNavigation,useNavigationType,type LoaderFunctionArgs} from "react-router";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import {searchWords} from "@agidawn/contracts/search";
+import {keywordError,MAX_SEARCH_WORDS} from "@agidawn/contracts/search";
 import {SITE} from "@agidawn/site";
 import {IconCheck,IconChevronDown,IconFilter} from "../../../apps/web/app/components/icons.tsx";
 import {Menu} from "../../../apps/web/app/components/ui/Menu.tsx";
@@ -16,13 +16,6 @@ export const headers=()=>({"Cache-Control":"no-store"});
 const pageName=(query:Record<string,string>)=>["recorded","true"].includes(query.hasNote??"")&&query.sort==="note-updated"?"私人笔记回顾":"私人书库";
 export const meta=({location}:{location:{search:string}})=>[{title:`${pageName(Object.fromEntries(new URLSearchParams(location.search)))} · ${SITE.name} 后台`}];
 export const shouldRevalidate=()=>true;
-
-function keywordError(value:string) {
-  if (value.length>200) return "关键词最多可输入 200 个字符。";
-  if (value.includes("\0")) return "关键词包含无效字符。";
-  if (searchWords(value).length>6) return "最多输入 6 个关键词，请减少后再筛选。";
-  return "";
-}
 
 export async function loader({request}:LoaderFunctionArgs) {
   const query=new URLSearchParams(new URL(request.url).search);
@@ -170,7 +163,7 @@ function LibrarySearch({page}:{page:Awaited<ReturnType<typeof loader>>}) {
       {secondary.slice(0,visibleExtras)}
     </div>
     <div className="mt-2 flex flex-wrap items-center justify-between gap-x-5 gap-y-2">
-      <p id="library-search-help" className="text-sm text-ink-3">按 Enter 搜索标题、摘要、已保存正文、划线摘录和笔记，最多 6 个词，均需命中。</p>
+      <p id="library-search-help" className="text-sm text-ink-3">按 Enter 搜索标题、摘要、已保存正文、划线摘录和笔记，最多 {MAX_SEARCH_WORDS} 个词，均需命中。</p>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <Link to="/admin/reader" className={action}>清除筛选</Link>
         <LibraryDates key={draftRevision} query={page.query} onApply={apply}/>
