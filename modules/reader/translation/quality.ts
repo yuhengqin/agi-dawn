@@ -22,6 +22,7 @@ export interface TranslationContext extends PreviousContext {
   checks?:Array<Finding&{segment:number}>;
   // 只用于还原旧回执身份。JSON 序列化不会把方法发给模型。
   previous():PreviousContext;
+  beforeCounts():TranslationContext;
 }
 
 const clip=(value:string,limit:number)=>Array.from(value).slice(0,limit).join('');
@@ -34,8 +35,8 @@ export function articleContext(parts:{html:string;heading?:number}[]){
   const opening=clip(lines.find((text,i)=>!parts[i]!.heading&&text)??'',180);
   const lower=lines.join(' ').toLowerCase();
   const oldTerms=Object.fromEntries(terms.filter(([en])=>lower.includes(en)));
-  const glossary=Object.fromEntries(terms.filter(([en])=>en!=='page fault'&&en!=='tab completion'&&new RegExp('\\b'+en+'s?\\b').test(lower)));
-  Object.assign(glossary,tokenPhrases(lines));
+  const v2Terms=Object.fromEntries(terms.filter(([en])=>en!=='page fault'&&en!=='tab completion'&&new RegExp('\\b'+en+'s?\\b').test(lower)));
+  const glossary={...v2Terms,...tokenPhrases(lines)};
   const names=articleTerms(lines.join('\n'));
   const prose=lines.filter((line,i)=>line&&!parts[i]!.heading);
   const middle=prose.length>3?clip(prose[Math.floor(prose.length/2)]!,120):undefined;
@@ -74,6 +75,7 @@ export function articleContext(parts:{html:string;heading?:number}[]){
     return {
       opening,outline,terms:glossary,before,after,middle,closing,articleTerms:names,sections:groups,
       previous:()=>({opening,outline,terms:oldTerms,before,after}),
+      beforeCounts(){return {...this,terms:v2Terms};},
     };
   }
   return {batch,nearby};

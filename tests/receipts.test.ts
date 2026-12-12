@@ -66,6 +66,32 @@ test("an answer already received is reused instead of bought again", async () =>
   assert.equal(second.receiptId, first.receiptId);
 });
 
+test("a claim considers old encodings, keeps pending and unknown outcomes blocked and retries only the current format", async () => {
+  const old = { service: "upgrade-" + tag(), model: "model", purpose: "translate_body", identity: { v: 2 } };
+  const current = { ...old, identity: { v: 3 }, previousIdentities: [old.identity] };
+  const waiting = gate(), resume = gate();
+  const first = paidRequest(old, async () => {
+    waiting.open();
+    await resume.promise;
+    return { response: "saved" };
+  });
+  const unexpected = async () => assert.fail("an unresolved or received answer must not be bought again");
+  try {
+    await waiting.promise;
+    await assert.rejects(paidRequest(current, unexpected), ReceiptBusyError);
+  } finally { resume.open(); }
+  const paid = await first;
+  assert.equal((await paidRequest(current, unexpected)).receiptId, paid.receiptId);
+  await sql`UPDATE receipts SET status='unknown' WHERE id=${paid.receiptId}`;
+  await assert.rejects(paidRequest(current, unexpected), ReceiptUnknownError);
+  await sql`UPDATE receipts SET status='failed' WHERE id=${paid.receiptId}`;
+  const fresh = await paidRequest(current, async () => ({ response: "current format" }));
+  assert.notEqual(fresh.receiptId, paid.receiptId);
+  const [saved] = await sql`SELECT logical_key FROM receipts WHERE id=${fresh.receiptId}`;
+  assert.equal(saved!.logical_key, logicalKeyFor(current));
+  assert.equal((await paidRequest({ ...current, model: "different" }, async () => ({ response: "other" }))).reused, false);
+});
+
 test("stale recovery waiting on a response transaction preserves its committed answer and attempt", async () => {
   const request = { service: "invariant-recovery-race", purpose: "invariant_test", identity: { race: tag() } };
   const asked = gate();

@@ -1,5 +1,5 @@
 import {sql,type Db} from '@agidawn/backend/db';
-import {paidRequest,assertAccepted,rejectReceivedResponse,ModelUnavailableError,ModelOutputError,ReceiptUnknownError,logicalKeyFor} from '@agidawn/backend/providers/receipts';
+import {paidRequest,assertAccepted,rejectReceivedResponse,ModelUnavailableError,ModelOutputError,ReceiptUnknownError} from '@agidawn/backend/providers/receipts';
 import {shutdownSignal} from '@agidawn/backend/lib/shutdown';
 import {guardedFetch} from '@agidawn/backend/lib/http-fetch';
 import type {BodyRetry} from './body.ts';
@@ -78,11 +78,11 @@ export async function requestTranslation(articleId:string,bodyRevision:number,se
   const characters=segments.join('').length;
   const senses=purpose==='translate_metadata'?termAdvice(segments.join('\n'),'',8):[];
   const current=context&&'previous' in context?context:undefined;
-  const build=(context?:PreviousContext|TranslationContext,advice?:typeof senses)=>{
+  const build=(context?:PreviousContext|TranslationContext,advice?:typeof senses,includeCount=true)=>{
     const enriched=context&&'previous' in context;
     const instructions=[content,context&&contextGuide,review&&reviewGuide,(enriched||advice)&&senseGuide,
       enriched&&sectionGuide,enriched&&review&&checkGuide,
-      enriched&&`本批 segments 有 ${segments.length} 个片段，t 必须恰有 ${segments.length} 个字符串，按序一一对应。标题单独占一项。不要合并相邻片段，不要在译文里加入 context 的内容。`].filter(Boolean).join('\n');
+      enriched&&includeCount&&`本批 segments 有 ${segments.length} 个片段，t 必须恰有 ${segments.length} 个字符串，按序一一对应。标题单独占一项。不要合并相邻片段，不要在译文里加入 context 的内容。`].filter(Boolean).join('\n');
     const body={model,messages:[{role:'system',content:instructions},
       {role:'user',content:JSON.stringify({segments,retryReasons:retry?.retryReasons,context,drafts,senses:advice})}],temperature:0.2,
       max_tokens:Math.min(8000,Math.ceil(characters*1.2)+400)+reasoning,
@@ -91,18 +91,12 @@ export async function requestTranslation(articleId:string,bodyRevision:number,se
       requestSummary:{model,segments:segments.length,characters,...(context||advice?{contextVersion:enriched||advice?2:1}:{}),
         ...(enriched&&review?{checks:context.checks?.map(({segment,kind})=>({segment,kind}))??[]}:{})}};
   };
-  const candidates=[build(context,senses.length?senses:undefined)];
+  const request=build(context,senses.length?senses:undefined);
   // 旧批次保留原来的提示词、字段顺序、模型、配置和初译，避免升级后重复计费。
-  if(current)candidates.push(build(current.previous()));
-  if((context&&!review)||senses.length)candidates.push(build());
-  let request=candidates[0]!;
-  if(candidates.length>1){
-    const keys=candidates.map(logicalKeyFor);
-    const [saved]=await sql`SELECT logical_key FROM receipts WHERE logical_key IN ${sql(keys)}
-      ORDER BY (status IN ('pending','unknown')) DESC,(status IN ('received','completed')) DESC,id DESC LIMIT 1`;
-    if(saved)request=candidates[keys.indexOf(saved.logical_key)]!;
-  }
-  const receipt=await paidRequest(request,async()=>{
+  const previousIdentities=[];
+  if(current)previousIdentities.push(build(current.beforeCounts(),undefined,false).identity,build(current.previous()).identity);
+  if((context&&!review)||senses.length)previousIdentities.push(build().identity);
+  const receipt=await paidRequest({...request,previousIdentities},async()=>{
     const {body}=request.identity;
     const response=await guardedFetch(base+'/chat/completions',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+key},body:JSON.stringify(body),timeoutMs:180_000});
     const text=response.text();assertAccepted('llm',response.status,text);

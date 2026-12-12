@@ -251,6 +251,48 @@ test('an interrupted first generation context and its review replay with no new 
   }finally{delete process.env.LLM_REVIEW_MODEL;}
 });
 
+test('pre-count v2 receipts preserve both drafts and reviews before and after token glossary expansion',async()=>{
+  // Captured from 79ed559 with these exact article IDs, local base, model names and draft text.
+  const samples=[
+    ['legacy-window','Keep the context window small.','保持较小的上下文窗口。','校对后保持较小的上下文窗口。',
+      '7e6a86910474b77701e7af38c60b10c573a0c466670bc68467f6aebbd37a7706','4fb46f0497b90c3bc76d84373b2442e29a7413b9eee34165b50a70da4cee0fe6'],
+    ['legacy-token','We charge for input tokens.','输入 token 要计费。','按输入 token 计费。',
+      'fd501b4d55ce58a852dd18e53b7253627ca4e110881035d09ad4acdc13149720','ddfcd4b51ab30332a69d4b3d2c0ba2dc56d9430bfb57c392ed1ed7f619051dd1'],
+  ] as const;
+  const base=process.env.LLM_BASE_URL;
+  process.env.LLM_BASE_URL='http://127.0.0.1:1/v1';
+  process.env.LLM_REVIEW_MODEL='review-fixture';
+  const ids:number[]=[];
+  try{
+    // No new charge can pass the budget, but a saved response can be replayed.
+    await sql`UPDATE budgets SET per_minute=0 WHERE service='llm'`;
+    for(const [id,text,draft,review,initial,checked] of samples){
+      await upsertMaterial({...input('<p>'+text+'</p>'),id});
+      for(const [purpose,model,answer,hash] of [
+        ['translate_body','translation-fixture',draft,initial],['review_body','review-fixture',review,checked],
+      ] as const){
+        const response={choices:[{message:{content:JSON.stringify({t:[answer]})}}]};
+        const [row]=await sql`INSERT INTO receipts(logical_key,service,purpose,subject,model,request,status,attempts,response)
+          VALUES(${'llm:'+purpose+':'+model+':'+hash+':0'},'llm',${purpose},${'article:'+id+'@1'},${model},
+            '{"contextVersion":2}','received',1,${sql.json(response)}) RETURNING id`;
+        ids.push(row!.id);
+      }
+    }
+    for(const status of ['pending','unknown']){
+      await sql`UPDATE receipts SET status=${status} WHERE id IN (${ids[0]!},${ids[3]!})`;
+      assert.equal((await translatePending()).done,0);
+      await sql`UPDATE receipts SET status='received' WHERE id IN (${ids[0]!},${ids[3]!})`;
+    }
+    assert.equal((await translatePending()).done,2);
+    for(const [id,,,review] of samples)assert.equal((await detail(id)).body.html,'<p>'+review+'</p>');
+    const rows=await sql`SELECT status,attempts FROM receipts WHERE id IN ${sql(ids)}`;
+    assert.ok(rows.length===4&&rows.every(r=>r.status==='completed'&&r.attempts===1));
+  }finally{
+    await sql`UPDATE budgets SET per_minute=1000 WHERE service='llm'`;
+    process.env.LLM_BASE_URL=base;delete process.env.LLM_REVIEW_MODEL;
+  }
+});
+
 test('review gets grounded checks, respects a late withdrawal and reuses both answers after permission returns',async()=>{
   const previous=process.env.LLM_BASE_URL;
   const reached=gate(),release=gate();

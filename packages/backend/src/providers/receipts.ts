@@ -165,6 +165,8 @@ export interface ReceiptRequest {
   subject?: string | null;
   /** Everything that determines the output. Hashed into the logical key; only a redacted summary is stored. */
   identity: unknown;
+  /** Earlier encodings of this same request, with identical service, model, purpose and retry tag. */
+  previousIdentities?: readonly unknown[];
   /** Stored for diagnosis; must not contain secrets. */
   requestSummary?: Record<string, unknown>;
   /** Distinguishes an explicit re-run (e.g. admin "re-evaluate") from recovery of the same request. */
@@ -371,13 +373,19 @@ async function legacyMpReceipt(tx: Db, req: ReceiptRequest, key: string, canAdop
  */
 export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallOutcome>, beforeRequest?: (tx: Db) => Promise<void>): Promise<ReceiptResult> {
   const logicalKey = logicalKeyFor(req);
+  const previous = req.previousIdentities?.map(identity => logicalKeyFor({ ...req, identity }));
 
   const claimed = await sql.begin(async (tx) => {
     // Serialise budget checks per service so concurrent workers cannot overshoot.
     await tx`SELECT pg_advisory_xact_lock(hashtext(${"budget:" + req.service}))`;
     if (req.legacyJinaBody) await adoptJinaBodyReceipt(tx, logicalKey, req.legacyJinaBody);
+    // Check earlier formats inside the same claim lock. Never send an obsolete prompt for a failed attempt.
+    const match = previous?.length ? tx`
+      WHERE logical_key = ${logicalKey} OR (logical_key IN ${tx(previous)} AND status <> 'failed')
+      ORDER BY (status IN ('pending','unknown')) DESC, (status IN ('received','completed')) DESC, id DESC LIMIT 1`
+      : tx`WHERE logical_key = ${logicalKey}`;
     let [existing] = await tx<ReceiptRow[]>`
-      SELECT id, status, response, request, created_at, updated_at FROM receipts WHERE logical_key = ${logicalKey} FOR UPDATE`;
+      SELECT id, status, response, request, created_at, updated_at FROM receipts ${match} FOR UPDATE`;
     if (req.legacyMpArticle && (!existing || existing.status === "failed")) {
       const legacy = await legacyMpReceipt(tx, req, logicalKey, !existing);
       if (legacy && (!existing || legacy.status !== "failed")) existing = legacy;
