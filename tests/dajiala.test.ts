@@ -4,12 +4,15 @@
 import { gate, Reply, stub, tag, disconnect } from "./setup.ts";
 import assert from "node:assert/strict";
 import http from "node:http";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { after, before, test } from "node:test";
 import { config } from "@agidawn/backend/config";
 import { closeDb, sql } from "@agidawn/backend/db";
 import { stopBoss } from "@agidawn/backend/jobs/queue";
 import { mpArticle } from "@agidawn/backend/providers/dajiala";
-import { logicalKeyFor } from "@agidawn/backend/providers/receipts";
+import { confirmMpReceipt, logicalKeyFor } from "@agidawn/backend/providers/receipts";
+import { autoReleaseUnknownReceipts, releaseReceipt } from "@agidawn/backend/operations/recover";
 import { checkMpAccount } from "@agidawn/backend/sources/mp";
 
 const T = tag();
@@ -164,16 +167,16 @@ for (const variant of ["absent", "stable", "changed"]) test(`a takeover before t
 test("legacy WeChat receipts match the stored URL even before insertion, without conflating distinct posts", async () => {
   const id = "legacy-" + tag(), url = MP_URL + "-" + id;
   await sql`INSERT INTO sources(id,name,kind,config) VALUES(${id},'legacy','mp_account',${sql.json({ghid:id})})`;
-  for (const [suffix, status] of [["a","unknown"], ["b","received"]] as const) {
+  for (const [suffix, status] of [["a","unknown"], ["b","received"], ["d","received"]] as const) {
     const link = url + suffix + "?scene=1";
-    const key = logicalKeyFor({service:"dajiala", purpose:"mp_article", identity:{article:suffix === "a" ? link : id}});
-    await sql`INSERT INTO receipts(logical_key, service, purpose, subject, status, request, response)
-      VALUES(${key},'dajiala','mp_article',${id},${status},${sql.json({url:link})},
+    const key = logicalKeyFor({service:"dajiala", purpose:"mp_article", identity:{article:suffix === "b" ? id : link}});
+    await sql`INSERT INTO receipts(logical_key, service, purpose, subject, status, request, attempts, response)
+      VALUES(${key},'dajiala','mp_article',${id},${status},${sql.json({url:link})},${suffix === "d" ? 2 : 1},
         ${status === "received" ? sql.json({content:"<p>Stored answer</p>"}) : null})`;
   }
   const calls: string[] = [];
   const provider = await stub((_hit, req) => {
-    if (req.url.includes("post_history")) return {code:0, data:["a","b","c"].map((suffix, i) => ({
+    if (req.url.includes("post_history")) return {code:0, data:["a","b","c","d"].map((suffix, i) => ({
       url:url+suffix+"?scene=2", sn:suffix === "c" ? id : undefined, title:suffix, position:i+1, post_time:Math.floor(Date.now()/1000)-60-i,
     }))};
     calls.push(new URL(req.url, "http://localhost").searchParams.get("url")!);
@@ -184,7 +187,143 @@ test("legacy WeChat receipts match the stored URL even before insertion, without
     assert.equal((await checkMpAccount(id, "schedule")).status, "ok");
     assert.deepEqual(calls, [url+"c?scene=2"]);
     const rows = await sql`SELECT title, body_text FROM articles WHERE source_id=${id} ORDER BY title`;
-    assert.deepEqual(rows.map(r => [r.title, r.body_text]), [["a",null],["b","Stored answer"],["c","New answer"]]);
+    assert.deepEqual(rows.map(r => [r.title, r.body_text]), [["a",null],["b","Stored answer"],["c","New answer"],["d","Stored answer"]]);
+  } finally { process.env.DAJIALA_BASE_URL = dajiala.url; await provider.close(); }
+});
+
+// Before URL keys, a second send with the same sn reused the first receipt, including its
+// original request.url. Recreate that storage format from the two real requests to the stub.
+async function legacySchedule(id: string, sn: string) {
+  assert.equal((await checkMpAccount(id, "schedule")).status, "ok");
+  const oldKey = logicalKeyFor({service:"dajiala", purpose:"mp_article", identity:{article:sn}});
+  await sql.begin(async tx => {
+    const [a,b] = await tx`SELECT id, status FROM receipts WHERE subject=${id} AND purpose='mp_article' ORDER BY id`;
+    assert.equal(a!.status, "failed");
+    await tx`UPDATE receipt_attempts SET receipt_id=${a!.id}, attempt=2 WHERE receipt_id=${b!.id}`;
+    await tx`UPDATE receipts a SET logical_key=${oldKey}, request=a.request-'articleKey', attempts=2,
+      status=b.status, response=b.response, error=b.error, received_at=b.received_at, usage=b.usage
+      FROM receipts b WHERE a.id=${a!.id} AND b.id=${b!.id}`;
+    await tx`DELETE FROM receipts WHERE id=${b!.id}`;
+  });
+}
+
+for (const blank of [false,true]) for (const lost of [false,true]) {
+  test(`upgrading a shared legacy sn preserves the ambiguous receipt (empty=${blank}, lost=${lost})`, async () => {
+    const id = "upgrade-" + tag(), sn = blank ? "" : id, base = MP_URL + "-" + id;
+    await sql`INSERT INTO sources(id,name,kind,config) VALUES(${id},'upgrade','mp_account',${sql.json({ghid:id})})`;
+    const calls: string[] = [];
+    let lists = 0;
+    const provider = await stub((_hit, req) => {
+      if (req.url.includes("post_history")) {
+        ++lists;
+        return {code:0, data:(lists === 1 ? ["A","B"] : ["A","B","C"]).map((title,i) => ({
+          url:base+title+"?scene="+lists, sn:title === "C" ? id+"-new" : sn, title, position:i+1, post_time:Math.floor(Date.now()/1000)-60-i,
+        }))};
+      }
+      const post = new URL(new URL(req.url,"http://localhost").searchParams.get("url")!).pathname.slice(-1);
+      calls.push(post);
+      if (calls.length === 1) return new Reply(503, {});
+      if (calls.length === 2 && lost) return disconnect;
+      return {code:0, content:"<p>Body "+post+"</p>"};
+    });
+    process.env.DAJIALA_BASE_URL = provider.url;
+    try {
+      await legacySchedule(id, sn);
+      const [old] = await sql`SELECT * FROM receipts WHERE subject=${id} AND purpose='mp_article'`;
+      assert.deepEqual([old!.attempts,old!.status,old!.request.url], [2,lost ? "unknown" : "received",base+"A?scene=1"]);
+      assert.deepEqual(calls, ["A","B"]);
+      const before = await sql`SELECT * FROM receipt_attempts WHERE receipt_id=${old!.id} ORDER BY attempt`;
+      assert.deepEqual(before.map(r=>r.status), ["failed", old!.status]);
+      assert.equal((await checkMpAccount(id,"manual")).status, "ok");
+      const rows = await sql`SELECT id,title,body_text,raw#>>'{dajiala,bodyRetry,attempts}' AS retries FROM articles WHERE source_id=${id} ORDER BY title`;
+      assert.deepEqual(rows.map(r=>[r.title,r.body_text,r.retries]), [
+        ["A",null,"1"], ["B",lost ? null : "Body B",lost ? "0" : null], ["C","Body C",null],
+      ]);
+      assert.deepEqual(calls, ["A","B","C"]);
+      if (lost) {
+        await autoReleaseUnknownReceipts(Date.now()+3600_000);
+        await assert.rejects(releaseReceipt(old!.id,{billed:null,note:"billing only"},"test"), /文章归属/);
+      }
+      assert.deepEqual((await sql`SELECT * FROM receipts WHERE id=${old!.id}`)[0],old);
+      assert.deepEqual(await sql`SELECT * FROM receipt_attempts WHERE receipt_id=${old!.id} ORDER BY attempt`, before);
+      const proof = {receiptId:old!.id, attempts:2, articleId:rows[1]!.id, reason:"provider confirmed last request was B"};
+      await assert.rejects(confirmMpReceipt({...proof, attempts:3}), /尝试次数/);
+      await assert.rejects(confirmMpReceipt({...proof, articleId:rows[2]!.id}), /不匹配/);
+      const [db] = await sql`SELECT current_database() AS name`;
+      await promisify(execFile)(process.execPath, ["scripts/confirm-mp-receipt.ts", "--database", db!.name,
+        "--receipt", String(old!.id), "--attempts", "2", "--article", proof.articleId, "--reason", proof.reason]);
+      const [bound] = await sql`SELECT status, request FROM receipts WHERE id=${old!.id}`;
+      assert.equal(bound!.status, old!.status);
+      assert.equal(bound!.request.confirmedArticleId, proof.articleId);
+      assert.equal((await sql`SELECT 1 FROM audit_log WHERE action='receipt.attribute' AND subject=${"receipt:"+old!.id}`).length, 1);
+      if (lost) {
+        await autoReleaseUnknownReceipts(Date.now()+3600_000);
+        assert.equal((await sql`SELECT status FROM receipts WHERE id=${old!.id}`)[0]!.status, "unknown");
+        await releaseReceipt(old!.id,{billed:false,note:"verified provider did not bill"},"test");
+      } else {
+        const answer = await mpArticle(base+"B?scene=3", {subject:id, identity:sn});
+        assert.equal(answer.receiptId,old!.id);
+        assert.equal(answer.content,"<p>Body B</p>");
+      }
+      assert.deepEqual(calls, ["A","B","C"]);
+    } finally {
+      process.env.DAJIALA_BASE_URL = dajiala.url;
+      await provider.close();
+      // Empty sn was a single global key, even for unrelated accounts in these fixtures.
+      await sql`DELETE FROM receipts WHERE subject=${id}`;
+    }
+  });
+}
+
+test("a legacy retry on another account is still recognized after interruption before insertion and a changed sn", async () => {
+  const id = "other-"+tag(), first = "first-"+tag(), base = MP_URL+"-"+id;
+  await sql`INSERT INTO sources(id,name,kind,config) VALUES(${id},'other','mp_account',${sql.json({ghid:id})})`;
+  // Only the first account's URL and the second account's original listing survived the interruption.
+  const oldKey = logicalKeyFor({service:"dajiala", purpose:"mp_article", identity:{article:""}});
+  await sql`INSERT INTO receipts(logical_key,service,purpose,subject,status,response)
+    VALUES(${id},'dajiala','mp_history',${id},'received',${sql.json({data:[{url:base+"B?scene=1",sn:""}]})})`;
+  const [old] = await sql`INSERT INTO receipts(logical_key,service,purpose,subject,status,attempts,request)
+    VALUES(${oldKey},'dajiala','mp_article',${first},'unknown',2,${sql.json({url:base+"A?scene=1"})}) RETURNING id`;
+  const calls:string[] = [];
+  const provider = await stub((_hit,req) => {
+    if (req.url.includes("post_history")) return {code:0,data:["B","C"].map((title,i)=>({
+      url:base+title+"?scene=2", title, position:i+1, post_time:Math.floor(Date.now()/1000)-60-i, sn:id+title,
+    }))};
+    calls.push(new URL(req.url,"http://localhost").searchParams.get("url")!);
+    return {code:0,content:"<p>New body</p>"};
+  });
+  process.env.DAJIALA_BASE_URL = provider.url;
+  try {
+    assert.equal((await checkMpAccount(id,"manual")).status, "ok");
+    assert.deepEqual(calls, [base+"C?scene=2"]);
+    const rows = await sql`SELECT id,title,body_text FROM articles WHERE source_id=${id} ORDER BY title`;
+    assert.deepEqual(rows.map(r=>[r.title,r.body_text]), [["B",null],["C","New body"]]);
+    const proof = {receiptId:old!.id, attempts:2, reason:"provider confirmed B"};
+    await assert.rejects(confirmMpReceipt({...proof,articleId:rows[1]!.id}),/不匹配/);
+    await confirmMpReceipt({...proof,articleId:rows[0]!.id});
+    const [bound] = await sql`SELECT subject,status FROM receipts WHERE id=${old!.id}`;
+    assert.deepEqual([bound!.subject,bound!.status],[id,"unknown"]);
+  } finally {
+    process.env.DAJIALA_BASE_URL = dajiala.url;
+    await provider.close();
+  }
+});
+
+test("new URL-based attempts with an empty sn retry independently", async () => {
+  const subject = tag(), url = MP_URL+"-"+subject, opts = {subject,identity:""};
+  const calls:string[] = [];
+  const provider = await stub((_hit, req) => {
+    const post = new URL(new URL(req.url,"http://localhost").searchParams.get("url")!).pathname.slice(-1);
+    calls.push(post);
+    return calls.length === 1 ? new Reply(503,{}) : {code:0,content:"Body "+post};
+  });
+  process.env.DAJIALA_BASE_URL = provider.url;
+  try {
+    await assert.rejects(mpArticle(url+"A",opts),/503/);
+    assert.equal((await mpArticle(url+"B",opts)).content,"Body B");
+    assert.equal((await mpArticle(url+"A?scene=2",opts)).content,"Body A");
+    assert.equal((await mpArticle(url+"B?scene=2",opts)).content,"Body B");
+    assert.deepEqual(calls,["A","B","A"]);
   } finally { process.env.DAJIALA_BASE_URL = dajiala.url; await provider.close(); }
 });
 

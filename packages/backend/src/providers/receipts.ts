@@ -6,8 +6,9 @@
 // 4. A request whose outcome is unknown (timeout after sending, crash mid-flight) is not re-sent by the
 //    caller. ops.recover releases it once after 30 minutes (operations/recover.ts), so a lost answer
 //    costs at most one repeat; after that it waits for the admin. A primary handed to a backup stays
-//    unknown for billing and is not automatically released or sent again.
+//    unknown for billing. Unattributed legacy WeChat retries also require separate verification.
 import { setTimeout as delay } from "node:timers/promises";
+import { audit, Conflict } from "../audit.ts";
 import { sql, type Db } from "../db.ts";
 import { sha256, stableJson } from "../lib/ids.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
@@ -269,16 +270,89 @@ async function adoptJinaBodyReceipt(tx: Db, key: string, {targetUrl, subject, ta
         ORDER BY (status IN ('pending','unknown')) DESC, id DESC LIMIT 1 FOR UPDATE)`;
 }
 
-// Old listings used a mutable sn or the whole link. A shared sn alone cannot prove two posts
-// are the same. Check the requested URL, including unresolved calls made before the first insert.
+// A legacy retry retained only the first URL. Until a URL key is proven or the last attempt
+// is attributed by an operator, billing confirmation alone cannot safely release it.
+export function unboundMpRetry(r: ReturnType<typeof sql> = sql`receipts`) {
+  return sql`(${r}.service='dajiala' AND ${r}.purpose='mp_article' AND ${r}.attempts>1
+    AND ${r}.request->>'articleKey' IS NULL)`;
+}
+
+function oldMpKey(article: string) {
+  return logicalKeyFor({service:"dajiala", purpose:"mp_article", identity:{article}});
+}
+
+// The old sn key was global. The last send could be for another account, before its post
+// was inserted. Its listing can establish a possible match, never the owner of the reply.
+async function listedForRetry(tx: Db, source: string, articleKey: string, ids: number[]) {
+  if (!ids.length) return;
+  const posts = await tx<{id:number; logical_key:string; url:string | null; sn:string | null}[]>`
+    SELECT DISTINCT r.id, r.logical_key, post->>'url' AS url, post->>'sn' AS sn
+    FROM receipts r
+    LEFT JOIN receipt_attempts a ON a.receipt_id=r.id AND a.attempt=r.attempts
+    JOIN receipts h ON h.subject=${source} AND h.service='dajiala' AND h.purpose='mp_history'
+      AND h.status IN ('received','completed') AND h.created_at <= coalesce(a.started_at,r.updated_at)
+    CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(h.response->'data')='array'
+      THEN h.response->'data' ELSE '[]'::jsonb END) post
+    WHERE r.id IN ${tx(ids)}`;
+  return posts.find(p => p.url && identityKeyForUrl(p.url) === articleKey && oldMpKey(p.sn ?? p.url) === p.logical_key)?.id;
+}
+
+/** Offline attribution after verifying the final request with the provider. Never release or resend here. */
+export async function confirmMpReceipt(input: {receiptId:number; attempts:number; articleId:string; reason:string}) {
+  const {receiptId, attempts, articleId, reason} = input;
+  if (!reason.trim()) throw new Error("请记录核对末次请求的依据");
+  return sql.begin(async tx => {
+    await tx`SELECT pg_advisory_xact_lock(hashtext('budget:dajiala'))`;
+    const [row] = await tx`
+      SELECT r.logical_key, r.subject, r.status, r.request->>'url' AS first_url,
+        a.source_id, a.identity_key, a.url, a.raw#>>'{dajiala,sn}' AS sn
+      FROM receipts r JOIN articles a ON a.id=${articleId}
+      WHERE r.id=${receiptId} AND r.attempts=${attempts}
+        AND ${unboundMpRetry(sql`r`)} AND r.status IN ('received','completed','unknown')
+      FOR UPDATE OF r FOR SHARE OF a`;
+    if (!row || !row.first_url || row.logical_key === oldMpKey(row.first_url)) {
+      throw new Conflict("请核对回执、尝试次数和文章，仅处理归属不明的旧版回执");
+    }
+    const articleKey = identityKeyForUrl(row.url);
+    const localMatch = row.source_id === row.subject && (articleKey === identityKeyForUrl(row.first_url) ||
+      (row.sn !== null && oldMpKey(row.sn) === row.logical_key));
+    if (!articleKey || articleKey !== row.identity_key ||
+        (!localMatch && !await listedForRetry(tx,row.source_id,articleKey,[receiptId]))) {
+      throw new Conflict("该文章与旧回执的请求记录不匹配");
+    }
+    const key = logicalKeyFor({service:"dajiala", purpose:"mp_article", identity:{articleKey}});
+    if ((await tx`SELECT 1 FROM receipts WHERE logical_key=${key}`).length) throw new Conflict("该文章已有独立回执，请单独核对");
+    await tx`UPDATE receipts SET logical_key=${key}, subject=${row.source_id}, updated_at=now(),
+      request=request || ${tx.json({articleKey, confirmedArticleId:articleId})} WHERE id=${receiptId}`;
+    await audit("maintenance", "receipt.attribute", "receipt:"+receiptId, reason,
+      {logicalKey:row.logical_key, subject:row.subject, attempts, status:row.status},
+      {logicalKey:key, subject:row.source_id, articleId, status:row.status}, {db:tx});
+    return {receiptId, articleId, status:row.status};
+  });
+}
+
 async function legacyMpReceipt(tx: Db, req: ReceiptRequest, key: string, canAdopt: boolean) {
   const {articleKey, identity} = req.legacyMpArticle!;
-  const oldKey = logicalKeyFor({...req, identity:{article:identity}});
-  const candidates = await tx<{id:number; url:string}[]>`
-    SELECT id, request->>'url' AS url FROM receipts
-    WHERE service='dajiala' AND purpose='mp_article' AND NOT (request ? 'articleKey')
-      AND (subject=${req.subject ?? null} OR logical_key=${oldKey} OR status IN ('pending','unknown'))`;
-  const ids = candidates.filter(r => r.url && identityKeyForUrl(r.url) === articleKey).map(r => r.id);
+  const oldKey = oldMpKey(identity);
+  const candidates = await tx<{id:number; url:string | null; logical_key:string; attempts:number; status:string}[]>`
+    SELECT id, request->>'url' AS url, logical_key, attempts, status FROM receipts
+    WHERE service='dajiala' AND purpose='mp_article' AND request->>'articleKey' IS NULL
+      AND (subject=${req.subject ?? null} OR logical_key=${oldKey} OR status IN ('pending','unknown')
+        OR (attempts>1 AND status IN ('received','completed')))`;
+  const ids: number[] = [], ambiguous: number[] = [];
+  const message = "旧版公众号正文回执需要核对末次请求的文章归属";
+  for (const r of candidates) {
+    const sameUrl = r.url && identityKeyForUrl(r.url) === articleKey;
+    // Multiple attempts on a shared (even empty) sn may have requested different posts.
+    // Both the first URL and the old key are possible matches, neither proves ownership.
+    if (r.attempts > 1 && (!r.url || oldMpKey(r.url) !== r.logical_key)) {
+      if (r.status === "failed") continue;
+      if (sameUrl || r.logical_key === oldKey) throw new ReceiptUnknownError(r.id, message);
+      ambiguous.push(r.id);
+    } else if (sameUrl) ids.push(r.id);
+  }
+  const match = req.subject && await listedForRetry(tx,req.subject,articleKey,ambiguous);
+  if (match) throw new ReceiptUnknownError(match, message);
   if (!ids.length) return;
   const [row] = await tx<ReceiptRow[]>`
     SELECT * FROM (
@@ -465,7 +539,8 @@ export function awaitingRelease(receipt: ReturnType<typeof sql> = sql`receipts`)
  */
 export async function releaseUnknownReceipt(db: Db, id: number, error: string): Promise<{ subject: string | null; purpose: string } | null> {
   const [released] = await db<{ subject: string | null; purpose: string }[]>`
-    UPDATE receipts SET status = 'failed', error = ${error}, updated_at = now() WHERE id = ${id} AND status = 'unknown' RETURNING subject, purpose`;
+    UPDATE receipts SET status = 'failed', error = ${error}, updated_at = now()
+    WHERE id = ${id} AND status = 'unknown' AND NOT ${unboundMpRetry()} RETURNING subject, purpose`;
   if (released) await db`UPDATE receipt_attempts SET status = 'failed', error = ${error} WHERE receipt_id = ${id} AND status = 'unknown'`;
   return released ?? null;
 }
