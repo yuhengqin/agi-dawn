@@ -8,7 +8,7 @@ import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 import { promisify } from "node:util";
@@ -247,6 +247,24 @@ test("local retention keeps three dump/archive pairs without deleting source att
   assert.deepEqual(await readFile(path.join(config.dataDir, "feedback-screenshots/retained.png")), PNG);
 });
 
+test("reclaims interrupted local runs without touching live or unmarked artifacts", async () => {
+  const dir = path.join(config.dataDir,"backups");
+  await mkdir(dir);
+  const prefix = ".running-" + createHash("sha256").update(JSON.stringify([hostname(), sql.options.database])).digest("hex") + "-";
+  const leftover = async (pid: number) => {
+    const stamp = "20260101000000000-" + crypto.randomUUID();
+    const files = [prefix + pid + "-" + stamp, stem + "-" + stamp + ".dump", stem + "-group-" + stamp + ".json.pending"];
+    for (const name of files) await writeFile(path.join(dir, name), "fixture");
+    return files;
+  };
+  const stale = await leftover(2147483647), active = await leftover(process.pid);
+  await writeFile(path.join(dir,"legacy.dump"),"fixture");
+  await runBackup(NOW, {localOnly:true});
+  const files = await readdir(dir);
+  assert.ok(stale.every(name => !files.includes(name)));
+  assert.ok([...active, "legacy.dump"].every(name => files.includes(name)));
+});
+
 test("a failed same-minute retry cannot overwrite a completed backup group",async()=>{
   await save('uploads/immutable.txt',Buffer.from('first version'));
   const first=await runBackup(NOW);
@@ -259,6 +277,7 @@ test("a failed same-minute retry cannot overwrite a completed backup group",asyn
   for(const [key,bytes] of shipped)assert.deepEqual(objects.get(key),bytes,'published cloud objects stay immutable');
   const manifests=(await readdir(path.join(config.dataDir,'backups'))).filter(file=>file.includes('-group-')&&file.endsWith('.json'));
   assert.equal(manifests.length,1,'failed retry publishes no complete group');
+  assert.deepEqual((await readdir(path.join(config.dataDir, "backups"))).sort(), files.map(file => path.basename(file)).sort());
 });
 
 test("a failed database dump keeps connection credentials out of argv and the reported error", async () => {

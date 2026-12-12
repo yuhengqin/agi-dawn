@@ -48,8 +48,17 @@ export async function runMigrations(sql: postgres.Sql, root: string, { backupWai
   try {
     await session`SET lock_timeout = '1s'`;
     await session`SET statement_timeout = '10s'`;
-    await session`CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`;
-    const applied = new Set((await session<{ name: string }[]>`SELECT name FROM schema_migrations`).map((row) => row.name));
+    const [schema] = await session`SELECT to_regclass('schema_migrations') IS NOT NULL AS ledger,
+      EXISTS (SELECT 1 FROM pg_class WHERE relnamespace IN
+        (SELECT unnest(current_schemas(false))::regnamespace) AND relkind IN ('r','p','f','m')) AS populated`;
+    const applied = new Set(schema!.ledger
+      ? (await session<{ name: string }[]>`SELECT name FROM schema_migrations`).map(row => row.name)
+      : []);
+    // These historical drops only bootstrap a new reader. A partial ledger is not proof of origin.
+    if (schema!.populated && prepared.some(m => m.name.startsWith("0100_reader_drop_") && !applied.has(m.name))) {
+      throw new Error("0100_reader_drop migrations require an empty database. Preserve this database and initialize a new one.");
+    }
+    if (!schema!.ledger) await session`CREATE TABLE schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`;
     let count = 0;
     for (const { name, text, plan } of prepared) {
       if (applied.has(name)) continue;

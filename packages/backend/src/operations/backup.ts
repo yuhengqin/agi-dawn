@@ -6,6 +6,7 @@ import { createHash, createHmac, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { hostname } from "node:os";
 import { promisify } from "node:util";
 import { beijingDate, beijingWeekday } from "@agidawn/contracts/time";
 import { config } from "../config.ts";
@@ -78,11 +79,47 @@ async function upload(s: Store, key: string, file: string, sha: string, size: nu
 }
 
 export async function runBackup(now = new Date(),options:{localOnly?:boolean}={}) {
-  const s = options.localOnly?null:store();
+  const s = options.localOnly ? null : store();
+  if (!s && !options.localOnly) throw new Error("backup not started: object store credentials are not configured");
   const dir = path.join(config.dataDir, "backups");
   await mkdir(dir, { recursive: true });
   const stamp = now.toISOString().replace(/\D/g, "")+"-"+randomUUID();
   const database = sql.options.database;
+  const prefix = ".running-" + hex(JSON.stringify([hostname(), database])) + "-";
+  // Only reclaim runs with our own marker and a dead local owner. Leave legacy and damaged groups alone.
+  for (const entry of await readdir(dir)) {
+    if (!entry.startsWith(prefix)) continue;
+    const match = /^(\d+)-(\d{17}-[0-9a-f-]{36})$/.exec(entry.slice(prefix.length));
+    if (!match) continue;
+    try { process.kill(Number(match[1]), 0); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ESRCH") await finishRun(dir, database, match[2]!, entry);
+    }
+  }
+  const marker = prefix + process.pid + "-" + stamp;
+  await writeFile(path.join(dir, marker), "", { flag: "wx", mode: 0o600 });
+  try {
+    return await createBackup(now, s, dir, database, stamp);
+  } finally {
+    await finishRun(dir, database, stamp, marker);
+  }
+}
+
+async function finishRun(dir: string, database: string, stamp: string, marker: string) {
+  const names = backupGroupNames(database, stamp);
+  const published = await stat(path.join(dir, names.manifest)).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (!published) {
+    for (const name of [names.dump, names.files, names.manifest + ".pending", path.basename(names.dump, ".dump") + ".files-list"]) {
+      await rm(path.join(dir, name), { force: true });
+    }
+  }
+  await rm(path.join(dir, marker), { force: true });
+}
+
+async function createBackup(now: Date, s: Store | null, dir: string, database: string, stamp: string) {
   const names = backupGroupNames(database, stamp);
   const dump = path.join(dir, names.dump);
   // execFile includes argv in failures. Give libpq credentials through its environment so neither
@@ -162,7 +199,7 @@ export async function runBackup(now = new Date(),options:{localOnly?:boolean}={}
     }
   }
   let group:{manifest:string;dump:string;files:string}|undefined;
-  const complete=!filesError&&!!(s||options.localOnly);
+  const complete = !filesError;
   if(complete){
     const manifest=path.join(dir,names.manifest);
     const artifacts=await Promise.all([dump,files].map(async file=>({file:path.basename(file),bytes:(await stat(file)).size,sha256:await fileSha256(file)})));
@@ -180,7 +217,6 @@ export async function runBackup(now = new Date(),options:{localOnly?:boolean}={}
   const summary = { at: now.toISOString(), uploaded: !!s && !filesError,complete,group,objects: out, ...(filesError ? { filesError } : {}) };
   await sql`INSERT INTO settings (key, value, updated_by) VALUES ('backup.last', ${sql.json(summary as never)}, 'backup')
             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`;
-  if (!s&&!options.localOnly) throw new Error("backup made locally but not uploaded: object store credentials are not configured");
-  if (filesError) throw new Error(`database backed up, but the file archive failed: ${filesError}`);
+  if (filesError) throw new Error(`${s ? "database backed up, but the " : ""}file archive failed: ${filesError}`);
   return summary;
 }

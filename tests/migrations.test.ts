@@ -49,6 +49,32 @@ function fixture(files: Record<string, string>) {
   return root;
 }
 
+test("an empty reader schema can bootstrap and reopen but a legacy schema without a ledger is untouched", async () => {
+  const root = fixture({"database/migrations/0100_reader_drop_legacy.sql": "DROP TABLE IF EXISTS migration_legacy;"});
+  await db`CREATE SCHEMA initial_reader`;
+  await db`SET search_path TO initial_reader`;
+  try {
+    await db`CREATE TABLE migration_legacy (id int)`;
+    await assert.rejects(runMigrations(db, root), /0100_reader_drop.*empty/i);
+    assert.equal((await db`SELECT to_regclass('schema_migrations') AS name`)[0].name, null);
+    await db`DROP TABLE migration_legacy`;
+    assert.equal(await runMigrations(db, root), 1);
+    assert.equal(await runMigrations(db, root), 0);
+  } finally { await db`RESET search_path`; }
+});
+
+test("pending reader drops refuse existing databases before unrelated migrations run", async () => {
+  const root = fixture({
+    "database/migrations/0099_before_drop.sql": "CREATE TABLE migration_must_not_run (id int);",
+    "database/migrations/0100_reader_drop_legacy.sql": "DROP TABLE IF EXISTS migration_legacy;",
+  });
+  await db`CREATE TABLE migration_legacy (id int)`;
+  await db`INSERT INTO migration_legacy VALUES (1)`;
+  await assert.rejects(runMigrations(db, root), /0100_reader_drop.*empty/i);
+  assert.equal((await db`SELECT to_regclass('migration_must_not_run') AS name`)[0].name, null);
+  assert.equal((await db`SELECT id FROM migration_legacy`)[0].id, 1);
+});
+
 test("unsafe later files and duplicate module names fail before any change", async () => {
   await assert.rejects(runMigrations(db, fixture({
     "database/migrations/9000_first.sql": "CREATE TABLE migration_never_created (id int);",
