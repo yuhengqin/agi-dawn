@@ -47,6 +47,12 @@
 .research-answer h3 { margin-top: 12px; font-size: 15px; color: var(--ink); }
 .research-question { font-weight: 550; margin-bottom: 6px; color: var(--ink); }
 .research-answer [role="status"] { margin-top: 8px; }
+.research-answer .research-actions [role="status"] { margin-top: 0; }
+.research-group { margin-top: 24px; }
+.research-group h2 { color: var(--ink-2); }
+.research-guide { margin-top: 6px; font-size: 13px; }
+.research-guide summary { cursor: pointer; color: var(--accent-ink); line-height: 28px; }
+.research-guide code { font-family: var(--font-mono); }
 .research-claim { margin-top: 6px; }
 .research-claim p { font-size: 16px; line-height: 1.85; color: var(--ink); }
 .research-claim button { min-width: 32px; }

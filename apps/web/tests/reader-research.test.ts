@@ -1,13 +1,75 @@
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
 import {chromium,expect} from './browser.ts';
 import {fakeApi,itemDetail,startWebServer,visit} from './web-server.ts';
-import type {ResearchHit,ResearchQuestion,ResearchRef} from '../../../modules/reader/contracts.ts';
+import type {ResearchHit,ResearchProgress,ResearchQuestion,ResearchRef} from '../../../modules/reader/contracts.ts';
 
 const root='/api/admin/reader',base=root+'/questions';
 const stamp='2026-12-01T08:00:00Z';
 const hit:ResearchHit={key:'archive:archive-one',field:'archive',title:'恢复任务',articleId:'worker',source:'工程实践',
   author:'早期作者',archivedAt:stamp,discoveredAt:stamp,publishedAt:null,text:'Record a checkpoint after every step.',revision:2,part:1,block:2,fingerprint:'a'.repeat(32)};
+
+test('topic review is opt-in, selects evidence, follows duplicates and stops stale downloads',async()=>{
+  const topic={id:'progress',question:'如何从检查点恢复长任务？',pins:[],memo:'已有记录',version:3,
+    tracking:true,unread:0,createdAt:stamp,updatedAt:stamp};
+  const entry={quote:hit.text,field:'archive' as const,source:hit.source,author:hit.author,title:hit.title,
+    publishedAt:null,discoveredAt:stamp,path:'/admin/reader/snapshots/abc#research-block-2',sameAs:null};
+  const report:ResearchProgress={question:topic.question,version:topic.version,fingerprint:'b'.repeat(64),
+    unavailable:1,moreSeen:0,moreIncoming:0,materials:[
+      {...entry,number:1,group:'pinned'},
+      {...entry,number:2,group:'seen',title:'恢复日志',quote:'先检查磁盘空间。'},
+      {...entry,number:3,group:'incoming',title:'验证恢复点',quote:'先校验检查点，再恢复执行。'},
+      {...entry,number:4,group:'incoming',sameAs:1,title:'保留任务状态'},
+    ]};
+  let reads=0,downloads=0;
+  const web=await startWebServer(fakeApi(async(url,res,req)=>{
+    if(url.pathname==='/api/admin/me')return {name:'Owner',csrf:'fixture'};
+    if(url.pathname===root+'/research')return {questions:[{...topic,pinCount:0}],recent:[],local:false,answers:false};
+    if(url.pathname===base+'/progress')return {question:topic,inbox:[],pinned:[]};
+    if(url.pathname!==base+'/progress/progress')return;
+    if(req.method==='GET'){
+      reads++;
+      if(reads===1){res.statusCode=503;return {};}
+      return report;
+    }
+    assert.equal(req.method,'POST');assert.equal(req.headers['x-csrf-token'],'fixture');
+    let body='';for await(const chunk of req)body+=chunk;
+    assert.deepEqual(JSON.parse(body),{fingerprint:report.fingerprint,numbers:[3]});
+    downloads++;
+    if(downloads===2){res.statusCode=409;return {detail:'材料已更新'};}
+    return {format:'agidawn-research-v1',materials:[report.materials[2]]};
+  }));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage({viewport:{width:1280,height:850}});
+    const button=(name:string)=>page.getByRole('button',{name,exact:true});
+    await visit(page,web.origin+'/admin/reader/research');
+    await page.getByRole('button',{name:/如何从检查点/}).click();
+    const memo=page.getByRole('textbox',{name:'专题笔记'});
+    await memo.fill('未保存的想法');assert.equal(reads,0);
+    await button('对照线索').press('Enter');
+    await expect(page.getByRole('alert')).toContainText('未能读取研究材料');
+    await button('刷新材料').click();
+    await expect(page.getByText('已选 2 / 4')).toBeVisible();
+    await expect(page.getByText(/1 条材料已更新/)).toBeVisible();
+    await button('与 [1] 摘录相同').click();
+    await expect(page.getByRole('article').filter({hasText:'恢复任务'})).toBeFocused();
+    await page.getByRole('checkbox',{name:'选用摘录 1'}).uncheck();
+    await page.getByRole('checkbox',{name:'选用摘录 3'}).uncheck();
+    await expect(button('下载研究材料')).toBeDisabled();
+    await page.getByRole('checkbox',{name:'选用摘录 3'}).check();
+    const download=page.waitForEvent('download');await button('下载研究材料').click();
+    const file=await download;
+    assert.equal(file.suggestedFilename(),'research-materials.json');
+    assert.deepEqual(JSON.parse(await readFile(await file.path(),'utf8')).materials,[report.materials[2]]);
+    await button('下载研究材料').click();
+    await expect(page.getByRole('alert')).toContainText('本次没有下载');
+    await expect(page.getByText('验证恢复点',{exact:false})).toHaveCount(0);
+    await expect(memo).toHaveValue('未保存的想法');
+    assert.equal(downloads,2);
+  }finally{await browser.close();await web.stop();}
+});
 
 test('private research keeps citations across tabs, resolves stale drafts and clears content when the session ends',async()=>{
   let authenticated=true,stored:ResearchQuestion|null=null;

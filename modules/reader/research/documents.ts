@@ -60,7 +60,8 @@ export function readDocuments<T extends Options>(db:Db,options:T){
       a.source_id,s.name AS source_name,a.body_revision,a.body_quality,a.body_issues,
       CASE WHEN d.snapshot IS NOT NULL THEN a.body_html END AS quality_html,`:sql``}
     ${keys?sql`d.snapshot-'bodyHtml'`:sql`NULL`} AS archive,
-    a.discovered_at,d.captured,i.passages,CASE WHEN i.passages IS NULL THEN d.raw END AS raw,i.vectors
+    a.discovered_at,d.captured,i.passages,CASE WHEN i.passages IS NULL THEN d.raw END AS raw,
+    ${scope&&!keys?sql`i.vectors`:sql`NULL::bytea`} AS vectors
     FROM (${documents}) d JOIN articles a ON a.id=d.article_id JOIN sources s ON s.id=a.source_id
     LEFT JOIN publications p ON p.article_id=d.article_id
     LEFT JOIN reader_research_index i ON i.document_key=d.document_key AND i.fingerprint=${stamp}

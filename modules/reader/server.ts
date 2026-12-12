@@ -26,6 +26,7 @@ import { answerResearch } from "./research/answer.ts";
 import { LocalInferenceError } from "./research/local.ts";
 import { indexResearch } from "./research/indexer.ts";
 import { addQuestion, exportQuestion, listQuestions, readQuestion, researchHome, updateQuestion } from "./research/questions.ts";
+import { readProgress, exportProgress } from "./research/progress.ts";
 
 export default defineServerModule({
   name: "reader",
@@ -86,6 +87,17 @@ export default defineServerModule({
     app.post("/api/admin/reader/articles/:id/excerpt", adminHandler(async req => readContext(id(req),req.body)));
     app.get(questions, adminHandler(async () => ({items:await listQuestions()})));
     app.get(questions + "/:id", adminHandler(async req => readQuestion(id(req))));
+    app.get(questions + "/:id/progress", adminHandler(async (req,reply,_admin,sessionActive) => {
+      const result=await readProgress(id(req));
+      if(!await sessionActive())return reply.code(401).send({detail:"登录已失效，请重新登录。"});
+      return result;
+    }));
+    app.post(questions + "/:id/progress", adminHandler(async (req,reply,_admin,sessionActive) => {
+      const file=await exportProgress(id(req),req.body);
+      if(!await sessionActive())return reply.code(401).send({detail:"登录已失效，请重新登录。"});
+      return reply.header("Content-Disposition",'attachment; filename="research-materials.json"')
+        .type("application/json; charset=utf-8").send(file);
+    }));
     app.get(questions + "/:id/notes.md", adminHandler(async (req,reply) => {
       const text=await exportQuestion(id(req));
       return reply.header("Content-Disposition",`attachment; filename="research-${id(req)}.md"`)

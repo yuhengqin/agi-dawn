@@ -10,7 +10,7 @@ export function useResearch(home:ResearchHome,article:string|null){
   const seed=home.recent.find(item=>item.articleId===article);
   const location=useLocation(),navigation=useNavigationType();
   const [input,setInput]=useState(seed?.title.slice(0,300)??''),[scope,setScope]=useState<ResearchScope>(seed?'articles':'all');
-  const [tab,setTab]=useState<'results'|'pins'|'inbox'>('results');
+  const [tab,setTab]=useState<'results'|'pins'|'inbox'|'progress'>('results');
   const [opening,setOpening]=useState(false);
   const [questions,setQuestions]=useState(home.questions);
   const [workspace,setWorkspace]=useState<ResearchWorkspace|null>(null);

@@ -50,6 +50,15 @@ export type QuestionListEntry=Pick<ResearchQuestion,'id'|'question'|'tracking'|'
 export interface ResearchWorkspace {
   question:ResearchQuestion;pinned:(ResearchHit|null)[];inbox:ResearchHit[];
 }
+export interface ResearchMaterial {
+  number:number;group:'pinned'|'seen'|'incoming';field:'archive'|'translation'|'article';
+  source:string;title:string;author:string|null;publishedAt:string|null;discoveredAt:string;
+  quote:string;path:string;sameAs:number|null;
+}
+export interface ResearchProgress {
+  question:string;version:number;fingerprint:string;materials:ResearchMaterial[];
+  unavailable:number;moreIncoming:number;moreSeen:number;
+}
 export interface ResearchHome {
   questions:QuestionListEntry[];
   recent:{articleId:string;title:string;source:string;discoveredAt:string}[];

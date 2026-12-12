@@ -11,6 +11,7 @@ import NoteMarkdown from '../components/NoteMarkdown.tsx';
 import {onDownloadDeparture} from '../components/download-departure.ts';
 import {ownerDownload} from '../client.ts';
 import ResearchAnswer from '../components/ResearchAnswer.tsx';
+import ResearchProgress from '../components/ResearchProgress.tsx';
 import '../components/research.css';
 
 export const headers=()=>({'Cache-Control':'no-store'});
@@ -171,7 +172,9 @@ function DeskPage({home,article}:{home:ResearchHome;article:string|null}){
           <button type="button" aria-pressed={tab==='results'} onClick={()=>result||desk.searching?desk.setTab('results'):void desk.find()}>检索结果</button>
           <button type="button" aria-pressed={tab==='pins'} onClick={()=>desk.setTab('pins')}>已收录 {topic.pins.length}</button>
           <button type="button" aria-pressed={tab==='inbox'} onClick={()=>desk.setTab('inbox')}>新线索 {topic.unread}</button>
+          <button type="button" aria-pressed={tab==='progress'} onClick={()=>desk.setTab('progress')}>对照线索</button>
         </nav>}
+        {tab==='progress'&&topic&&<ResearchProgress key={topic.id+':'+topic.version} id={topic.id} disabled={desk.pending||desk.uncertain}/>}
         {tab==='results'&&desk.error&&<p role="alert" className="research-problem">{desk.error}</p>}
         {tab==='results'&&desk.searching&&<p role="status" className="research-hint">正在检索书库…</p>}
         {tab==='pins'&&workspace&&<section>

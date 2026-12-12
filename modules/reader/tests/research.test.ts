@@ -17,7 +17,8 @@ import {indexResearch} from '../research/indexer.ts';
 import {EncoderFailure} from '../research/local.ts';
 import {answerResearch} from '../research/answer.ts';
 import {currentSnapshot} from '../archive/snapshots.ts';
-import type {ResearchHit,ResearchResults,ResearchWorkspace} from '../contracts.ts';
+import {verify} from '../../../.agents/skills/agidawn-research/scripts/verify.ts';
+import type {ResearchHit,ResearchProgress,ResearchResults,ResearchWorkspace} from '../contracts.ts';
 
 installModules([reader]);
 const app=await buildApp();
@@ -280,4 +281,68 @@ test('a slow local search holds no database transaction and discards results whe
     delete process.env.READER_MODEL_DIR;
     await writeFile(join(root,'finish'),'');await work;
   }
+});
+
+test('research progress compares only current article excerpts and rechecks the selection on export',async()=>{
+  const sourceId='progress',question='Taskbench';
+  await sql`INSERT INTO sources(id,name,kind,site_fulltext) VALUES(${sourceId},'Lab','rss',true)`;
+  const create=(slug:string,text:string)=>upsertMaterial({sourceId,via:'fetch',url:'https://example.org/progress/'+slug,
+    title:'Experiment '+slug,author:'Editorial',bodyText:text,bodyHtml:'<p>'+text+'</p>',bodyStatus:'ok'});
+  const baseline='Taskbench records every step.';
+  const {articleId}=await create('first',baseline);
+  const original=(await results(question,'articles')).items.find(item=>item.articleId===articleId&&item.field==='archive')!;
+  await post(base+'/articles/'+articleId+'/note',{text:'privatenotematerial',expectedVersion:0},'PUT');
+  const note=(await results('privatenotematerial','notes')).items[0]!;
+  const {question:topic}=(await post(questions,{question})).json<ResearchWorkspace>();
+  const url=questions+'/'+topic.id,progress=url+'/progress';
+  const get=()=>app.inject({url:progress,headers});
+  const pins=[ref(original),ref(note)];
+  const saved=await post(url,{expectedVersion:1,pins,memo:'private research memo'},'PATCH');
+  assert.equal(saved.statusCode,200,saved.body);
+  await create('reviewed','Taskbench needs one restart.');await indexResearch();
+  const inbox=(await app.inject({url,headers})).json<ResearchWorkspace>().inbox;
+  assert.equal(inbox.length,1);
+  assert.equal((await post(url,{expectedVersion:2,read:[inbox[0]!.key.split(':')[1]]},'PATCH')).statusCode,200);
+  await create('repeat',baseline);
+  const {articleId:latest}=await create('new','Taskbench now restores the log.');
+  await indexResearch();
+  assert.equal((await app.inject(progress)).statusCode,401);
+  const raw=await get();
+  assert.equal(raw.statusCode,200,raw.body);
+  assert.equal(raw.headers['cache-control'],'no-store');
+  assert.doesNotMatch(raw.body,/privatenotematerial|private research memo/);
+  const report=raw.json<ResearchProgress>();
+  assert.equal(report.materials.length,4);
+  assert.equal(report.materials[0].group,'pinned');assert.equal(report.materials[1].group,'seen');
+  assert.equal(report.materials.find(m=>m.group==='incoming'&&m.quote===baseline)?.sameAs,1);
+  const selected=report.materials.find(m=>m.quote.includes('restores'))!;
+  assert.equal(selected.sameAs,null);assert.equal(selected.group,'incoming');
+  const payload={fingerprint:report.fingerprint,numbers:[selected.number]};
+  assert.equal((await app.inject({method:'POST',url:progress,headers:{cookie:headers.cookie},payload})).statusCode,403);
+  for(const numbers of [[],[0],[88],[1,1]])assert.equal((await post(progress,{...payload,numbers})).statusCode,400);
+  assert.equal((await post(progress,{...payload,memo:'not allowed'})).statusCode,400);
+  const file=await post(progress,payload);
+  assert.equal(file.statusCode,200,file.body);
+  assert.equal(file.headers['cache-control'],'no-store');assert.match(String(file.headers['content-disposition']),/attachment/);
+  const packet=file.json<{format:string;question:string;materials:Array<{url:string}>}>();
+  assert.equal(packet.format,'agidawn-research-v1');assert.equal(packet.question,question);
+  assert.equal(packet.materials.length,1);
+  assert.deepEqual(verify(packet,[{number:selected.number,quote:'restores the log'}]),
+    {materials:1,incoming:1,distinctQuotes:1,verified:1});
+  assert.throws(()=>verify(packet,[{number:1,quote:'restores the log'}]),/找不到/);
+  assert.throws(()=>verify(packet,[{number:selected.number,quote:'restores all files'}]),/找不到/);
+  assert.throws(()=>verify({...packet,memo:'private research memo'}),/格式有误/);
+  assert.throws(()=>verify({...packet,materials:[{...packet.materials[0],url:'file:///private'}]}),/格式有误/);
+  assert.match(packet.materials[0].url,/\/admin\/reader\/snapshots\/.+#research-block-0/);
+  assert.doesNotMatch(file.body,/privatenotematerial|private research memo|every step|one restart/);
+  assert.equal((await app.inject({url,headers})).json().question.unread,2);
+  await sql`UPDATE sources SET site_fulltext=false WHERE id=${sourceId}`;
+  assert.equal((await post(progress,payload)).statusCode,409);
+  assert.equal((await get()).json().materials.length,0);
+  await sql`UPDATE sources SET site_fulltext=true WHERE id=${sourceId}`;
+  await sql`UPDATE articles SET author='Other author' WHERE id=${latest}`;
+  const changed=await get();
+  assert.doesNotMatch(changed.body,/restores the log/);
+  assert.equal(changed.json().unavailable,1);
+  assert.equal((await post(progress,payload)).statusCode,409);
 });
