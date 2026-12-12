@@ -15,10 +15,6 @@ export function templateFor(kind: string, publishedAfter?: unknown) {
   return JSON.stringify({...templates[kind],publishedAfter}, null, 2);
 }
 
-export function supportsPreview(kind: string) {
-  return ["rss","web_list","json_list","x_search"].includes(kind);
-}
-
 export function sourceError(form: { id?: string; name: string; interval_minutes: number; tags: string }) {
   if (form.id !== undefined && !/^[a-z0-9][a-z0-9-]{2,79}$/.test(form.id)) return "ID 须为 3 至 80 位小写字母、数字或连字符，不能以连字符开头。";
   if (!form.name.trim() || form.name.length > 200) return "请填写名称，最多 200 个字符。";

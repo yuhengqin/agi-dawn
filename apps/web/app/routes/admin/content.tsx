@@ -23,7 +23,7 @@ export default function Content({ loaderData }: Route.ComponentProps) {
   const { sp, formKey, filtering, search, setSearch } = useAdminFilters();
   const navigate = useNavigate();
   return (
-    <AdminPage title="内容诊断" subtitle="按 ID、原文链接或标题找到任何一条内容，看它从信源到公开出口的完整链路；下架、仅摘要、人工修正和重处理都在详情页。">
+    <AdminPage title="内容诊断" subtitle="按 ID、原文链接、原始或修正标题查找文章。也可直接筛选异常状态，在详情页修正、下架或重新提取。">
       <Form key={formKey} method="get" className="mb-5 flex max-w-2xl gap-2">
         {issue && <input type="hidden" name="issue" value={issue}/>}
         <Input name="q" maxLength={1000} onChange={event=>setSearch(event.target.value)} disabled={filtering} defaultValue={sp.get("q") ?? ""} placeholder="内容 ID、URL 或标题关键词" aria-label="搜索内容" autoFocus />
@@ -33,7 +33,7 @@ export default function Content({ loaderData }: Route.ComponentProps) {
         {value:"",label:"全部状态"},{value:"failed",label:"处理失败"},{value:"unconfirmed",label:"正文待确认"},{value:"withdrawn",label:"已下架"}
       ]}/></div>
       {!rows ? <LoadFailure/> : (q || issue) && (
-        <Card pad={false} title={q?`“${q}” 的结果`:"最近收录"} right={<span>{rows.length === 50 ? "仅显示最近 50 条" : `${rows.length} 条`}</span>}>
+        <Card pad={false} title={q?<span className="line-clamp-2" title={q}>“{q}” 的结果</span>:"最近收录"} right={<span>{rows.length === 50 ? "仅显示最近 50 条" : `${rows.length} 条`}</span>}>
           <DataTable
             rows={rows}
             rowKey={(r) => r.id}

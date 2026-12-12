@@ -49,6 +49,10 @@ export interface AdminAudit {
 export const REPLACEABLE_SOURCE_KINDS = ["rss", "web_list", "json_list"] as const;
 export type ReplaceableSourceKind = typeof REPLACEABLE_SOURCE_KINDS[number];
 
+export function supportsSourcePreview(kind: string): kind is ReplaceableSourceKind | "x_search" {
+  return kind === "x_search" || REPLACEABLE_SOURCE_KINDS.some(value => value === kind);
+}
+
 export interface AdminSourceUpdate {
   patch: Partial<Pick<AdminSource, "name" | "enabled" | "interval_minutes" | "tier" | "participation_mode" | "first_party" | "site_fulltext" | "tags">> & (
     { kind?: never; config?: Record<string, unknown> } | { kind: ReplaceableSourceKind; config: Record<string, unknown> }

@@ -70,8 +70,11 @@ export default function Audit({ loaderData }: Route.ComponentProps) {
             { key: "t", label: "时间", render: (r) => <span className="num [overflow-wrap:normal]">{bj(r.created_at, true)}</span> },
             { key: "a", label: "操作与对象", render: (r) => <><strong>{actions[r.action]??r.action}</strong><div>{subjectLink(r.subject)}</div></> },
             { key: "who", label: "操作人", render: (r) => r.actor },
-            { key: "r", label: "变化与原因", render: (r) => <><div>{changes(r)}</div><div className="text-ink-3">{r.reason}</div></> },
-            { key: "d", label: "详情", className:"w-32", render: (r) => <div className="max-w-40"><Json value={r} label="原始记录" /></div> },
+            { key: "r", label: "变化与原因", className:"w-1/2", render: (r) => <>
+              <div>{changes(r)}</div>
+              <div className="text-ink-3">{r.reason}</div>
+              <div className="mt-1 [&_pre]:whitespace-pre-wrap"><Json value={r} label="原始记录"/></div>
+            </> },
           ]}
         />
       </Card>

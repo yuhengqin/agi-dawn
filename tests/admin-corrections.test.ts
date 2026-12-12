@@ -175,6 +175,11 @@ test("bad admin input is a client error and never starts processing", async () =
   assert.equal(unconfirmed.statusCode,400);
   const source = await app.inject({ method: "POST", url: "/api/admin/sources", headers, payload: { id: "bad" } });
   assert.equal(source.statusCode, 400);
+  for (const kind of ["mp_account","external","unknown"]) {
+    const preview=await app.inject({method:"POST", url:"/api/admin/sources/preview", headers, payload:{id:"sample",kind,config:{}}});
+    assert.equal(preview.statusCode,400);
+    assert.match(preview.json().detail,/不支持预览/);
+  }
   const id = await article();
   await sql`UPDATE articles SET processing_state = 'skipped' WHERE id = ${id}`;
   const response = await app.inject({ method: "POST", url: `/api/admin/content/${id}/rerun`, headers, payload: { step: "typo" } });

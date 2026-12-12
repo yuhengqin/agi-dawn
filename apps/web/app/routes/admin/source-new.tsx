@@ -2,10 +2,10 @@ import { SITE, SOURCE_DEFAULTS } from "@agidawn/site";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import type { Route } from "./+types/source-new";
-import type { AdminSourceCreated, AdminSourcePreview } from "@agidawn/contracts/admin";
+import { supportsSourcePreview, type AdminSourceCreated, type AdminSourcePreview } from "@agidawn/contracts/admin";
 import { useAdminAction } from "../../features/admin/action";
 import { useDraftGuard } from "../../features/admin/draft";
-import { ConfigFields, sourceError, supportsPreview, templateFor, useSourceConfig } from "../../features/admin/source-config";
+import { ConfigFields, sourceError, templateFor, useSourceConfig } from "../../features/admin/source-config";
 import { bj } from "../../features/admin/format";
 import { KIND_LABEL, MODE_LABEL, TIER_LABEL } from "../../features/admin/labels";
 import { AdminPage, Button, Card, Empty, Field, Input, Select, ReasonDialog } from "../../features/admin/ui";
@@ -95,7 +95,7 @@ export default function NewSource() {
           )}
           {error && (form.id || form.name || form.interval_minutes!==initial.interval_minutes) && <p role="status" className="mt-3 text-sm text-hot">{error}</p>}
           <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
-            {supportsPreview(form.kind) ? <Button
+            {supportsSourcePreview(form.kind) ? <Button
               busy={pending === "preview"}
               disabled={!!pending}
               onClick={async () => {
@@ -138,7 +138,7 @@ export default function NewSource() {
         </Card>
         <Card title={currentPreview ? `预览：${currentPreview.count} 条（${currentPreview.ms}ms）` : "预览"}>
           {!currentPreview ? (
-            <Empty>{preview ? "配置已变化，请重新预览。" : supportsPreview(form.kind) ? "预览抓取使用当前草稿，不收录文章。外部请求可能产生费用。" : "此类型没有可预览的文章列表。"}</Empty>
+            <Empty>{preview ? "配置已变化，请重新预览。" : supportsSourcePreview(form.kind) ? "预览抓取使用当前草稿，不收录文章。外部请求可能产生费用。" : "此类型没有可预览的文章列表。"}</Empty>
           ) : currentPreview.items.length ? (
             <ul className="space-y-3">
               {currentPreview.items.map((i) => (

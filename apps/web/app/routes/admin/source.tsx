@@ -2,14 +2,14 @@ import { SITE } from "@agidawn/site";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { Route } from "./+types/source";
-import { REPLACEABLE_SOURCE_KINDS, type AdminSource, type AdminSourceDetail, type AdminSourcePreview, type AdminSourceUpdate } from "@agidawn/contracts/admin";
+import { supportsSourcePreview, REPLACEABLE_SOURCE_KINDS, type AdminSource, type AdminSourceDetail, type AdminSourcePreview, type AdminSourceUpdate } from "@agidawn/contracts/admin";
 import { adminRead } from "../../lib/admin.server";
 import { takeTextareaDraft } from "../../lib/hydration";
 import { useAdminAction } from "../../features/admin/action";
 import { bj, duration, num } from "../../features/admin/format";
 import { HEALTH_LABEL, KIND_LABEL, MODE_LABEL, TIER_LABEL, VISIBILITY_LABEL, PROCESSING_LABEL, RUN_LABEL } from "../../features/admin/labels";
 import { AdminRecord, useDraftGuard, useAdminDraft, useAdminRecord } from "../../features/admin/draft";
-import { ConfigFields, sourceError, supportsPreview, templateFor, useSourceConfig } from "../../features/admin/source-config";
+import { ConfigFields, sourceError, templateFor, useSourceConfig } from "../../features/admin/source-config";
 import { AdminPage, Badge, Button, Card, DataTable, Dot, Empty, Field, healthTone, Input, Json, KV, ReasonDialog, Select, Stat, Time } from "../../features/admin/ui";
 
 
@@ -135,7 +135,7 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
       subtitle={<span className="font-mono text-[12px]">{s.id}</span>}
       actions={
         <>
-          {supportsPreview(draft.kind) && <Button
+          {supportsSourcePreview(draft.kind) && <Button
             busy={pending === "preview"}
             disabled={busy}
             onClick={async () => {
@@ -160,7 +160,7 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
         </>
       }
     >
-      <p className="mb-3 text-sm text-ink-3">{editablePreview?"预览使用当前草稿，不收录文章，可能产生费用。":supportsPreview(s.kind)?"预览只读取已保存配置。":"此类型不支持预览。"}{s.kind!=="external" && "手动采集使用已保存配置，可能产生费用。"}</p>
+      <p className="mb-3 text-sm text-ink-3">{editablePreview?"预览使用当前草稿，不收录文章，可能产生费用。":supportsSourcePreview(s.kind)?"预览只读取已保存配置。":"此类型不支持预览。"}{s.kind!=="external" && "手动采集使用已保存配置，可能产生费用。"}</p>
       <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-3">
         <Stat
           label="健康"

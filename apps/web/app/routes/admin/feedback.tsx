@@ -133,15 +133,31 @@ function FeedbackCard({ row, baseline, track, reload, onErase }: {
 }
 
 export default function FeedbackAdmin({ loaderData }: Route.ComponentProps) {
-  return <AdminRecord value={loaderData}>{record => <Editor loaderData={record} />}</AdminRecord>;
+  const { sp, formKey, filtering, search, setSearch } = useAdminFilters();
+  const counts = loaderData?.counts;
+  const total = counts && Object.values(counts).reduce((a,b)=>a+b,0);
+  return (
+    <AdminPage title="反馈" subtitle={ADMIN.feedbackNote}>
+      <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <FilterChips search={search}
+          param="status"
+          options={[{ value: "", label: "全部", count: total }, ...Object.entries(FEEDBACK_STATUS).map(([k, v]) => ({ value: k, label: v, count: counts ? counts[k] ?? 0 : undefined }))]}
+        />
+        <Form key={formKey} method="get" className="flex w-full max-w-xs gap-2">
+          {sp.get("status") && <input type="hidden" name="status" value={sp.get("status")!} />}
+          <Input name="q" disabled={filtering} defaultValue={sp.get("q") ?? ""} onChange={event => setSearch(event.target.value)} placeholder="搜索内容、邮箱、页面" aria-label="搜索反馈" />
+          <Button type="submit" tone="primary" busy={filtering}>搜索</Button>
+        </Form>
+      </div>
+      <AdminRecord value={loaderData}>{record => <Editor loaderData={record}/>}</AdminRecord>
+    </AdminPage>
+  );
 }
 
 function Editor({ loaderData }: {loaderData: AdminFeedback}) {
   const {record, reload} = useAdminRecord(loaderData, "/api/admin/feedback" + useLocation().search);
-  const { rows, counts, bans, page } = record;
-  const { sp, formKey, filtering, search, setSearch } = useAdminFilters();
+  const { rows, bans, page } = record;
   const { run } = useAdminAction();
-  const total = Object.values(counts).reduce((a, b) => a + b, 0);
   // Keep editors mounted across revalidation or filter changes, without retaining submitted personal details.
   const [pinned, setPinned] = useState<Baseline[]>([]);
   useDraftGuard(pinned.length > 0);
@@ -158,19 +174,7 @@ function Editor({ loaderData }: {loaderData: AdminFeedback}) {
   const byId = new Map(rows.map(row => [row.id, erased.includes(row.id)
     ? {...row,content:"（已按要求删除）",email:null,page_url:null,screenshot:null} : row]));
   const editors = [...pinned.filter(item => !byId.has(item.id)), ...rows];
-  return (
-    <AdminPage title="反馈" subtitle={ADMIN.feedbackNote}>
-      <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <FilterChips search={search}
-          param="status"
-          options={[{ value: "", label: "全部", count: total }, ...Object.entries(FEEDBACK_STATUS).map(([k, v]) => ({ value: k, label: v, count: counts[k] ?? 0 }))]}
-        />
-        <Form key={formKey} method="get" className="flex w-full max-w-xs gap-2">
-          {sp.get("status") && <input type="hidden" name="status" value={sp.get("status")!} />}
-          <Input name="q" disabled={filtering} defaultValue={sp.get("q") ?? ""} onChange={event => setSearch(event.target.value)} placeholder="搜索内容、邮箱、页面" aria-label="搜索反馈" />
-          <Button type="submit" tone="primary" busy={filtering}>搜索</Button>
-        </Form>
-      </div>
+  return <>
       <div className="space-y-3">
         {editors.map(item => <FeedbackCard onErase={()=>setErased(ids=>[...ids,item.id])} reload={reload} key={item.id} baseline={item} row={byId.get(item.id)} track={track} />)}
         {!rows.length && <Card><Empty>没有符合条件的反馈</Empty></Card>}
@@ -193,6 +197,5 @@ function Editor({ loaderData }: {loaderData: AdminFeedback}) {
           </ul>
         </Card>
       )}
-    </AdminPage>
-  );
+    </>;
 }
