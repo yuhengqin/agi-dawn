@@ -59,7 +59,7 @@ export function ReaderSearch({query}:{query:Record<string,string>}){
   useLayoutEffect(()=>{
     const ownSearch=navigationType!=='POP'&&submitted.current===location.pathname+location.search;
     const keepInvalid=navigationType!=="POP" && !location.state?.clearFilters &&
-      (location.search!==""||location.state?.sourceFilter) && previousQuery.current===query.q && !!keywordError(draft);
+      (location.search!==""||location.state?.filterChange) && previousQuery.current===query.q && !!keywordError(draft);
     previousQuery.current=query.q;
     submitted.current=null;
     // Only edits made for this history entry survive its response, even when URLs are identical.
@@ -156,7 +156,7 @@ export function ReaderToolbar({query,sources,datePickerTrigger}:Pick<ReaderPageD
     const filters = new FormData(form);
     // Avoid an empty sourceId redirect, which would also discard this navigation's state.
     if (filters.get("sourceId") === "") filters.delete("sourceId");
-    void submit(filters,{action:"/",method:"get",flushSync:immediate,state:{sourceFilter:true}});
+    void submit(filters,{action:"/",method:"get",flushSync:immediate,state:{filterChange:true}});
   }
   useEffect(()=>{
     // The browser keeps a selection made before React attached the change handler.
@@ -212,7 +212,7 @@ export function ReaderFilters({query,sources,topics,categories}:Pick<ReaderPageD
   const filters=choices.filter(filter=>filter.value);
   if(!filters.length)return null;
   return <div aria-label="当前筛选" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line py-2 text-xs text-ink-3">
-      <span>已选条件</span>{filters.map(({key,value,label,changes})=><Link key={key} state={key==="sourceId"?{sourceFilter:true}:undefined} to={readerLink(target,changes)} aria-label={`移除${label}：${value}`} className="reader-filter-chip"><span className="reader-filter-label">{label}：</span><span>{value}</span><span aria-hidden="true">×</span></Link>)}
+      <span>已选条件</span>{filters.map(({key,value,label,changes})=><Link key={key} state={key==="q"?undefined:{filterChange:true}} to={readerLink(target,changes)} aria-label={`移除${label}：${value}`} className="reader-filter-chip"><span className="reader-filter-label">{label}：</span><span>{value}</span><span aria-hidden="true">×</span></Link>)}
       <Link state={{clearFilters:true}} to={readerLink(target.limit?{limit:target.limit}:{},{})} className="inline-flex min-h-9 items-center underline underline-offset-4">清除全部筛选</Link>
   </div>;
 }

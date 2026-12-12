@@ -153,7 +153,7 @@ export function ReaderPage({page,sources,topics,categories,query,latestArticleDa
       <h2 className="text-base font-medium text-ink">{emptyDateTitle}</h2>
       <p className="text-sm text-ink-3">{latestArticleDate?'可以查看其他日期的文章，其他筛选条件将保留。':'当前日期内没有符合条件的文章，可以解除日期限制或调整其他筛选。'}</p>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <Link to={readerLink(target,{from:null,to:null})} className="inline-flex min-h-10 items-center rounded-mark bg-accent px-4 text-sm text-accent-contrast hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">不限日期，查看文章</Link>
+        <Link state={{filterChange:true}} to={readerLink(target,{from:null,to:null})} className="inline-flex min-h-10 items-center rounded-mark bg-accent px-4 text-sm text-accent-contrast hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">不限日期，查看文章</Link>
         <button type="button" className="min-h-10 text-sm text-accent underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-accent" onClick={()=>{datePickerTrigger.current?.click();datePickerTrigger.current?.focus();}}>重新选择日期</button>
       </div>
       {latestArticleDate&&<p className="text-sm text-ink-3">最近有文章的日期：<time dateTime={latestArticleDate}>{latestArticleDate}</time><span className="mx-2">·</span><Link to={readerLink(target,{from:latestArticleDate,to:latestArticleDate})} aria-label={`查看 ${latestArticleDate} 的文章`} className="inline-flex min-h-9 items-center text-accent underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-accent">查看当天文章</Link></p>}

@@ -2132,6 +2132,42 @@ for(const engine of [chromium,webkit])test(`article rows show available localize
   }finally{await browser.close();await web?.stop();}
 });
 
+for(const engine of [chromium,webkit])for(const [query,label] of [
+  ["category=agents","类别"],["topic=mcp","主题"],["from=2026-10-01","日期"],["sourceId=one","来源"],
+] as const)test(`removing the last ${label} preserves an invalid draft without searching (${engine.name()})`,async()=>{
+  const requested:string[]=[];
+  const web=await startWebServer(fakeApi(url=>{
+    if(url.pathname==='/api/site/articles'){
+      requested.push(url.search);
+      return readerPage([feedItem({id:"one",title:"Example"})],url);
+    }
+    if(url.pathname==='/api/site/categories')return {items:[{id:"agents",name:"Agents"}]};
+    if(url.pathname==='/api/site/sources')return {items:[{id:"one",name:"One",articles:1}]};
+    if(url.pathname==='/api/site/topics')return {topics:[{slug:"mcp",name:"MCP",group:"field",definition:"",brand:null,total:1,recent:1,indexable:true,latest:null}]};
+  }));
+  const browser=await engine.launch();
+  try{
+    const page=await browser.newPage({viewport:{width:1280,height:800}});
+    const start=web.origin+"/?"+query;
+    await visit(page,start);
+    const input=page.getByRole("searchbox"),draft="one two three four five six seven";
+    const remove=page.getByRole("link",{name:new RegExp("^移除"+label+"：")});
+    await input.fill(draft);await input.press("Enter");
+    await expect(input).toHaveAttribute("aria-invalid","true");
+    if(engine===chromium){await remove.focus();await page.keyboard.press("Enter");}
+    else await remove.click();
+    await expect(page).toHaveURL(web.origin+"/");await expect(remove).toHaveCount(0);
+    await expect(input).toHaveValue(draft);await expect(page.getByText(/最多输入 6 个关键词/)).toBeVisible();
+    await page.goBack();await expect(page).toHaveURL(start);await expect(input).toHaveValue("");
+    await input.fill(draft);await page.getByRole("button",{name:"清除搜索",exact:true}).click();
+    await expect(input).toHaveValue("");await expect(remove).toBeVisible();
+    await input.fill(draft);await page.getByRole("link",{name:"清除全部筛选"}).click();
+    await expect(page).toHaveURL(web.origin+"/");await expect(input).toHaveValue("");
+    assert.ok(requested.length>=2);
+    assert.ok(requested.every(search=>!new URLSearchParams(search).has("q")));
+  }finally{await browser.close();await web.stop();}
+});
+
 test('single reader filters stay visible and removable after collapsing the sidebar',async()=>{
   const browser=await chromium.launch();let web:WebServer|undefined;
   try{
