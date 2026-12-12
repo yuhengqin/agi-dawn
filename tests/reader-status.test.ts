@@ -4,6 +4,7 @@ import {test,after} from 'node:test';
 import {sql,closeDb} from '@agidawn/backend/db';
 import {installModules} from '@agidawn/backend/modules';
 import {upsertMaterial} from '@agidawn/backend/content/materials';
+import {publishArticle} from '@agidawn/backend/publication/publish';
 import {stopBoss} from '@agidawn/backend/jobs/queue';
 import reader from '../modules/reader/server.ts';
 import {archiveSnapshot} from '../modules/reader/archive/assets.ts';
@@ -32,4 +33,27 @@ test('daily observation distinguishes body failures, ignores old partial version
   assert.equal(report.observation.windowElapsed,false);assert.equal(report.observation.elapsedHours,2);
   assert.ok(!JSON.stringify(report).includes('private-sentinel'));
   assert.equal((await readerStatus(new Date('2026-11-04T00:00:00Z'),new Date('2026-10-28T00:00:00Z'))).observation.windowElapsed,true);
+});
+
+test('the report counts each current snapshot once across batches and bounds its unmatched sample',async()=>{
+  await sql`INSERT INTO sources(id,name,kind) VALUES ('report-batch','Report batch','rss')`;
+  const url='https://example.org/report-batch';
+  const {articleId}=await upsertMaterial({sourceId:'report-batch',url,title:'Example',bodyStatus:'ok',via:'fetch',
+    bodyHtml:'<p>Contents</p><img src="/one.png"><img src="/two.png">',bodyText:'Contents'});
+  await sql`UPDATE sources SET name='Updated name' WHERE id='report-batch'`;
+  await publishArticle(articleId);
+  const versions=await sql`SELECT id,body_revision,data->>'sourceName' AS name FROM reader_snapshots WHERE article_id=${articleId}`;
+  assert.equal(versions.length,2);assert.equal(versions[0].body_revision,versions[1].body_revision);
+  const current=versions.find(row=>row.name==='Updated name')!;
+  await sql`UPDATE reader_snapshot_assets SET status='failed' WHERE snapshot_id=${current.id} AND original_url LIKE '%one.png'`;
+  const before=await readerStatus();
+  await sql`INSERT INTO articles (id,source_id,identity_key,url,title,discovered_at,timeline_at,body_revision,body_html)
+    SELECT 'missing-'||n,'report-batch','url:'||n,'https://example.org/'||n,'Article '||n,now(),now(),1,'<p>missing</p>'
+    FROM generate_series(1,132) n`;
+  const report=await readerStatus();
+  assert.equal(report.archives.unmatched,before.archives.unmatched+132);
+  assert.equal(report.missingSnapshots.length,10);
+  assert.ok(report.missingSnapshots.every(id=>id.startsWith('missing-')));
+  assert.equal(report.archives.pending,1);
+  assert.equal(report.archives.failedImages,1);assert.equal(report.archives.pendingImages,1);
 });

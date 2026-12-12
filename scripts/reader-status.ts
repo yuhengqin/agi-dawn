@@ -1,15 +1,15 @@
 // A local operational report. It never reads notes or returns article bodies.
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import path from 'node:path';
-import {sql,closeDb} from '@agidawn/backend/db';
+import {sql,closeDb,type Tx} from '@agidawn/backend/db';
 import {config} from '@agidawn/backend/config';
 import {beijingDate} from '@agidawn/contracts/time';
-import {currentSnapshot} from '../modules/reader/archive/snapshots.ts';
+import {currentArchiveSummary} from '../modules/reader/archive/snapshots.ts';
 import {localBackupGroups} from '@agidawn/backend/operations/backup-groups';
 
 const reason=(message:string|null)=>{const status=message?.match(/HTTP (\d{3})/);return status?'HTTP '+status[1]:message?.includes('网络')?'网络请求失败':message?.includes('可靠正文')?'未取得可靠正文':'其他（见后台内容诊断）';};
-export async function readerStatus(now=new Date(),startedAt=now){
-  const sources=await sql<{id:string;name:string;enabled:boolean;health:string;intervalMinutes:number;lastFetchAt:Date|null;nextFetchAt:Date|null;articles:number;bodies:number;bodyPartial:number;bodyFailed:number;bodyRetrying:number}[]>`
+async function observations(tx:Tx,now:Date,startedAt:Date){
+  const sources=await tx<{id:string;name:string;enabled:boolean;health:string;intervalMinutes:number;lastFetchAt:Date|null;nextFetchAt:Date|null;articles:number;bodies:number;bodyPartial:number;bodyFailed:number;bodyRetrying:number}[]>`
     SELECT s.id,s.name,s.enabled,s.health,s.interval_minutes AS "intervalMinutes",s.last_fetch_at AS "lastFetchAt",s.next_fetch_at AS "nextFetchAt",
       count(a.id)::int AS articles,count(a.id) FILTER(WHERE a.body_status='ok')::int AS bodies,
       count(a.id) FILTER(WHERE a.body_status='ok' AND a.body_quality='partial')::int AS "bodyPartial",
@@ -17,25 +17,21 @@ export async function readerStatus(now=new Date(),startedAt=now){
       count(a.id) FILTER(WHERE a.processing_state='new' AND a.processing_error IS NOT NULL)::int AS "bodyRetrying"
     FROM sources s LEFT JOIN articles a ON a.source_id=s.id GROUP BY s.id ORDER BY s.id`;
   const since=new Date(Math.max(startedAt.getTime(),now.getTime()-86400_000));
-  const [fetches]=await sql`SELECT count(*)::int AS attempts,count(*) FILTER(WHERE status='ok')::int AS ok,count(*) FILTER(WHERE status='failed')::int AS failed,coalesce(sum(new_count),0)::int AS created FROM fetch_runs WHERE started_at>=${since} AND started_at<=${now}`;
-  const rows=await sql`SELECT id,source_id,processing_state,processing_error,processing_retry_at FROM articles WHERE processing_state='failed' OR processing_state='new' AND processing_error IS NOT NULL ORDER BY id LIMIT 200`;
+  const [fetches]=await tx`SELECT count(*)::int AS attempts,count(*) FILTER(WHERE status='ok')::int AS ok,count(*) FILTER(WHERE status='failed')::int AS failed,coalesce(sum(new_count),0)::int AS created FROM fetch_runs WHERE started_at>=${since} AND started_at<=${now}`;
+  const rows=await tx`SELECT id,source_id,processing_state,processing_error,processing_retry_at FROM articles WHERE processing_state='failed' OR processing_state='new' AND processing_error IS NOT NULL ORDER BY id LIMIT 200`;
   const failures=rows.map(row=>({articleId:row.id,sourceId:row.source_id,processingState:row.processing_state,retryAt:row.processing_retry_at,reason:reason(row.processing_error),diagnostic:'/admin/content/'+row.id}));
-  const [assets]=await sql<{files:number;bytes:number}[]>`SELECT count(*)::int AS files,coalesce(sum(bytes),0)::float8 AS bytes FROM reader_assets`;
-  const archives={complete:0,partial:0,pending:0,unmatched:0,failedImages:0,pendingImages:0};
-  const articles=await sql`SELECT id FROM articles WHERE body_html IS NOT NULL AND body_revision IS NOT NULL ORDER BY id`;
-  for(const article of articles){
-    const snapshot=await currentSnapshot(article.id);
-    if(!snapshot){archives.unmatched++;continue;}
-    archives[snapshot.status]++;
-    const [counts]=await sql`SELECT count(*) FILTER(WHERE status='failed')::int AS failed,count(*) FILTER(WHERE status='pending')::int AS pending FROM reader_snapshot_assets WHERE snapshot_id=${snapshot.id}`;
-    archives.failedImages+=counts!.failed;archives.pendingImages+=counts!.pending;
-  }
-  const queues=await sql`SELECT name,state,count(*)::int AS count FROM pgboss.job WHERE state IN ('created','retry','active','failed') GROUP BY name,state ORDER BY name,state`;
+  const [assets]=await tx<{files:number;bytes:number}[]>`SELECT count(*)::int AS files,coalesce(sum(bytes),0)::float8 AS bytes FROM reader_assets`;
+  const {counts:archives,missing:missingSnapshots}=await currentArchiveSummary(tx);
+  const queues=await tx`SELECT name,state,count(*)::int AS count FROM pgboss.job WHERE state IN ('created','retry','active','failed') GROUP BY name,state ORDER BY name,state`;
   const elapsedHours=Math.max(0,(now.getTime()-startedAt.getTime())/3600_000);
+  return {checkedAt:now.toISOString(),observation:{startedAt:startedAt.toISOString(),elapsedHours:Math.round(elapsedHours*100)/100,windowElapsed:elapsedHours>=168},sources,fetches:{since:since.toISOString(),...fetches},assets:assets!,archives,missingSnapshots,queues,failures,failureSampleLimit:200};
+}
+export async function readerStatus(now=new Date(),startedAt=now){
+  const status=await sql.begin('isolation level repeatable read read only',tx=>observations(tx,now,startedAt));
   const groups=await localBackupGroups(path.join(config.dataDir,'backups'),sql.options.database);
   const latest=groups.sort((a,b)=>Date.parse(b.at)-Date.parse(a.at))[0];
   const backup=latest?{at:latest.at,target:latest.target,manifest:latest.manifest}:null;
-  return {checkedAt:now.toISOString(),observation:{startedAt:startedAt.toISOString(),elapsedHours:Math.round(elapsedHours*100)/100,windowElapsed:elapsedHours>=168},sources,fetches:{since:since.toISOString(),...fetches},assets:assets!,archives,queues,failures,failureSampleLimit:200,backup};
+  return {...status,backup};
 }
 async function main(){
   const dir=path.join(config.dataDir,'observation'),startFile=path.join(dir,'started.json');

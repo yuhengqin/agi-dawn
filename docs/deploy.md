@@ -164,7 +164,7 @@ systemctl --user start agi-dawn-backup.service
 node --env-file=.env scripts/reader-status.ts --write
 ```
 
-报告在 `.data/observation/latest.json` 与按上海日期命名的JSON中，起点在 `started.json`；包含全部来源的采集、正文失败/重试、当前归档、已登记资源大小和最新完整备份，不含正文或笔记。`windowElapsed`仅表示七个日历日已过去，不等于连续运行或试用通过；一周后还要检查日报、采集间隔及实际使用反馈。详见[第二阶段验收](reader/phase2-acceptance.md)。
+报告在 `.data/observation/latest.json` 与按上海日期命名的 JSON 中，起点在 `started.json`。报告包含来源采集、正文失败与重试、当前归档、已登记资源大小和最新完整备份，不含正文或笔记。数据库统计使用同一个只读快照，按当前正文修订和完整表示分批匹配归档。若 `archives.unmatched` 非零，`missingSnapshots` 列出最多十篇待核对的文章 ID。`windowElapsed` 仅表示七个日历日已过去，不等于连续运行或试用通过。详见[第二阶段验收](reader/phase2-acceptance.md)。
 
 ## 首批分类与主题标注
 

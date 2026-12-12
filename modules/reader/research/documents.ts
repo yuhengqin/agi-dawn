@@ -4,6 +4,7 @@ import {Conflict} from '@agidawn/backend/audit';
 import {materialFromRow} from '@agidawn/backend/content/capture';
 import {materialRepresentationHash} from '@agidawn/backend/modules';
 import {READER_FROM,readerVisible,readerBodyAllowed} from '@agidawn/backend/publication/access';
+import type {SearchSql} from '@agidawn/backend/publication/search-text';
 import type {ArchiveSnapshot,ResearchContext,ResearchField,ResearchHit,ResearchRef,ResearchScope} from '../contracts.ts';
 import {listAnnotations} from '../annotations.ts';
 import {bodyFragments,splitFragments,type Fragment} from './passages.ts';
@@ -47,11 +48,12 @@ const documents=sql`
 
 type SearchRow=DocumentRow & Parameters<typeof materialFromRow>[0] & {stamp:string};
 interface Options {scope?:ResearchScope;keys?:string[];pending?:'text'|'model'}
+export const researchFingerprint=(stamp:SearchSql)=>sql`md5('research-v1:'||${stamp})`;
 export function readDocuments<T extends Options>(db:Db,options:T){
   const {scope,keys,pending}=options;
   type Row=T extends {scope:ResearchScope}?SearchRow:DocumentRow;
   const personal=sql`split_part(d.document_key,':',1) IN ('mark','note')`;
-  const stamp=sql`md5('research-v1:'||d.stamp)`;
+  const stamp=researchFingerprint(sql`d.stamp`);
   return db<Row[]>`SELECT d.document_key,d.article_id,${stamp} AS fingerprint,d.revision,
     coalesce(p.title,a.title) AS title,s.name AS source,a.author,coalesce(p.published_at,a.published_at) AS published_at,
     ${scope?sql`d.stamp,a.id,a.title AS raw_title,a.url AS raw_url,a.published_at AS raw_published_at,

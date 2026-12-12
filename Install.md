@@ -104,3 +104,14 @@ node --test apps/web/tests/*.test.ts
 ```
 
 数据库测试会创建并清理克隆库，测试库名必须以 `_test` 或 `_ci` 结尾。自动测试使用本地假服务，运行前清除继承的真实服务凭据和出站代理，关闭外部推送。完整 Web 测试需要 Playwright Chromium、WebKit 和系统运行库。按改动选择检查，命令与隔离约定见 [AGENTS.md](AGENTS.md#运行与验证)。
+
+### 阅读性能基准
+
+另选本机无文章、可丢弃的测试库，按顺序生成 1 千、1 万和 5 万篇合成文章。基准使用独立克隆库，写入合成数据并建立阅读投影，需要额外磁盘空间和时间。只跑第一档可在 `--test` 后加 `--test-name-pattern='^1000 '`。
+
+```bash
+DATABASE_URL=postgres://127.0.0.1:5432/reader_benchmark_test \
+  node --test-global-setup=tests/databases.ts --import ./tests/databases.ts --test tests/reader-benchmark.local.ts
+```
+
+各规模分别走列表首尾页、中英文组合关键词、正文引用、私人书库文字匹配、运行观察和离线导出。每项先预热一次，再测五次，逐次断言业务结果。输出中位耗时、最大耗时和进程累计峰值内存。在同一台机器、相同负载下比较前后版本。样本包含短正文和相邻文章链接，无真实模型、图片下载及浏览器渲染，不代表生产吞吐量。要测本机语义模型的检索质量，另见[书库研究](docs/reader/research.md)。
