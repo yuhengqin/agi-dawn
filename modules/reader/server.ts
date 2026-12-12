@@ -20,6 +20,10 @@ import {
 } from "./translation/index.ts";
 import { publicationMetadata, translateMetadataPending } from "./translation/metadata.ts";
 import { publicationSearch } from "./public-search.ts";
+import { research } from "./research/search.ts";
+import { readContext } from "./research/documents.ts";
+import { indexResearch } from "./research/indexer.ts";
+import { addQuestion, exportQuestion, listQuestions, readQuestion, researchHome, updateQuestion } from "./research/questions.ts";
 
 export default defineServerModule({
   name: "reader",
@@ -35,6 +39,7 @@ export default defineServerModule({
   publicationMetadata,
   publicationSearch,
   schedules: [
+    { name: "reader.research", cron: "* * * * *", run: indexResearch },
     {
       name: "reader.translate",
       cron: "*/5 * * * *",
@@ -51,6 +56,26 @@ export default defineServerModule({
     const { adminHandler } = context;
     archiveRoutes(app, context);
     const id = (req: { params: unknown }) => (req.params as { id: string }).id;
+    const questions = "/api/admin/reader/questions";
+    app.get("/api/admin/reader/research", adminHandler(async req => researchHome(req.query)));
+    app.post("/api/admin/reader/articles/:id/excerpt", adminHandler(async req => readContext(id(req),req.body)));
+    app.get(questions, adminHandler(async () => ({items:await listQuestions()})));
+    app.get(questions + "/:id", adminHandler(async req => readQuestion(id(req))));
+    app.get(questions + "/:id/notes.md", adminHandler(async (req,reply) => {
+      const text=await exportQuestion(id(req));
+      return reply.header("Content-Disposition",`attachment; filename="research-${id(req)}.md"`)
+        .type("text/markdown; charset=utf-8").send(text);
+    }));
+    app.post(questions, adminHandler(async (req,_reply,admin) => addQuestion(req.body,admin.name)));
+    app.patch(questions + "/:id", adminHandler(async (req,_reply,admin) => updateQuestion(id(req),req.body,admin.name)));
+    app.post("/api/admin/reader/research", adminHandler(async (req,reply) => {
+      try { return await research(req.body); }
+      catch (error) {
+        if (error instanceof SearchBusyError)
+          return reply.code(503).header("Retry-After",String(error.retryAfter)).send({detail:"搜索繁忙，请稍后重试"});
+        throw error;
+      }
+    }));
     app.get(
       "/api/admin/reader/views",
       adminHandler(async () => ({ items: await listViews() })),

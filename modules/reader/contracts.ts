@@ -22,6 +22,35 @@ export interface PassageAnnotation extends Passage {
   id:string; bodyKey:string; color:AnnotationColor; note:string; version:number;
 }
 export interface ArticleAnnotations {items:PassageAnnotation[];currentBodyKey?:string|null}
+
+export const researchFields={archive:'归档原文',translation:'中文译文',article:'标题与摘要',note:'整篇笔记',mark:'划线与选区笔记'} as const;
+export type ResearchField=keyof typeof researchFields;
+export type ResearchScope='all'|'notes'|'articles';
+export interface ResearchRef {key:string;fingerprint:string;part:number}
+export interface ResearchHit extends ResearchRef {
+  articleId:string;title:string;source:string;publishedAt:string|null;discoveredAt:string;
+  field:ResearchField;text:string;block:number|null;revision:number|null;
+}
+export interface ResearchResults {
+  items:ResearchHit[];total:number;indexed:number;model:'local'|'absent'|'failed';
+}
+export interface ResearchContext {
+  hit:ResearchHit;before?:string;after?:string;mark?:PassageAnnotation;currentBodyKey?:string|null;
+}
+export interface ResearchQuestion {
+  id:string;question:string;memo:string;tracking:boolean;version:number;
+  pins:ResearchRef[];createdAt:string;updatedAt:string;unread:number;
+}
+export type QuestionListEntry=Pick<ResearchQuestion,'id'|'question'|'tracking'|'unread'> & {pinCount:number};
+export interface ResearchWorkspace {
+  question:ResearchQuestion;pinned:(ResearchHit|null)[];inbox:ResearchHit[];
+}
+export interface ResearchHome {
+  questions:QuestionListEntry[];
+  recent:{articleId:string;title:string;source:string;discoveredAt:string}[];
+  local:boolean;
+}
+export const researchBlockSelector='p,h1,h2,h3,h4,h5,h6,blockquote,li,dd,dt,pre,figcaption,tr,caption';
 export interface ReaderStatePatch { expectedVersion: number; starred?: boolean; status?: ReaderState["status"] }
 export interface BulkReaderStatePatch { articles:Array<{id:string;expectedVersion:number}>;starred?:boolean;status?:ReaderState["status"] }
 export interface BulkReaderStateResult { selected:number;changed:number }

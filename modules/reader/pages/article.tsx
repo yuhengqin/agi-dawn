@@ -13,6 +13,7 @@ import type {
 } from "../contracts.ts";
 import SnapshotReading from "../components/SnapshotReading.tsx";
 import ClassificationForm from "../components/ClassificationForm.tsx";
+import ResearchSource from "../components/ResearchSource.tsx";
 import { librarySearch, withLibrarySearch } from "../library-navigation.ts";
 export const headers = () => ({ "Cache-Control": "no-store" });
 export const meta = () => [{ title: `私人文章 · ${SITE.name} 后台` }];
@@ -48,7 +49,9 @@ export default function ArticlePage() {
         <a className="text-accent" href="#versions">
           历史版本
         </a>
+        <Link className="text-accent" to={'/admin/reader/research?article='+encodeURIComponent(data.article.id)}>查找关联文章</Link>
       </div>
+      <ResearchSource articleId={data.article.id}/>
       {data.currentSnapshot ? (
         <SnapshotReading libraryReturnSearch={from} key={data.currentSnapshot.id} snapshot={data.currentSnapshot} />
       ) : (

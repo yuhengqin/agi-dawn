@@ -18,6 +18,7 @@ export async function writeNote(articleId: string,input: unknown,actor: string):
         WHERE article_id=${articleId} AND version=${patch.expectedVersion} RETURNING *`;
     const row=rows[0];
     if(!row) throw new Conflict("读后感已在另一个窗口保存，请重新核对");
+    await tx`DELETE FROM reader_research_index WHERE document_key=${'note:'+articleId}`;
     await audit(actor,"reader.note",`article:${articleId}`,null,{version:patch.expectedVersion},{version:row.version},{db:tx});
     return {articleId,text:row.text,version:row.version,updatedAt:row.updated_at.toISOString()};
   });

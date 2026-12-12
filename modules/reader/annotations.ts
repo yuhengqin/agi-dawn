@@ -45,6 +45,7 @@ export async function updateAnnotation(articleId:string,id:string,input:unknown,
     const [saved]=await tx<PassageAnnotation[]>`UPDATE reader_annotations SET color=${mark.color},note=${mark.note},version=version+1
       WHERE article_id=${articleId} AND id=${key} AND version=${mark.expectedVersion} RETURNING ${columns}`;
     if(!saved)throw new Conflict('划线已变更，请重新载入核对。');
+    await tx`DELETE FROM reader_research_index WHERE document_key=${'mark:'+key}`;
     await audit(actor,'reader.annotation.update',`article:${articleId}`,null,{id,version:mark.expectedVersion},{id,version:saved.version},{db:tx});
     return saved;
   });
@@ -55,6 +56,7 @@ export async function deleteAnnotation(articleId:string,id:string,input:unknown,
   return sql.begin(async tx=>{
     const deleted=await tx`DELETE FROM reader_annotations WHERE article_id=${articleId} AND id=${key} AND version=${expectedVersion} RETURNING id`;
     if(!deleted.length)throw new Conflict('划线已变更，请重新载入核对。');
+    await tx`DELETE FROM reader_research_index WHERE document_key=${'mark:'+key}`;
     await audit(actor,'reader.annotation.delete',`article:${articleId}`,null,{id,version:expectedVersion},null,{db:tx});
     return {deleted:true};
   });

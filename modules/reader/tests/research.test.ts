@@ -1,0 +1,143 @@
+import '../../../tests/setup.ts';
+import assert from 'node:assert/strict';
+import {after,before,test} from 'node:test';
+import {buildApp} from '../../../apps/api/src/app.ts';
+import {config} from '@agidawn/backend/config';
+import {sql,closeDb} from '@agidawn/backend/db';
+import {installModules} from '@agidawn/backend/modules';
+import {passwordLogin,SESSION_COOKIE,sessionPrincipal} from '@agidawn/backend/admin/auth';
+import {upsertMaterial} from '@agidawn/backend/content/materials';
+import {stopBoss} from '@agidawn/backend/jobs/queue';
+import reader from '../server.ts';
+import {indexResearch} from '../research/indexer.ts';
+import {currentSnapshot} from '../archive/snapshots.ts';
+import type {ResearchHit,ResearchResults,ResearchWorkspace} from '../contracts.ts';
+
+installModules([reader]);
+const app=await buildApp();
+const source='research-source',base='/api/admin/reader',questions=base+'/questions',search=base+'/research';
+let headers:{cookie:string;'x-csrf-token':string};
+before(async()=>{
+  config.devAdmin=null;config.adminPassword='local-research-test';
+  const {token}=await passwordLogin(config.adminPassword,'/admin/reader','test');
+  const cookie=SESSION_COOKIE+'='+token;
+  headers={cookie,'x-csrf-token':(await sessionPrincipal(cookie))!.csrf};
+  await sql`INSERT INTO sources(id,name,kind,site_fulltext) VALUES(${source},'Research','rss',false)`;
+});
+after(async()=>{await app.close();await stopBoss();await closeDb();});
+const save=(slug:string,body:string)=>upsertMaterial({sourceId:source,title:'Fixture '+slug,url:'https://example.org/'+slug,
+  bodyHtml:'<h2>Design</h2><p>'+body+'</p>',bodyText:'Design '+body,bodyStatus:'ok',via:'fetch'});
+const post=(url:string,payload:object,method:'POST'|'PUT'|'PATCH'|'DELETE'='POST')=>app.inject({method,url,payload,headers});
+const results=async(question:string,scope='all')=>{
+  const res=await post(search,{question,scope});assert.equal(res.statusCode,200,res.body);
+  assert.equal(res.headers['cache-control'],'no-store');return res.json<ResearchResults>();
+};
+const ref=({key,fingerprint,part}:ResearchHit)=>({key,fingerprint,part});
+
+test('research commands are private, validate inputs and require a fresh owner session and CSRF',async()=>{
+  for(const url of [search,questions]){
+    assert.equal((await app.inject({method:'POST',url,payload:{question:'private question'}})).statusCode,401);
+    assert.equal((await app.inject({method:'POST',url,headers:{cookie:headers.cookie},payload:{question:'private question'}})).statusCode,403);
+    for(const question of [' ', 'q'.repeat(301),'bad\0query'])assert.equal((await post(url,{question})).statusCode,400);
+  }
+  assert.equal((await app.inject(questions)).statusCode,401);
+  assert.equal((await post(search,{question:'test',scope:'private-user'})).statusCode,400);
+});
+
+test('both live and indexed searches cite immutable versions, notes and marks without exposing them publicly',async()=>{
+  const {articleId}=await save('history','Persist checkpoints to resume after an interruption.');
+  const first=await currentSnapshot(articleId);assert.ok(first);
+  const path=base+'/articles/'+articleId;
+  await post(path+'/note',{text:'专用笔记暗号',expectedVersion:0},'PUT');
+  const mark=(await post(path+'/annotations',{start:0,end:4,quote:'私人摘录',color:'yellow',note:'选区想法',bodyKey:'1'.repeat(64)})).json();
+  const linked=ref((await results('选区想法')).items[0]!);
+  const context=await post(path+'/excerpt',linked);
+  assert.equal(context.statusCode,200,context.body);assert.equal(context.json().mark.id,mark.id);
+  await save('history','This edition only discusses automated testing.');
+  for(let pass=0;pass<2;pass++){
+    const archive=await results('检查点');
+    assert.equal(archive.model,'absent');assert.equal(archive.items[0]?.key,'archive:'+first.id);
+    assert.equal(archive.items[0]?.block,1);assert.equal(archive.items[0]?.revision,first.bodyRevision);
+    assert.equal((await results('笔记暗号','notes')).items[0]?.field,'note');
+    assert.equal((await results('选区想法')).items[0]?.field,'mark');
+    assert.equal((await results('私人摘录','articles')).items.length,0);
+    assert.equal((await results('检查点','notes')).items.length,0);
+    const indexed=await indexResearch();assert.equal(indexed.indexed>0,pass===0);
+  }
+  const pub=await app.inject('/api/site/items/'+articleId);
+  assert.equal(pub.json().body,null);assert.doesNotMatch(pub.body,/专用笔记暗号|私人摘录|选区想法|checkpoints/);
+  await post(path+'/note',{text:'已修改',expectedVersion:1},'PUT');
+  await post(path+'/annotations/'+mark.id,{expectedVersion:1},'DELETE');
+  assert.equal((await post(path+'/excerpt',linked)).statusCode,409);
+  assert.equal((await sql`SELECT document_key FROM reader_research_index WHERE document_key=ANY(${['note:'+articleId,'mark:'+mark.id]}::text[])`).length,0);
+  assert.equal((await results('笔记暗号')).items.length,0);assert.equal((await results('私人摘录')).items.length,0);
+});
+
+test('only current, permitted translations can be retrieved or pinned and stale references never substitute new content',async()=>{
+  const {articleId}=await save('translated','Priority queue.');
+  await sql`UPDATE sources SET site_fulltext=true WHERE id=${source}`;
+  await sql`UPDATE reader_translations SET status='translated',body_html='<p>优先队列样例</p>' WHERE article_id=${articleId}`;
+  await indexResearch();
+  const hit=(await results('优先队列')).items[0]!;assert.equal(hit.field,'translation');
+  const read=()=>post(base+'/articles/'+articleId+'/excerpt',ref(hit));
+  assert.equal((await read()).json().hit.text,hit.text);
+  const topic=(await post(questions,{question:'研究优先队列'})).json<ResearchWorkspace>().question;
+  const url=questions+'/'+topic.id;
+  const pinned=await post(url,{expectedVersion:1,pins:[ref(hit)]},'PATCH');
+  assert.equal(pinned.statusCode,200,pinned.body);assert.equal(pinned.json().pinned[0].text,'优先队列样例');
+  await sql`UPDATE sources SET site_fulltext=false WHERE id=${source}`;
+  assert.equal((await read()).statusCode,409);
+  const download=await app.inject({url:url+'/notes.md',headers});
+  assert.doesNotMatch(download.body,/优先队列样例/);assert.match(download.body,/来源已更新/);
+  assert.deepEqual((await app.inject({url,headers})).json().pinned,[null]);
+  assert.equal((await results('优先队列')).items.length,0);
+  await sql`UPDATE sources SET site_fulltext=true WHERE id=${source}`;
+  await sql`UPDATE reader_translations SET body_html='<p>修正过的队列</p>' WHERE article_id=${articleId}`;
+  assert.deepEqual((await app.inject({url,headers})).json().pinned,[null]);
+  await sql`UPDATE reader_translations SET source_html='Outdated' WHERE article_id=${articleId}`;
+  assert.equal((await results('修正过的队列')).items.length,0);
+});
+
+test('tracking only delivers new matches, ignores repeat runs, and atomic edits keep private drafts out of audit logs',async()=>{
+  await save('past','persistent checkpoint');
+  const create=await post(questions,{question:'persistent checkpoint'});assert.equal(create.statusCode,200,create.body);
+  const url=questions+'/'+create.json().question.id;
+  assert.equal((await post(questions,{question:'persistent checkpoint'})).statusCode,409);
+  await save('future','Record a persistent checkpoint after every action.');
+  await save('unrelated','Ocean currents and storms.');
+  assert.equal((await indexResearch()).matched,1);assert.equal((await indexResearch()).matched,0);
+  const workspace=(await app.inject({url,headers})).json<ResearchWorkspace>();
+  assert.equal(workspace.inbox.length,1);assert.equal(workspace.question.unread,1);
+  const match=workspace.inbox[0]!;assert.equal(match.title,'Fixture future');
+  const edit={expectedVersion:1,memo:'专题备注不进审计',pins:[ref(match)],read:[match.key.split(':')[1]],tracking:false};
+  const attempts=await Promise.all([post(url,edit,'PATCH'),post(url,edit,'PATCH')]);
+  assert.deepEqual(attempts.map(r=>r.statusCode).sort(),[200,409]);
+  const result=attempts.find(r=>r.statusCode===200)!.json<ResearchWorkspace>();
+  assert.equal(result.pinned[0]?.text,match.text);assert.equal(result.question.unread,0);assert.equal(result.question.version,2);
+  const file=await app.inject({url:url+'/notes.md',headers});
+  assert.equal(file.statusCode,200);assert.equal(file.headers['cache-control'],'no-store');
+  assert.match(file.body,/专题备注不进审计/);assert.match(file.body,/research-block-1/);
+  assert.equal((await app.inject(url+'/notes.md')).statusCode,401);
+  const home=await app.inject({url:search,headers});assert.doesNotMatch(home.body,/专题备注不进审计/);
+  await save('paused','Persistent checkpoint is optional.');
+  assert.equal((await indexResearch()).matched,0);
+  assert.equal((await post(url,{expectedVersion:2,pins:[{...ref(match),part:9999}]},'PATCH')).statusCode,409);
+  const audit=await sql`SELECT * FROM audit_log WHERE action LIKE 'reader.question.%'`;
+  assert.ok(audit.length>0);assert.doesNotMatch(JSON.stringify(audit),/专题备注不进审计|persistent checkpoint/);
+});
+
+test('resuming a question skips the paused backlog and a new edition only reports new passages',async()=>{
+  const question='removable checkpoint';
+  const created=(await post(questions,{question})).json<ResearchWorkspace>();
+  const url=questions+'/'+created.question.id;
+  await post(url,{tracking:false,expectedVersion:1},'PATCH');
+  await save('during-pause',question);
+  await post(url,{tracking:true,expectedVersion:2},'PATCH');
+  assert.equal((await indexResearch()).matched,0);
+  const revision=(suffix:string)=>save('research-changes',question+'</p><p>'+suffix);
+  await revision('one');assert.equal((await indexResearch()).matched,1);
+  await revision('two');assert.equal((await indexResearch()).matched,0);
+  await revision('New removable checkpoint mechanism');assert.equal((await indexResearch()).matched,1);
+  const desk=(await app.inject({url,headers})).json<ResearchWorkspace>();
+  assert.deepEqual(desk.inbox.map(item=>item.text),['New removable checkpoint mechanism',question]);
+});

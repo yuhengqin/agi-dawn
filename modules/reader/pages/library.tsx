@@ -187,6 +187,7 @@ export default function LibraryPage() {
     <div className="flex flex-wrap items-center justify-between gap-x-5">
       <h1 className="text-2xl font-semibold">{pageName(page.query)}</h1>
       <div className="flex flex-wrap gap-x-5">
+        <Link to="/admin/reader/research" className={action}>书库研究</Link>
         <Link to={noteReviewHref(page.query)} className={action}>笔记回顾</Link>
         <Link to="/admin/reader/taxonomy#topics" className={action}>管理主题</Link>
       </div>

@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {chromium,expect} from './browser.ts';
+import {fakeApi,startWebServer,visit} from './web-server.ts';
+import type {ResearchHit,ResearchQuestion,ResearchRef} from '../../../modules/reader/contracts.ts';
+
+const root='/api/admin/reader',base=root+'/questions';
+const stamp='2026-12-01T08:00:00Z';
+const hit:ResearchHit={key:'archive:archive-one',field:'archive',title:'恢复任务',articleId:'worker',source:'工程实践',
+  discoveredAt:stamp,publishedAt:null,text:'Record a checkpoint after every step.',revision:2,part:1,block:2,fingerprint:'a'.repeat(32)};
+
+test('private research keeps citations across tabs, resolves stale drafts and clears content when the session ends',async()=>{
+  let authenticated=true,stored:ResearchQuestion|null=null;
+  const workspace=()=>({question:stored,pinned:stored!.pins.map(()=>hit),inbox:stored!.unread?[hit]:[]});
+  let searches=0;
+  const web=await startWebServer(fakeApi(async(url,res,req)=>{
+    if(!url.pathname.startsWith('/api/admin/'))return;
+    if(!authenticated){res.statusCode=401;return {detail:'请重新登录'};}
+    if(url.pathname==='/api/admin/me')return {name:'Owner',csrf:'test'};
+    if(req.method==='GET'){
+      if(url.pathname===root+'/research')return {questions:[],recent:[],local:false};
+      if(url.pathname===base+'/topic')return workspace();
+      if(url.pathname===base+'/topic/notes.md'){
+        res.setHeader('content-type','text/markdown');res.end(stored!.memo);return;
+      }
+      if(url.pathname===base)return {items:[]};
+      return;
+    }
+    assert.equal(req.headers['x-csrf-token'],'test');
+    let raw='';for await(const chunk of req)raw+=chunk;
+    const body=JSON.parse(raw);
+    if(url.pathname===root+'/research'){
+      searches++;
+      return {items:body.question==='no results'?[]:[hit],model:'absent',indexed:0,total:1};
+    }
+    if(url.pathname===base){
+      stored={id:'topic',question:body.question,memo:'',pins:[],version:1,tracking:true,createdAt:stamp,updatedAt:stamp,unread:1};
+      return workspace();
+    }
+    if(url.pathname===base+'/topic'){
+      if(body.memo==='草稿'&&body.expectedVersion===stored!.version){
+        stored!.version++;stored!.memo='另一窗口的记录';res.statusCode=409;return {detail:'专题已在其他窗口更新'};
+      }
+      assert.equal(body.expectedVersion,stored!.version);
+      if(body.pins)stored!.pins=body.pins as ResearchRef[];
+      if(body.memo)stored!.memo=body.memo;
+      if(body.read)stored!.unread=0;
+      if(typeof body.tracking==='boolean')stored!.tracking=body.tracking;
+      stored!.version++;return workspace();
+    }
+  }));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage({viewport:{width:1280,height:820}});
+    const button=(name:string)=>page.getByRole('button',{name,exact:true});
+    await visit(page,web.origin+'/admin/reader/research');
+    assert.equal(searches,0);
+    const question=page.getByRole('searchbox',{name:'研究问题'});
+    await question.fill('怎么记录检查点');await question.press('Enter');
+    await expect(page.getByRole('article').getByRole('link')).toHaveAttribute('href','/admin/reader/snapshots/archive-one#research-block-2');
+    await button('保存为专题').click();await button('收进专题').click();
+    await button('已收录 1').click();
+    await expect(page.getByRole('article')).toContainText(hit.text);
+    await button('新线索 1').click();await button('将这 1 条标为已阅').click();
+    await expect(page.getByText('没有待阅线索。')).toBeVisible();
+    await button('检索结果').click();await expect(page.getByRole('article')).toContainText(hit.text);
+    assert.equal(searches,1);
+    const memo=page.getByRole('textbox',{name:'专题笔记'});
+    await memo.fill('草稿');await button('暂停跟踪').click();
+    await expect(button('恢复跟踪')).toBeVisible();await expect(memo).toHaveValue('草稿');
+    await button('保存专题笔记').click();await expect(page.getByRole('alert')).toContainText('其他窗口');
+    await expect(button('保存专题笔记')).toBeDisabled();
+    await button('重新载入核对').click();await expect(page.getByText('另一窗口的记录')).toBeVisible();
+    await expect(memo).toHaveValue('草稿');await memo.fill('**核对后保存**');
+    await button('保存专题笔记').click();await expect(page.getByText('专题笔记已保存。')).toBeVisible();
+    const download=page.waitForEvent('download');await button('导出已存内容').click();
+    assert.equal((await download).suggestedFilename(),'research-topic.md');
+    await button('预览').click();await expect(page.locator('strong').filter({hasText:'核对后保存'})).toBeVisible();
+    await question.fill('no results');await question.press('Enter');
+    await expect(page.getByText(/没有找到相关材料/)).toBeVisible();
+    authenticated=false;await button('刷新列表').click();
+    await expect(page.getByRole('searchbox',{name:'研究问题'})).toHaveCount(0);
+    await expect(page.getByText('核对后保存')).toHaveCount(0);
+  }finally{await browser.close();await web.stop();}
+});

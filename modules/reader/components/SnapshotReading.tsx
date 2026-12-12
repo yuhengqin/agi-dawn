@@ -1,9 +1,9 @@
-import {useRef,useState} from 'react';
-import {Link} from 'react-router';
+import {useEffect,useRef,useState} from 'react';
+import {Link,useLocation} from 'react-router';
 import {ArticleBody} from '../../../apps/web/app/features/item/ArticleBody.tsx';
 import {ReadingDisplay} from '../../../apps/web/app/features/item/ReadingDisplay.tsx';
 import {ownerRequest} from '../client.ts';
-import type {SnapshotView} from '../contracts.ts';
+import {researchBlockSelector,type SnapshotView} from '../contracts.ts';
 import {useCurrentSection} from '../../../apps/web/app/lib/motion.ts';
 import {useContainedScroll} from '../../../apps/web/app/components/ui/Page.tsx';
 import {useReadingPosition} from './useReadingPosition.ts';
@@ -15,6 +15,20 @@ export default function SnapshotReading({snapshot,libraryReturnSearch}:{snapshot
   const [directory,overscroll]=useContainedScroll<HTMLDivElement>();
   const outline=snapshot.outline??[],[current,go]=useCurrentSection(outline.map(entry=>entry.id),outline.length>0);
   const reading=useReadingPosition(snapshot,root);
+  const {hash}=useLocation();
+  useEffect(()=>{
+    const match=/^#research-block-(\d{1,8})$/.exec(hash);
+    if(!match)return;
+    const target=root.current?.querySelectorAll<HTMLElement>(researchBlockSelector)[Number(match[1])];
+    if(!target){setMessage('无法定位摘录，请在这个版本中查找原文。');return;}
+    const previous=target.getAttribute('tabindex');
+    target.setAttribute('tabindex','-1');target.setAttribute('data-research-match','');
+    target.focus({preventScroll:true});target.scrollIntoView({block:'center',behavior:'instant'});
+    return ()=>{
+      target.removeAttribute('data-research-match');
+      if(previous===null)target.removeAttribute('tabindex');else target.setAttribute('tabindex',previous);
+    };
+  },[hash,snapshot.id]);
   const jump=(id:string)=>{reading.navigate();if(mobile.current)mobile.current.open=false;go(id);const target=document.getElementById(id);target?.setAttribute('tabindex','-1');target?.focus({preventScroll:true});};
   const entries=(label:string)=><nav aria-label={label}><ol className="space-y-1">{outline.map(entry=><li key={entry.id} style={{paddingLeft:(entry.level-2)*12}}><a className={'block min-h-11 py-2 text-sm leading-relaxed '+(current===entry.id?'font-semibold text-accent underline':'text-ink-3 hover:text-ink')} href={'#'+entry.id} aria-current={current===entry.id?'location':undefined} onClick={event=>{event.preventDefault();jump(entry.id);}}>{entry.text}</a></li>)}</ol></nav>;
   const missing=snapshot.resources.filter(resource=>resource.status!=='ready');
