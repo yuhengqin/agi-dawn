@@ -14,6 +14,7 @@ import type {
 import SnapshotReading from "../components/SnapshotReading.tsx";
 import ClassificationForm from "../components/ClassificationForm.tsx";
 import ResearchSource from "../components/ResearchSource.tsx";
+import VersionComparison from "../components/VersionComparison.tsx";
 import { librarySearch, withLibrarySearch } from "../library-navigation.ts";
 export const headers = () => ({ "Cache-Control": "no-store" });
 export const meta = () => [{ title: `私人文章 · ${SITE.name} 后台` }];
@@ -79,9 +80,7 @@ export default function ArticlePage() {
         categories={data.categories}
         topics={data.topics}
       />
-      <h2 id="versions" className="text-xl font-semibold">
-        归档版本
-      </h2>
+      <VersionComparison key={data.article.id+':'+data.versions[0]?.id} versions={data.versions} articleId={data.article.id} library={from}/>
       <ol className="divide-y divide-line">
         {data.versions.map((snapshot) => (
           <li key={snapshot.id} className="py-4">

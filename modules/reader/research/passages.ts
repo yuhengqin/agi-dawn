@@ -5,8 +5,8 @@ import {researchBlockSelector} from '../contracts.ts';
 export type Fragment={text:string;block:number|null};
 
 /** Keep the same ordinal as the snapshot reader, including headings, tables and nested lists. */
-export function bodyFragments(html:string):Fragment[]{
-  const $=cheerio.load(html,null,false);
+export function bodyFragments(html:string|cheerio.CheerioAPI):Fragment[]{
+  const $=typeof html==='string'?cheerio.load(html,null,false):html;
   const positions=new Map<AnyNode,number>($(researchBlockSelector).toArray().map((node,i)=>[node,i]));
   $('script,style,svg,video,.katex-mathml,[hidden]').remove();
   const output:Fragment[]=[];

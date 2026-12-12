@@ -105,6 +105,27 @@ export interface ArchiveSnapshot {
   createdAt: string; completedAt: string | null; formatVersion: number; status: "pending" | "partial" | "complete";
 }
 export type SnapshotSummary = Pick<ArchiveSnapshot, "id" | "bodyRevision" | "title" | "status" | "createdAt">;
+export type ComparedSnapshot = SnapshotSummary & Pick<ArchiveSnapshot,"author"|"originalUrl"|"publishedAt"|"sourceName"|"quality"> & {
+  characters:number; codeBlocks:number; images:number; missingImages:number; links:number; issues:number;
+};
+export interface ChangedParagraph {
+  block:number|null;
+  text:string;
+  highlight:[number,number];
+}
+export interface SnapshotComparison {
+  before:ComparedSnapshot;
+  after:ComparedSnapshot;
+  htmlChanged:boolean;
+  linksChanged:boolean;
+  imagesChanged:boolean;
+  issuesChanged:boolean;
+  added:number;
+  removed:number;
+  skipped:boolean;
+  truncated:boolean;
+  changes:Array<{before:ChangedParagraph[];after:ChangedParagraph[]}>;
+}
 export type PersonalReading = {state: ReaderState; note: ReaderNote};
 export interface ArchiveManifest {
   formatVersion: number; snapshotId: string; articleId: string; bodyRevision: number; representationHash: string;

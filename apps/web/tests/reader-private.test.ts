@@ -206,6 +206,64 @@ test('late private saves cannot restore owner state after the quiet session prob
   }finally{release();await browser.close();await web?.stop();}
 });
 
+test('version comparison opens on demand, keeps the selected pair through late replies and links to original paragraphs',async()=>{
+  const articles='/api/admin/reader/articles/archive',query='?status=reading&cursor=p2';
+  const library='?'+new URLSearchParams({library:query});
+  const items=['last','middle','first'].map((id,i)=>({
+    id,bodyRevision:i===2?1:2,title:'存档',createdAt:'2026-12-0'+(3-i)+'T10:30:00Z',
+    status:'complete',quality:'ready',characters:600,author:null,publishedAt:null,sourceName:'笔记',originalUrl:'https://example.org',
+    images:0,missingImages:0,links:0,codeBlocks:0,issues:0,
+  }));
+  const pending=Promise.withResolvers<void>();
+  let calls=0,expired=false,signedIn=true;
+  const web=await startWebServer(fakeApi(async(url,res,req)=>{
+    if(!signedIn&&url.pathname.startsWith('/api/admin/')){res.statusCode=401;return {};}
+    if(url.pathname==='/api/admin/me')return {name:'Owner',csrf:'fixture'};
+    if(url.pathname===articles)return {article:{id:'archive',title:'存档',classificationVersion:0,category:null,topicSlugs:[]},note:{text:'',version:0},state:{status:'reading',version:1},currentSnapshot:null};
+    if(url.pathname==='/api/site/categories')return {items:[]};
+    if(url.pathname==='/api/site/topics')return {topics:[]};
+    if(url.pathname===articles+'/snapshots')return {items};
+    if(url.pathname===articles+'/compare'){
+      assert.equal(req.method,'GET');
+      if(expired){signedIn=false;res.statusCode=401;return {};}
+      const from=url.searchParams.get('from'),to=url.searchParams.get('to');
+      calls++;
+      if(calls===1){assert.equal(from,'middle');assert.equal(to,'last');await pending.promise;}
+      if(calls===3){res.statusCode=503;return {};}
+      const before=items.find(item=>item.id===from),after=items.find(item=>item.id===to);
+      return {before,after,htmlChanged:true,linksChanged:true,imagesChanged:false,issuesChanged:false,skipped:false,
+        truncated:false,added:1,removed:1,changes:[{before:[{text:'原文 '+from,block:5,highlight:[3,9]}],after:[{text:'修订 '+to,block:7,highlight:[3,9]}]}]};
+    }
+  }));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage({viewport:{width:960,height:780}});
+    await page.context().addCookies([{name:'testowner',value:'1',url:web.origin}]);
+    await visit(page,web.origin+'/admin/reader/articles/archive'+library);
+    const toggle=page.getByRole('button',{name:'对比版本'});
+    await toggle.focus();assert.equal(calls,0);await page.keyboard.press('Enter');
+    const comparison=page.getByRole('region',{name:'原文版本对比'});
+    await expect.poll(()=>calls).toBe(1);
+    await comparison.getByRole('combobox',{name:'较早版本'}).selectOption('2');
+    await expect(comparison).toContainText('原文 first');
+    pending.resolve();
+    await expect(comparison.getByRole('link',{name:/在较早版本中定位/})).toHaveAttribute('href','/admin/reader/snapshots/first'+library+'#research-block-5');
+    await expect(comparison).toContainText('链接目标或顺序有变化');
+    await expect(comparison).not.toContainText('原文 middle');
+    await comparison.getByRole('combobox',{name:'较新版本'}).selectOption('1');
+    await expect(comparison.getByRole('alert')).toContainText('暂时无法对比');
+    await expect(comparison).not.toContainText('修订 last');
+    await comparison.getByRole('button',{name:'重试'}).click();
+    await expect(comparison).toContainText('修订 middle');
+    await expect(comparison.getByRole('link',{name:/在较新版本中定位/})).toHaveAttribute('href','/admin/reader/snapshots/middle'+library+'#research-block-7');
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    expired=true;
+    await comparison.getByRole('combobox',{name:'较新版本'}).selectOption('0');
+    await expect(page).toHaveURL(/\/admin\/login/);
+    await expect(comparison).toHaveCount(0);
+  }finally{pending.resolve();await browser.close();await web.stop();}
+});
+
 test('the previous version survives pointer interaction and keeps the library page across versions',async()=>{
   const browser=await chromium.launch();
   const time='2026-10-28T18:30:00.000Z',snapshot={id:'current',articleId:'book',title:'Book',sourceName:'Source',createdAt:time,bodyRevision:2,status:'complete',quality:'ready',issues:[],resources:[],bodyHtml:'<p>正文</p>',outline:[],originalUrl:'https://example.org'};
