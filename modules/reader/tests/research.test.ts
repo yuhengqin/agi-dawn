@@ -5,6 +5,7 @@ import {existsSync} from 'node:fs';
 import {mkdir,mkdtemp,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import postgres from 'postgres';
 import {buildApp} from '../../../apps/api/src/app.ts';
 import {config} from '@agidawn/backend/config';
 import {sql,closeDb} from '@agidawn/backend/db';
@@ -307,7 +308,7 @@ import('node:fs').then(fs=>process.stdout.write(Buffer.alloc(384*JSON.parse(fs.r
   }finally{delete process.env.READER_MODEL_DIR;}
 });
 
-test('logout while private responses are being prepared suppresses JSON, Markdown and streamed exports',async()=>{
+test('logout while private responses are being prepared suppresses JSON, Markdown and streamed exports',async t=>{
   const title='locked research topic',memo='locked private memo';
   const created=(await post(questions,{question:title})).json<ResearchWorkspace>();
   const url=questions+'/'+created.question.id;
@@ -316,12 +317,15 @@ test('logout while private responses are being prepared suppresses JSON, Markdow
   const snapshot=await currentSnapshot(articleId);
   const zip=base+'/snapshots/'+snapshot!.id+'/export.zip';
   assert.match((await app.inject({url:url+'/notes.md',headers})).body,/locked private memo/);
-  // Keep a pool connection available for logout while one transaction blocks one reader.
+  // The research home performs two reads in parallel. Keep this test lock out of the
+  // application pool so logout cannot queue behind the blocked read on a small pool.
+  const locker=postgres(config.databaseUrl,{max:1});
+  t.after(()=>locker.end());
   for(const path of [url,url+'/notes.md',url+'/progress',questions,search,zip]){
     const table=path===zip?'reader_snapshots':'reader_questions';
     const {token}=await passwordLogin(config.adminPassword!,'/admin/reader','test');
     const cookie=SESSION_COOKIE+'='+token;
-    const work=await sql.begin(async tx=>{
+    const work=await locker.begin(async tx=>{
       await tx`LOCK TABLE ${tx(table)} IN ACCESS EXCLUSIVE MODE`;
       const request=app.inject({url:path,headers:{cookie}}).then(reply=>reply);
       let blocked=false;
