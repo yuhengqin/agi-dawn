@@ -11,6 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { sql, type Db } from "../db.ts";
 import { sha256, stableJson } from "../lib/ids.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
+import { identityKeyForUrl } from "../lib/url.ts";
 
 /** The text of a spent budget's error; with `%` for both parts it is the LIKE pattern that finds every saved one. */
 export const budgetMessage = (service: string, window: string) => `Budget for ${service} exhausted (${window})`;
@@ -173,6 +174,7 @@ export interface ReceiptRequest {
   waitForPendingMs?: number;
   /** Bind a pre-upgrade receipt to its new key under the same service lock as a new claim. */
   legacyJinaBody?: {targetUrl: string; subject: string; task: {revision: number; refresh: string | null}};
+  legacyMpArticle?: {articleKey: string; identity: string};
 }
 
 export interface ReceiptResult {
@@ -265,6 +267,28 @@ async function adoptJinaBodyReceipt(tx: Db, key: string, {targetUrl, subject, ta
         ORDER BY (status IN ('pending','unknown')) DESC, id DESC LIMIT 1 FOR UPDATE)`;
 }
 
+// Old listings used a mutable sn or the whole link. A shared sn alone cannot prove two posts
+// are the same. Check the requested URL, including unresolved calls made before the first insert.
+async function legacyMpReceipt(tx: Db, req: ReceiptRequest, key: string, canAdopt: boolean) {
+  const {articleKey, identity} = req.legacyMpArticle!;
+  const oldKey = logicalKeyFor({...req, identity:{article:identity}});
+  const candidates = await tx<{id:number; url:string}[]>`
+    SELECT id, request->>'url' AS url FROM receipts
+    WHERE service='dajiala' AND purpose='mp_article' AND NOT (request ? 'articleKey')
+      AND (subject=${req.subject ?? null} OR logical_key=${oldKey} OR status IN ('pending','unknown'))`;
+  const ids = candidates.filter(r => r.url && identityKeyForUrl(r.url) === articleKey).map(r => r.id);
+  if (!ids.length) return;
+  const [row] = await tx<ReceiptRow[]>`
+    SELECT * FROM (
+      SELECT id,status,response,created_at,updated_at FROM receipts WHERE id IN ${tx(ids)} ORDER BY id FOR UPDATE
+    ) AS matches
+    ORDER BY (status IN ('received','completed')) DESC, (status IN ('pending','unknown')) DESC, id DESC LIMIT 1`;
+  if (canAdopt && row) {
+    await tx`UPDATE receipts SET logical_key=${key},request=request || ${tx.json({articleKey})} WHERE id=${row.id}`;
+  }
+  return row;
+}
+
 /**
  * Runs a paid request at most once per logical key and returns its raw response.
  * A caller persisting business results completes the receipt in the same transaction.
@@ -276,8 +300,12 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
     // Serialise budget checks per service so concurrent workers cannot overshoot.
     await tx`SELECT pg_advisory_xact_lock(hashtext(${"budget:" + req.service}))`;
     if (req.legacyJinaBody) await adoptJinaBodyReceipt(tx, logicalKey, req.legacyJinaBody);
-    const [existing] = await tx<ReceiptRow[]>`
+    let [existing] = await tx<ReceiptRow[]>`
       SELECT id, status, response, created_at, updated_at FROM receipts WHERE logical_key = ${logicalKey} FOR UPDATE`;
+    if (req.legacyMpArticle && (!existing || existing.status === "failed")) {
+      const legacy = await legacyMpReceipt(tx, req, logicalKey, !existing);
+      if (legacy && (!existing || legacy.status !== "failed")) existing = legacy;
+    }
     if (existing?.status === "received" || existing?.status === "completed") return { kind: "reuse" as const, row: existing };
     // Finish business writes from saved answers during shutdown, but never reserve or send the
     // next paid page/batch. An answer already in flight still saves below, without this check.

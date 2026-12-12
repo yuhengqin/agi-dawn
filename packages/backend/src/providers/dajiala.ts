@@ -3,6 +3,7 @@
 // as the actual cost. Docs: https://s.apifox.cn/410674f9-f451-4b4f-957a-5f54f243bc83
 import { credential } from "../config.ts";
 import { guardedFetch } from "../lib/http-fetch.ts";
+import { identityKeyForUrl } from "../lib/url.ts";
 import { assertAccepted, paidRequest, ProviderRejectedError, type CallOutcome } from "./receipts.ts";
 
 export interface MpPost {
@@ -83,8 +84,14 @@ export async function mpHistory(ghid: string, opts: { subject: string; window: s
 /** Plain-text body of one article (mode 1: text with image markers). */
 export async function mpArticle(articleUrl: string, opts: { subject: string; identity: string }): Promise<MpArticle> {
   const { url, key } = base();
+  const articleKey = identityKeyForUrl(articleUrl);
+  if (!articleKey) throw new Error("Invalid WeChat article URL");
   const receipt = await paidRequest(
-    { service: "dajiala", waitForPendingMs: 30_000, purpose: "mp_article", subject: opts.subject, identity: { article: opts.identity }, requestSummary: { url: articleUrl } },
+    {
+      service: "dajiala", waitForPendingMs: 30_000, purpose: "mp_article", subject: opts.subject,
+      identity: { articleKey }, requestSummary: { url: articleUrl, articleKey },
+      legacyMpArticle: { articleKey, identity: opts.identity },
+    },
     async () => {
       const res = await guardedFetch(`${url}/fbmain/monitor/v3/article_detail?${new URLSearchParams({ url: articleUrl, key, mode: "1", verifycode: "" })}`, {
         redirectPolicy: "same-origin",

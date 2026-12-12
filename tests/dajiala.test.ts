@@ -9,6 +9,7 @@ import { config } from "@agidawn/backend/config";
 import { closeDb, sql } from "@agidawn/backend/db";
 import { stopBoss } from "@agidawn/backend/jobs/queue";
 import { mpArticle } from "@agidawn/backend/providers/dajiala";
+import { logicalKeyFor } from "@agidawn/backend/providers/receipts";
 import { checkMpAccount } from "@agidawn/backend/sources/mp";
 
 const T = tag();
@@ -117,6 +118,74 @@ test("one lost body preserves its listing and leaves the rest of the account usa
       assert.equal(lost,1);assert.equal(received,1);
     }
   } finally { process.env.DAJIALA_BASE_URL=dajiala.url;await provider.close(); }
+});
+
+for (const variant of ["absent", "stable", "changed"]) test(`a takeover before the first insert shares the body across tracking links (sn ${variant})`, async () => {
+  const id = "first-" + tag(), url = MP_URL + "-" + id;
+  const entered = gate(), takeover = gate(), release = gate();
+  await sql`INSERT INTO sources(id,name,kind,config) VALUES(${id},'first','mp_account',${sql.json({ghid:id})})`;
+  let lists = 0, first = 0, second = 0;
+  const provider = await stub(async (_hit, req) => {
+    if (req.url.includes("post_history")) {
+      if (++lists === 2) takeover.open();
+      const now = Math.floor(Date.now() / 1000);
+      const sn = variant === "absent" ? undefined : variant === "stable" ? id : id + lists;
+      return {code:0, data:[
+        {title:"First", position:1, url:url+"?scene="+lists, sn, post_time:now-60},
+        {title:"Second", position:2, url:url+"-second", post_time:now-120},
+      ]};
+    }
+    if (new URL(req.url, "http://localhost").searchParams.get("url")?.startsWith(url+"?")) {
+      if (++first === 1) { entered.open(); await release.promise; return disconnect; }
+    } else second++;
+    return {code:0, content:"<p>Available body</p>"};
+  });
+  process.env.DAJIALA_BASE_URL = provider.url;
+  try {
+    const old = checkMpAccount(id, "schedule");
+    await entered.promise;
+    assert.equal((await sql`SELECT 1 FROM articles WHERE source_id=${id}`).length, 0);
+    const latest = checkMpAccount(id, "manual");
+    await takeover.promise;
+    release.open();
+    assert.deepEqual((await Promise.all([old, latest])).map(r => r.status), ["skipped", "ok"]);
+    assert.equal((await checkMpAccount(id, "schedule")).status, "ok");
+    assert.deepEqual([first, second], [1, 1]);
+    const receipts = await sql`SELECT status, attempts FROM receipts WHERE subject=${id} AND purpose='mp_article' ORDER BY id`;
+    assert.deepEqual(receipts.map(r => [r.status, r.attempts]), [["unknown", 1], ["received", 1]]);
+    const rows = await sql`SELECT title, body_status, raw#>>'{dajiala,bodyRetry,attempts}' AS retries
+      FROM articles WHERE source_id=${id} ORDER BY title`;
+    assert.deepEqual(rows.map(r => [r.title, r.body_status, r.retries]), [["First","none","0"], ["Second","ok",null]]);
+  } finally {
+    release.open(); process.env.DAJIALA_BASE_URL = dajiala.url; await provider.close();
+  }
+});
+
+test("legacy WeChat receipts match the stored URL even before insertion, without conflating distinct posts", async () => {
+  const id = "legacy-" + tag(), url = MP_URL + "-" + id;
+  await sql`INSERT INTO sources(id,name,kind,config) VALUES(${id},'legacy','mp_account',${sql.json({ghid:id})})`;
+  for (const [suffix, status] of [["a","unknown"], ["b","received"]] as const) {
+    const link = url + suffix + "?scene=1";
+    const key = logicalKeyFor({service:"dajiala", purpose:"mp_article", identity:{article:suffix === "a" ? link : id}});
+    await sql`INSERT INTO receipts(logical_key, service, purpose, subject, status, request, response)
+      VALUES(${key},'dajiala','mp_article',${id},${status},${sql.json({url:link})},
+        ${status === "received" ? sql.json({content:"<p>Stored answer</p>"}) : null})`;
+  }
+  const calls: string[] = [];
+  const provider = await stub((_hit, req) => {
+    if (req.url.includes("post_history")) return {code:0, data:["a","b","c"].map((suffix, i) => ({
+      url:url+suffix+"?scene=2", sn:suffix === "c" ? id : undefined, title:suffix, position:i+1, post_time:Math.floor(Date.now()/1000)-60-i,
+    }))};
+    calls.push(new URL(req.url, "http://localhost").searchParams.get("url")!);
+    return {code:0,content:"<p>New answer</p>"};
+  });
+  process.env.DAJIALA_BASE_URL = provider.url;
+  try {
+    assert.equal((await checkMpAccount(id, "schedule")).status, "ok");
+    assert.deepEqual(calls, [url+"c?scene=2"]);
+    const rows = await sql`SELECT title, body_text FROM articles WHERE source_id=${id} ORDER BY title`;
+    assert.deepEqual(rows.map(r => [r.title, r.body_text]), [["a",null],["b","Stored answer"],["c","New answer"]]);
+  } finally { process.env.DAJIALA_BASE_URL = dajiala.url; await provider.close(); }
 });
 
 test("overlapping account checks share a pending paid body without spending the last retry", async () => {

@@ -64,7 +64,7 @@ export async function checkMpAccount(sourceId: string, reason: "schedule" | "man
       const retryBody = !!known?.retry && known.body_status === "none" && known.retry.attempts < BODY_RETRIES && Date.now() - known.discovered_at.getTime() < BODY_RETRY_WINDOW_MS;
       if (known && !retryBody) continue;
       // A missing answer belongs to this post. Keep its listing and let the other posts proceed.
-      // Tracking parameters and the optional sn may change between lists. Keep the first paid identity.
+      // The first sn or raw link is only a hint for receipts written before URL normalization.
       const { body, passing, waiting, attempted } = await fetchBody(p.url, sourceId, known?.receipt_identity ?? p.sn ?? p.url);
       if (!waiting || attempted) fetched += 1;
       if (known && waiting) continue;
