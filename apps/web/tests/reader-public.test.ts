@@ -2823,7 +2823,7 @@ test('article references are lazy, reversible and resolve individual original li
       return {source:first,target:second,contexts};
     }
     if(url.pathname==='/api/site/items/second/discussions')return {items:[
-      {kind:'shared',article:ref('compare','比较研究'),target:shared,here:contexts[0],there:contexts[1]},
+      {kind:'shared',article:ref('compare','比较研究'),target:shared,here:contexts[0],there:{...contexts[1],card:true,before:'',after:' A field report on long tasks.'}},
       {kind:'mention',article:ref('mention','另一篇讨论'),title:second.title,before:'谈到',after:'的方法。'}]};
   }));
   const browser=await chromium.launch();
@@ -2852,6 +2852,8 @@ test('article references are lazy, reversible and resolve individual original li
     await page.goBack();await expect(jump).toBeFocused();await expect(jump).toBeInViewport();
     await section.getByRole('button',{name:'相关讨论'}).click();
     await expect(section).toContainText('共同引用了 共同资料');
+    await expect(section.getByRole('blockquote').filter({hasText:'链接卡片'})).toHaveText(/two A field report on long tasks/);
+    await expect(section.getByRole('blockquote').first()).not.toContainText('链接卡片');
     await expect(section).toContainText('谈到被引文章的方法。');
     await visit(page,web.origin+'/items/first');
     await page.getByRole('button',{name:'逐段对照'}).click();

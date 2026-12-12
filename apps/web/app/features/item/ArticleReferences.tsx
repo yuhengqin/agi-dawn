@@ -67,7 +67,10 @@ function Quote({context,from,to,label,state}:{context:ReferenceContext;from:stri
   const location=useLocation();
   const source='/items/'+from;
   return <div className="article-quotation">
-    <blockquote dir="auto">{context.before}<mark>{context.anchor}</mark>{context.after}</blockquote>
+    <blockquote dir="auto">
+      {context.card&&<span className="mb-1 block text-xs text-ink-3">链接卡片</span>}
+      {context.before}<mark>{context.anchor}</mark>{context.after}
+    </blockquote>
     <div className="flex flex-wrap items-center gap-x-3">
       <Link preventScrollReset state={state} to={source+(location.pathname===source?location.search:'')+'#cite-'+to+'.'+context.key}>{label}</Link>
       {context.fragment&&<span dir="auto">链接目标 {context.fragment}</span>}

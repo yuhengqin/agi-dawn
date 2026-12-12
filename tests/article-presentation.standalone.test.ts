@@ -3,6 +3,7 @@ import {test} from 'node:test';
 import {cleanArticlePresentation} from '@agidawn/backend/content/presentation';
 import {sanitizeBody} from '@agidawn/backend/content/sanitize';
 import {withOutline} from '@agidawn/backend/content/outline';
+import {articleLinks} from '@agidawn/backend/publication/article-links';
 import * as cheerio from 'cheerio';
 import {parseHTML} from 'linkedom';
 import {preparePageContent} from '@agidawn/backend/content/pipeline';
@@ -101,6 +102,27 @@ test('legacy Ghost bookmark links keep only their title clickable and preserve t
   const result=cleanArticlePresentation('<figure><a href="https://example.org"><p>Bookmark title</p><p>A useful description of the linked article.</p></a></figure>',{url:'https://ghuntley.com/patch/'});
   assert.match(result,/data-reader-card="true"/);assert.match(result,/<a[^>]+>Bookmark title<\/a>/);
   assert.match(result,/<p>A useful description/);assert.doesNotMatch(result,/<a[^>]*><p>/);
+});
+
+test('citation excerpts distinguish Ghost card descriptions from bylines even without a third paragraph',()=>{
+  const url='https://ghuntley.com/patch/';
+  function card(...lines:string[]){
+    const html='<figure><a href="https://example.org/study"><p>Study</p>'+lines.map(text=>'<p>'+text+'</p>').join('')+'</a></figure>';
+    const parsed=articleLinks(cleanArticlePresentation(html,{url}),url,1);
+    const context=parsed.context(parsed.links[0]!);
+    assert.equal(context.card,true);
+    assert.equal(context.anchor,'Study');
+    return context.after.trim();
+  }
+  const description='An experiment with software agents and a field report from a team using them every day.';
+  assert.equal(card(description),description);
+  assert.equal(card('A useful description of the experiment'),'A useful description of the experiment');
+  assert.equal(card('Brief preview','Geoffrey Huntley'),'Brief preview');
+  assert.equal(card('Geoffrey Huntley'),'');
+  assert.equal(card('Derek Sivers'),'');
+  assert.equal(card('Dr. Jane Doe'),'');
+  assert.equal(card('张三'),'');
+  assert.equal(card(),'');
 });
 
 test('Ghost bookmark thumbnails remain links without turning the description into one',()=>{

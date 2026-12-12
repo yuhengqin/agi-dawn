@@ -43,7 +43,7 @@ export interface ArticleReferences {
   /** Occurrence key to zero-based a[href] in the rendered body. Unpaired links have no position. */
   positions:Record<string,number>;
 }
-export interface ReferenceContext {key:string;before:string;anchor:string;after:string;fragment:string}
+export interface ReferenceContext {key:string;before:string;anchor:string;after:string;fragment:string;card?:boolean}
 export interface ReferenceEvidence {source:ReferenceArticle;target:ReferenceArticle;contexts:ReferenceContext[]}
 export type Discussion=
   | {kind:'shared';article:ReferenceArticle;target:ReferenceArticle;here:ReferenceContext;there:ReferenceContext}

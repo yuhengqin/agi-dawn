@@ -9,6 +9,14 @@ const excluded='pre,code,script,style,nav,[hidden],[aria-hidden="true"],.katex-m
 const paragraph=parallelBlocks+',figure,div,section';
 type Occurrence={node:Element;href:string;keys:string[];fragment:string;key:string};
 
+// Older Ghost cards lost the distinction between the description and the credit.
+// A lone line after the title needs prose cues before we include it as an excerpt.
+function cardProse(line:string){
+  return /[。！？…]|\p{Ll}{3,}[.!?](?:\s|$)/u.test(line)
+    ||(line.match(/\p{Script=Han}/gu)?.length??0)>=8
+    ||line.split(/\s+/).filter(word=>/^\p{Ll}{2,}$/u.test(word)).length>=3;
+}
+
 /** Inspect only the stored original. Fragments can be either sections or independent article identities. */
 export function articleLinks(html:string,base:string,revision:number|null){
   const $=cheerio.load(html,null,false);
@@ -58,11 +66,13 @@ export function articleLinks(html:string,base:string,revision:number|null){
     }
     const label=collapseWhitespace(text(anchor))||anchor.find('img').attr('alt')?.trim()||
       (anchor.find('img').length?'图片链接':'无文字链接');
-    if(!before.trim()&&!after.trim()&&block.parent().is('figure[data-reader-card]')){
+    const card=block.is('figure[data-reader-card="true"] > p:first-of-type');
+    if(card&&!before.trim()&&!after.trim()){
       const description=block.next('p');
-      if(description.next('p').length)after=' '+text(description);
+      const line=collapseWhitespace(text(description));
+      if(line&&(description.next('p').length||cardProse(line)))after=' '+line;
     }
-    return {key:link.key,...excerpt(before,after),anchor:label,fragment:link.fragment};
+    return {key:link.key,...excerpt(before,after),anchor:label,fragment:link.fragment,...(card?{card:true}:{})};
   }
 
   function positions(rendered:string,targets:Set<string>){
