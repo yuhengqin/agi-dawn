@@ -8,6 +8,8 @@ export default defineConfig({
   workers: 1,
   use: {
     browserName: "chromium", deviceScaleFactor: 1, contextOptions: { reducedMotion: "reduce" },
+    // Keep glyph edges independent of the host's RGB subpixel settings.
+    launchOptions: { args: ["--disable-lcd-text"] },
     colorScheme: "light", locale: "zh-CN", timezoneId: "Asia/Shanghai",
     screenshot: "only-on-failure",
   },

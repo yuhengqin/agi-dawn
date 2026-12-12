@@ -13,7 +13,7 @@ npm run test:visual -w @agidawn/web
 ```
 
 - [几何检查](../../apps/web/tests/reader-geometry.test.ts)随 `node --test apps/web/tests/*.test.ts` 运行，保留系统字体。在两个窗口检查正文与导航、工具和笔记按钮的遮挡，代码与表格的局部滚动，公式及推荐链接边界，以及进入和退出专注模式前后的正文宽度、水平位置和进度条位置。
-- [截图对比](../../apps/web/tests/visual/reader.spec.ts)单独运行。使用设备像素比 1、中文、上海时区、减少动态效果，等待交互、代码高亮和字体就绪。截图使用仓库内的 Noto Sans SC 字体（包括笔记引文）和 KaTeX 等宽字体。它不验证系统字体选择，也不验证过渡动画。
+- [截图对比](../../apps/web/tests/visual/reader.spec.ts)单独运行。使用设备像素比 1、中文、上海时区、减少动态效果，等待交互、代码高亮和字体就绪。截图使用仓库内的 Noto Sans SC 字体（包括笔记引文）和 KaTeX 等宽字体。仅截图测试启动 Chromium 时使用 `--disable-lcd-text`，避免本机和 CI 的 RGB 子像素设置不同导致字形边缘出现差异。它不验证系统字体选择，也不验证过渡动画。
 
 | 桌面窗口 | [基准图](../../apps/web/tests/visual/baselines)对应的状态 |
 | --- | --- |
