@@ -22,6 +22,8 @@ import { publicationMetadata, translateMetadataPending } from "./translation/met
 import { publicationSearch } from "./public-search.ts";
 import { research } from "./research/search.ts";
 import { readContext } from "./research/documents.ts";
+import { answerResearch } from "./research/answer.ts";
+import { LocalInferenceError } from "./research/local.ts";
 import { indexResearch } from "./research/indexer.ts";
 import { addQuestion, exportQuestion, listQuestions, readQuestion, researchHome, updateQuestion } from "./research/questions.ts";
 
@@ -58,6 +60,19 @@ export default defineServerModule({
     const id = (req: { params: unknown }) => (req.params as { id: string }).id;
     const questions = "/api/admin/reader/questions";
     app.get("/api/admin/reader/research", adminHandler(async req => researchHome(req.query)));
+    app.post("/api/admin/reader/research/answer", adminHandler(async (req,reply,_admin,sessionActive) => {
+      const abort=new AbortController();
+      const disconnect=()=>abort.abort();
+      reply.raw.once("close",disconnect);
+      try {
+        const result=await answerResearch(req.body,abort.signal);
+        if(!await sessionActive())return reply.code(401).send({detail:"登录已失效，请重新登录。"});
+        return result;
+      }catch(error){
+        if(error instanceof LocalInferenceError)return reply.code(503).send({detail:error.message});
+        throw error;
+      }finally{reply.raw.off("close",disconnect);}
+    }));
     app.post("/api/admin/reader/articles/:id/excerpt", adminHandler(async req => readContext(id(req),req.body)));
     app.get(questions, adminHandler(async () => ({items:await listQuestions()})));
     app.get(questions + "/:id", adminHandler(async req => readQuestion(id(req))));

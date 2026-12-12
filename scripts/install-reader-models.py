@@ -1,12 +1,14 @@
 """Install the private reader's optional, local-only CPU models. No database access."""
 import argparse
 import hashlib
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 
 repo = Path(__file__).resolve().parents[1]
 e5 = "https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/"
+qwen = "https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/90862c4b9d2787eaed51d12237eafdfe7c5f6077/"
 
 
 def digest(path):
@@ -39,6 +41,7 @@ def download(root, url, checksum):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dir", type=Path, default=repo / ".data/research-model")
+    parser.add_argument("--with-answers", action="store_true", help="额外安装本机问答模型")
     args = parser.parse_args()
     root = args.dir.resolve()
     root.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -58,6 +61,18 @@ def main():
     if len(check.stdout) != 384 or not any(check.stdout):
         raise SystemExit("语义模型输出无效。")
     print(f"本地语义模型验证通过。目录为 {root}")
+    if args.with_answers:
+        # Build against the host's C/C++ runtime and CPU features. No GPU or HTTP backend.
+        build = dict(os.environ, CMAKE_BUILD_PARALLEL_LEVEL="2",
+                     CMAKE_ARGS="-DGGML_NATIVE=ON -DGGML_CUDA=OFF -DLLAMA_CURL=OFF -DGGML_OPENMP=OFF")
+        subprocess.run(install + ["--no-binary", "llama-cpp-python", "llama-cpp-python==0.3.19"],
+                       env=build, check=True)
+        subprocess.run([python, "-I", "-c", "import llama_cpp"], check=True)
+        download(root, qwen + "Qwen3-1.7B-Q8_0.gguf", "061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a")
+        subprocess.run([python, "-I", "-c",
+                        "from llama_cpp import Llama; import sys; Llama(model_path=sys.argv[1], n_ctx=512, verbose=False)",
+                        root / "Qwen3-1.7B-Q8_0.gguf"], check=True)
+        print("本机问答模型已载入。")
 
 
 if __name__ == "__main__":

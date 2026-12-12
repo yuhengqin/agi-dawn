@@ -5,7 +5,7 @@ import {researchFields,type ResearchQuestion,type ResearchRef,type ResearchWorks
 import {config} from '@agidawn/backend/config';
 import {markdownText} from '../markdown.ts';
 import {evidencePath,refKey} from '../research-links.ts';
-import {localModelAvailable} from './local.ts';
+import {answerModelAvailable,localModelAvailable} from './local.ts';
 import {questionText} from './search.ts';
 import {evidence,fragments,readDocuments,reference,resolveEvidence} from './documents.ts';
 
@@ -33,7 +33,7 @@ export async function researchHome(input:unknown):Promise<ResearchHome>{
   const [questions,latest]=await Promise.all([listQuestions(),sql`SELECT a.id,coalesce(p.title,a.title) AS title,s.name AS source,a.discovered_at
     FROM articles a JOIN sources s ON s.id=a.source_id LEFT JOIN publications p ON p.article_id=a.id
     ORDER BY (a.id=${article??null}) DESC,a.discovered_at DESC,a.id DESC LIMIT 6`]);
-  return {questions,local:localModelAvailable(),recent:latest.map(row=>({
+  return {questions,local:localModelAvailable(),answers:answerModelAvailable(),recent:latest.map(row=>({
     articleId:row.id,title:row.title,source:row.source,discoveredAt:row.discovered_at.toISOString(),
   }))};
 }

@@ -33,6 +33,12 @@ const app = Fastify({ logger: false });
 registerAdminAuth(app);
 let writes = 0;
 app.post("/api/admin/session-test", adminHandler(async () => ({ writes: ++writes })));
+app.post("/api/admin/recheck-test", adminHandler(async (req, reply, _admin, sessionActive) => {
+  assert.equal(await sessionActive(), true);
+  await endSession(req.headers.cookie);
+  if (!await sessionActive()) return reply.code(401).send({});
+  return { result: "private" };
+}));
 let base = "";
 const realFetch = globalThis.fetch;
 // OAuth 请求仅转发到本地假服务；测试之外的网络目的地一律拒绝。
@@ -95,6 +101,13 @@ after(async () => {
   config.devAdmin = original.dev; config.environmentName = original.environment;
   for (const [key, value] of oldEnv) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
   await closeDb();
+});
+
+test("a long-running handler can recheck its original session before returning private data", async () => {
+  const token = await password();
+  const response = await request("/api/admin/recheck-test", token, (await principal(token)).csrf);
+  assert.equal(response.status, 401);
+  assert.doesNotMatch(await response.text(), /private/);
 });
 
 test("effective password replacement revokes old cookies at actual read/write/check guards", async () => {

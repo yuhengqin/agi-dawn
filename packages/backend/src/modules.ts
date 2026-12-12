@@ -16,7 +16,7 @@ export interface MaterialCapture {
 export const materialRepresentationHash=(capture:MaterialCapture)=>sha256(stableJson(capture));
 export interface PublishedBodyInput {articleId:string;bodyRevision:number;representationHash:string;html:string}
 export interface ModuleHttpContext {
-  adminHandler:(handler:(req:FastifyRequest,reply:FastifyReply,admin:AdminPrincipal)=>Promise<unknown>)=>(req:FastifyRequest,reply:FastifyReply)=>Promise<unknown>;
+  adminHandler:(handler:(req:FastifyRequest,reply:FastifyReply,admin:AdminPrincipal,sessionActive:()=>Promise<boolean>)=>Promise<unknown>)=>(req:FastifyRequest,reply:FastifyReply)=>Promise<unknown>;
   sendFile:(req:FastifyRequest,reply:FastifyReply,file:string,options:{type?:string;cacheControl:string;cache?:boolean})=>Promise<unknown>;
 }
 export interface Scheduled {name:string;cron:string;run:()=>Promise<unknown>;missed?:"skip"|"once";when?:()=>boolean}

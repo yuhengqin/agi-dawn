@@ -44,7 +44,7 @@ function tooManyAttempts(ip: string): boolean {
 
 const loginPage = (returnTo: string, error?: string) => `/admin/login?${new URLSearchParams({ return: safeReturn(returnTo), ...(error ? { error } : {}) })}`;
 
-export type AdminHandler = (req: FastifyRequest, reply: FastifyReply, admin: AdminPrincipal) => Promise<unknown>;
+export type AdminHandler = (req: FastifyRequest, reply: FastifyReply, admin: AdminPrincipal, sessionActive: () => Promise<boolean>) => Promise<unknown>;
 
 /** Guard for /api/admin/*: a live session (or the development stand-in); writes need the CSRF token. */
 export function adminHandler(fn: AdminHandler) {
@@ -56,7 +56,9 @@ export function adminHandler(fn: AdminHandler) {
       return sendProblem(req, reply, { status: 403, code: "forbidden", detail: "Missing or stale CSRF token." });
     }
     try {
-      return await fn(req, reply, admin);
+      // Long private computations can outlive the session that started them.
+      const sessionActive = async () => (await sessionPrincipal(req.headers.cookie))?.csrf === admin.csrf;
+      return await fn(req, reply, admin, sessionActive);
     } catch (error) {
       if (error instanceof ZodError) {
         return sendProblem(req, reply, { status: 400, code: "invalid_request", detail: error.issues.map((issue) => `${issue.path.join(".") || "请求"}: ${issue.message}`).join("; ").slice(0, 300) });

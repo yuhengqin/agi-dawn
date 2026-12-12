@@ -43,6 +43,17 @@
 .research-hit h3 { margin-top: 5px; }
 .research-hit blockquote { margin: 12px 0; font-size: 16px; line-height: 1.85; color: var(--ink-2); white-space: pre-wrap; }
 .research-order { color: var(--accent-ink); font-size: 14px; font-weight: 500; }
+.research-answer { margin: 14px 0 8px; padding: 12px 16px; background: var(--surface); border-left: 2px solid var(--accent); color: var(--ink-2); }
+.research-answer h3 { margin-top: 12px; font-size: 15px; color: var(--ink); }
+.research-question { font-weight: 550; margin-bottom: 6px; color: var(--ink); }
+.research-answer [role="status"] { margin-top: 8px; }
+.research-claim { margin-top: 6px; }
+.research-claim p { font-size: 16px; line-height: 1.85; color: var(--ink); }
+.research-claim button { min-width: 32px; }
+.research-claim blockquote { margin-top: 4px; color: var(--ink-3); white-space: pre-wrap; }
+.research-page .research-pick { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; cursor: pointer; font-size: 14px; font-weight: 400; color: var(--ink-2); }
+.research-pick input { width: 16px; height: 16px; accent-color: var(--accent); }
+.research-hit:focus { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: var(--radius-mark); }
 .research-switch { border-bottom: 1px solid var(--line); margin: 16px 0 8px; gap: 8px 24px; }
 .research-switch button { color: var(--ink-3); padding: 8px 0; border-bottom: 2px solid transparent; }
 .research-switch [aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }

@@ -37,6 +37,9 @@ export interface ResearchResults {
 export interface ResearchContext {
   hit:ResearchHit;before?:string;after?:string;mark?:PassageAnnotation;currentBodyKey?:string|null;
 }
+export interface ResearchAnswer {
+  claims:Array<{source:number;quote:string;answer:string}>;
+}
 export interface ResearchQuestion {
   id:string;question:string;memo:string;tracking:boolean;version:number;
   pins:ResearchRef[];createdAt:string;updatedAt:string;unread:number;
@@ -49,6 +52,7 @@ export interface ResearchHome {
   questions:QuestionListEntry[];
   recent:{articleId:string;title:string;source:string;discoveredAt:string}[];
   local:boolean;
+  answers:boolean;
 }
 export const researchBlockSelector='p,h1,h2,h3,h4,h5,h6,blockquote,li,dd,dt,pre,figcaption,tr,caption';
 export interface ReaderStatePatch { expectedVersion: number; starred?: boolean; status?: ReaderState["status"] }

@@ -10,6 +10,7 @@ import {upsertMaterial} from '@agidawn/backend/content/materials';
 import {stopBoss} from '@agidawn/backend/jobs/queue';
 import reader from '../server.ts';
 import {indexResearch} from '../research/indexer.ts';
+import {answerResearch} from '../research/answer.ts';
 import {currentSnapshot} from '../archive/snapshots.ts';
 import type {ResearchHit,ResearchResults,ResearchWorkspace} from '../contracts.ts';
 
@@ -35,13 +36,34 @@ const results=async(question:string,scope='all')=>{
 const ref=({key,fingerprint,part}:ResearchHit)=>({key,fingerprint,part});
 
 test('research commands are private, validate inputs and require a fresh owner session and CSRF',async()=>{
-  for(const url of [search,questions]){
+  for(const url of [search,questions,search+'/answer']){
     assert.equal((await app.inject({method:'POST',url,payload:{question:'private question'}})).statusCode,401);
     assert.equal((await app.inject({method:'POST',url,headers:{cookie:headers.cookie},payload:{question:'private question'}})).statusCode,403);
     for(const question of [' ', 'q'.repeat(301),'bad\0query'])assert.equal((await post(url,{question})).statusCode,400);
   }
   assert.equal((await app.inject(questions)).statusCode,401);
   assert.equal((await post(search,{question:'test',scope:'private-user'})).statusCode,400);
+});
+
+test('answers resolve identifiers on the server and discard the result if a private note changes while generating',async()=>{
+  const {articleId}=await save('local-answer','A controlled example.');
+  const path=base+'/articles/'+articleId+'/note';
+  const text='专题答疑的旧证据';
+  await post(path,{text,expectedVersion:0},'PUT');
+  const cited=ref((await results(text,'notes')).items[0]!);
+  const request={question:'专题答疑',refs:[cited]};
+  const ask=search+'/answer';
+  assert.equal((await post(ask,{...request,refs:[]})).statusCode,400);
+  assert.equal((await post(ask,{...request,refs:[cited,cited]})).statusCode,400);
+  assert.equal((await post(ask,{...request,refs:[{...cited,text:'browser supplied'}]})).statusCode,400);
+  assert.equal((await post(ask,request)).statusCode,503);
+  await assert.rejects(answerResearch(request,undefined,async input=>{
+    assert.deepEqual(input,{question:request.question,passages:[{source:1,text}]});
+    await post(path,{text:'新证据',expectedVersion:1},'PUT');
+    return {claims:[{source:1,quote:text,answer:'当前结论'}]};
+  }),/所选材料已更新/);
+  const response=await post(ask,request);assert.equal(response.statusCode,409);
+  assert.doesNotMatch(response.body,/专题答疑的旧证据|新证据/);
 });
 
 test('both live and indexed searches cite immutable versions, notes and marks without exposing them publicly',async()=>{

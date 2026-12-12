@@ -12,13 +12,13 @@ const hit:ResearchHit={key:'archive:archive-one',field:'archive',title:'恢复�
 test('private research keeps citations across tabs, resolves stale drafts and clears content when the session ends',async()=>{
   let authenticated=true,stored:ResearchQuestion|null=null;
   const workspace=()=>({question:stored,pinned:stored!.pins.map(()=>hit),inbox:stored!.unread?[hit]:[]});
-  let searches=0;
+  let searches=0,answers=0;
   const web=await startWebServer(fakeApi(async(url,res,req)=>{
     if(!url.pathname.startsWith('/api/admin/'))return;
     if(!authenticated){res.statusCode=401;return {detail:'请重新登录'};}
     if(url.pathname==='/api/admin/me')return {name:'Owner',csrf:'test'};
     if(req.method==='GET'){
-      if(url.pathname===root+'/research')return {questions:[],recent:[],local:false};
+      if(url.pathname===root+'/research')return {questions:[],recent:[],local:false,answers:true};
       if(url.pathname===base+'/topic')return workspace();
       if(url.pathname===base+'/topic/notes.md'){
         res.setHeader('content-type','text/markdown');res.end(stored!.memo);return;
@@ -32,6 +32,11 @@ test('private research keeps citations across tabs, resolves stale drafts and cl
     if(url.pathname===root+'/research'){
       searches++;
       return {items:body.question==='no results'?[]:[hit],model:'absent',indexed:0,total:1};
+    }
+    if(url.pathname===root+'/research/answer'){
+      answers++;
+      assert.deepEqual(body.refs,[{key:hit.key,part:hit.part,fingerprint:hit.fingerprint}]);
+      return {claims:[{source:1,quote:hit.text,answer:'每步记录一个检查点。'}]};
     }
     if(url.pathname===base){
       stored={id:'topic',question:body.question,memo:'',pins:[],version:1,tracking:true,createdAt:stamp,updatedAt:stamp,unread:1};
@@ -58,6 +63,12 @@ test('private research keeps citations across tabs, resolves stale drafts and cl
     const question=page.getByRole('searchbox',{name:'研究问题'});
     await question.fill('怎么记录检查点');await question.press('Enter');
     await expect(page.getByRole('article').getByRole('link')).toHaveAttribute('href','/admin/reader/snapshots/archive-one#research-block-2');
+    assert.equal(answers,0);
+    await button('根据所选材料回答').click();await button('查看材料 1').click();
+    await expect(page.getByRole('article')).toBeFocused();
+    await page.getByRole('checkbox',{name:'选用材料 1'}).uncheck();
+    await expect(button('根据所选材料回答')).toBeDisabled();await expect(button('查看材料 1')).toHaveCount(0);
+    assert.equal(answers,1);
     await button('保存为专题').click();await button('收进专题').click();
     await button('已收录 1').click();
     await expect(page.getByRole('article')).toContainText(hit.text);

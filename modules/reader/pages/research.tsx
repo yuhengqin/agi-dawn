@@ -1,4 +1,4 @@
-import {useLayoutEffect,useRef,useState} from 'react';
+import {useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {Link,useLoaderData,type LoaderFunctionArgs} from 'react-router';
 import {SITE} from '@agidawn/site';
 import {adminGet} from '../../../apps/web/app/lib/admin.server.ts';
@@ -10,6 +10,7 @@ import {asRef,evidencePath,refKey} from '../research-links.ts';
 import NoteMarkdown from '../components/NoteMarkdown.tsx';
 import {onDownloadDeparture} from '../components/download-departure.ts';
 import {ownerDownload} from '../client.ts';
+import ResearchAnswer from '../components/ResearchAnswer.tsx';
 import '../components/research.css';
 
 export const headers=()=>({'Cache-Control':'no-store'});
@@ -23,7 +24,7 @@ export async function loader({request}:LoaderFunctionArgs){
 type Desk=ReturnType<typeof useResearch>;
 const scopes={all:'整个书库',articles:'文章与归档',notes:'划线与笔记'};
 
-function Evidence({hit,desk,number}:{hit:ResearchHit;desk:Desk;number?:number}){
+function Evidence({hit,desk,number,children}:{hit:ResearchHit;desk:Desk;number?:number;children?:ReactNode}){
   const topic=desk.workspace?.question,ref=asRef(hit);
   const pinned=topic?.pins.some(pin=>refKey(pin)===refKey(ref));
   const date=hit.publishedAt??hit.discoveredAt;
@@ -39,6 +40,7 @@ function Evidence({hit,desk,number}:{hit:ResearchHit;desk:Desk;number?:number}){
     </a></h3>
     <blockquote>{hit.text}</blockquote>
     <div className="research-actions">
+      {children}
       {topic&&<button type="button" disabled={desk.pending||desk.uncertain} aria-pressed={pinned}
         onClick={()=>void desk.update({pins:pinned?topic.pins.filter(pin=>refKey(pin)!==refKey(ref)):[...topic.pins,ref]})}>
         <IconBookmark size={15} filled={pinned}/>{pinned?'移出专题':'收进专题'}
@@ -46,6 +48,16 @@ function Evidence({hit,desk,number}:{hit:ResearchHit;desk:Desk;number?:number}){
       <button type="button" disabled={desk.opening} onClick={()=>desk.similar(hit.text,hit.articleId)}>查找相近段落</button>
     </div>
   </article>;
+}
+
+function Materials({items,desk,question,enabled}:{
+  items:{hit:ResearchHit;number:number}[];desk:Desk;question:string;enabled:boolean;
+}){
+  const render=({hit,number}:typeof items[number],selector?:ReactNode)=>
+    <Evidence key={refKey(hit)} hit={hit} desk={desk} number={number}>{selector}</Evidence>;
+  if(!enabled||!items.length)return <>{items.map(item=>render(item))}</>;
+  const identity=JSON.stringify([question,items.map(({hit,number})=>number+':'+refKey(hit)).sort()]);
+  return <ResearchAnswer key={identity} items={items} question={question}>{render}</ResearchAnswer>;
 }
 
 function ExportTopic({id,disabled}:{id:string;disabled:boolean}){
@@ -164,7 +176,9 @@ function DeskPage({home,article}:{home:ResearchHome;article:string|null}){
         {tab==='results'&&desk.searching&&<p role="status" className="research-hint">正在检索书库…</p>}
         {tab==='pins'&&workspace&&<section>
           {!workspace.pinned.length&&<p className="research-hint">还没有收录材料。可以检索书库，把有用的段落收进这个专题。</p>}
-          {workspace.pinned.map((hit,i)=>hit?<Evidence key={refKey(hit)} hit={hit} desk={desk}/>:
+          <Materials items={workspace.pinned.flatMap((hit,i)=>hit?[{hit,number:i+1}]:[])}
+            desk={desk} question={workspace.question.question} enabled={home.answers}/>
+          {workspace.pinned.map((hit,i)=>hit?null:
             <p key={i} className="research-hint">这条材料已更新或不可用，请重新检索核对。
               <button type="button" disabled={desk.pending||desk.uncertain} onClick={()=>void desk.update({pins:workspace.question.pins.filter((_,at)=>at!==i)})}>移出专题</button>
             </p>)}
@@ -187,7 +201,7 @@ function DeskPage({home,article}:{home:ResearchHome;article:string|null}){
           {result.model==='failed'&&<p role="alert" className="research-problem">本地模型暂时不可用，本次只匹配文字与术语。</p>}
           {result.model==='local'&&result.indexed<result.total&&<p className="research-hint">已为 {result.indexed} / {result.total} 段材料建立语义索引，其余段落暂按文字检索。</p>}
           {!items.length&&<p className="research-hint">试试更短的描述、原文术语或“整个书库”。</p>}
-          {items.map(({hit,number})=><Evidence key={refKey(hit)} hit={hit} desk={desk} number={number}/>)}
+          <Materials items={items} desk={desk} question={result.question} enabled={home.answers&&result.question===desk.input.trim()}/>
         </section>}
         {!topic&&!result&&!desk.searching&&<section className="research-recent"><h2>最近收录</h2>
           {!home.recent.length&&<p className="research-hint">书库暂时没有文章。收录后就可以在这里查找相关材料。</p>}
