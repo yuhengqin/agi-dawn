@@ -64,3 +64,18 @@ test('local answers require an existing source, verbatim quote and grounded numb
   }
   assert.throws(()=>checkedAnswer({claims:[{bad:'input'}]},[passage]),/格式/);
 });
+
+test('an answer may quote a subset of the figures but cannot swap the units or invent a billing basis',()=>{
+  const usable=(quote:string,answer:string)=>checkedAnswer({claims:[{source:1,quote,answer}]},[quote]).claims.length>0;
+  const quote='Input is $3 per million tokens. Output is $9 per million tokens.';
+  assert.ok(usable(quote,'每百万输入词元的费用为 $3。'));
+  assert.ok(usable(quote,'每 100 万个输入 token 收费 3 美元。'));
+  assert.ok(usable('Input is $3.50 / 1M tokens.','每百万输入 token 收费 3.5 美元。'));
+  assert.ok(usable('The rate dropped by 5 percentage points.','费率降低 5 个百分点。'));
+  assert.ok(usable('Stored 1.5 million rows in total.','总计保存了 150 万行。'));
+  for(const answer of ['每千 token 收费 3 美元。','每百万 token 收费 3 欧元。','相比以前下降 3%。','每百万 token 收费 30 美元。'])
+    assert.equal(usable(quote,answer),false,answer);
+  assert.equal(usable('The price is $3.','每百万 token 收费 3 美元。'),false);
+  assert.equal(usable('The rate dropped by 5 percentage points.','费率下降 5%。'),false);
+  assert.equal(usable('The dataset has 15 rows.','数据集有 15 万行。'),false);
+});

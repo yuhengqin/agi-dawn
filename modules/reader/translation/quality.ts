@@ -1,5 +1,6 @@
 import * as cheerio from 'cheerio';
 import type {Element} from 'domhandler';
+import {quantities} from '../quantities.ts';
 
 const terms=[
   ['agent harness','智能体运行框架'],['context window','上下文窗口'],['context engineering','上下文工程'],
@@ -37,50 +38,15 @@ export function inlineStructure($:cheerio.CheerioAPI){
   return $.root().children().toArray().map(describe).sort().join('\n');
 }
 
-const powers:Record<string,number>={thousand:3,million:6,billion:9,trillion:12,千:3,万:4,十万:5,百万:6,千万:7,亿:8,十亿:9,万亿:12};
-// Compare decimal strings without rounding very large values or introducing floating-point drift.
-function decimal(value:string,scale:number){
-  const [whole,tail='']=value.replaceAll(',','').split('.');
-  const digits=(whole+tail).replace(/^0+/,'');
-  if(!digits)return '0';
-  const significant=digits.replace(/0+$/,'');
-  return significant+'e'+(scale-tail.length+digits.length-significant.length);
-}
-
-function figures(text:string){
-  const value=text.normalize('NFKC').toLowerCase().replace(/\s+/g,' ')
-    .replace(/\b(?:usd|(?:us )?dollars?)\b/g,'美元').replace(/\bpercentage points?\b/g,'个百分点').replace(/\bpercent\b/g,'%')
-    .replace(/\b(?:eur|euros?)\b/g,'欧元').replace(/\bgbp\b/g,'英镑');
-  const matches=value.matchAll(/(\$|€|£|¥|美元|欧元|英镑|百分之)?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?(?:\s*(million\b|billion\b|trillion\b|thousand\b|万亿|十亿|千万|百万|十万|万|亿|千))?(?:\s*(%|美元|美金|欧元|英镑|日元|人民币|元|个百分点))?/gu);
-  return Array.from(matches,([,prefix,whole,tail,power,suffix])=>{
-    const n=decimal(whole!+(tail?'.'+tail:''),powers[power??'']??0);
-    const unit=prefix??suffix;
-    const percent=unit==='个百分点'?'points':unit==='%'||unit==='百分之'?'percent':null;
-    const money=unit&&!percent?({'$':'美元','€':'欧元','£':'英镑','美金':'美元'} as Record<string,string>)[unit]??unit:null;
-    return {n,percent,money};
-  });
-}
-
-// The denominator in a price is a separate quantity, even when written without digits.
-function tokenRates(value:string){
-  const rates=value.normalize('NFKC').toLowerCase().replace(/\s+/g,' ').replace(/(?<=\d),(?=\d{3}\b)/g,'')
-    .matchAll(/(?:\bper\b|\/|每)\s*(?:(\d+(?:\.\d+)?)\s*)?(million|billion|thousand|[kmb]|十亿|千万|百万|十万|万|亿|千)?\s*个?\s*(?:(?:input|output|cached|输入|输出|缓存)\s*)?(?:tokens?\b|词元|令牌|代币)/gu);
-  const scale:Record<string,number>={k:3,m:6,b:9,...powers};
-  return Array.from(rates,([,amount,unit])=>decimal(amount??'1',scale[unit??'']??0)).sort();
-}
-
 export function factualIssue(before:string,after:string){
-  const rates=tokenRates(before);
-  if(rates.length){
-    const translatedRates=tokenRates(after);
-    if(translatedRates.length&&rates.join(',')!==translatedRates.join(','))
-      return '请保留原文每单位 token 的计费基数，核对每千和每百万的区别。';
-  }
+  const {figures:original,rates}=quantities(before);
+  const {figures:translated,rates:translatedRates}=quantities(after);
+  if(rates.length&&translatedRates.length&&rates.join(',')!==translatedRates.join(','))
+    return '请保留原文每单位 token 的计费基数，核对每千和每百万的区别。';
   if((rates.length||/\b(?:input|output|prompt|completion|reasoning|sonnet|llm) tokens?\b|\bin token costs?\b/i.test(before))
     &&!/\b(?:access|auth|bearer|session|security|crypto|blockchain|jwt|oauth)\b/i.test(before)
     &&/(?:令牌|代币)/.test(after)&&!/(?:令牌|代币)/.test(before))
     return '这里的 token 是模型处理的文本单位。请保留英文 token，不要译为令牌或代币。';
-  const original=figures(before),translated=figures(after);
   const missing=original.some(item=>!translated.some(t=>t.n===item.n));
   const added=translated.some(item=>!original.some(t=>t.n===item.n));
   if(missing&&added)return '译文中的数字与原文不一致，请逐项核对数值、单位与数量级。';

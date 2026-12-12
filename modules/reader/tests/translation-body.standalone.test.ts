@@ -163,6 +163,8 @@ test('model prices keep their billing basis and percentage points remain distinc
   assert.equal(factualIssue('Each crypto token costs $2.','每个加密代币的价格为 2 美元。'),undefined);
   assert.equal(factualIssue(price,'每 100 万个输入 token 费用为 3 美元。'),undefined);
   assert.equal(factualIssue('Pricing is $3 / 1M input tokens.','每百万输入 token 收费 3 美元。'),undefined);
+  assert.equal(factualIssue('Pricing is $3 / 1M input tokens.','每 100 万个输入 token 收费 3 美元。'),undefined);
+  assert.ok(factualIssue('Pricing is $3 / 1M input tokens.','每 1000 个输入 token 收费 3 美元。'));
   let sent=0;
   const result=await translateHtml('<p>'+price+'</p><p>Retain your access token.</p>',async(parts,retry)=>{
     if(!sent++)return {t:['每百万代币的费用为 3 美元。','请保留你的访问令牌。'],receiptId:1};
