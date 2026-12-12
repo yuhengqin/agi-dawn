@@ -164,6 +164,65 @@ test('a source revised while the model answers never displays the previous body 
   assert.doesNotMatch(JSON.stringify(lastInput.context),/Before revision|price is ten/);
 });
 
+for(const [stage,batches,inFlight,review] of [
+  ['before review',1,1,true], ['between drafts',3,2,false], ['between reviews',2,3,true],
+] as const)test('a revision '+stage+' settles only the old answers already received',async()=>{
+  const body=Array.from({length:batches},(_,i)=>'<p>Part '+i+'. '+'long original sentence. '.repeat(95)+'</p>').join('');
+  const material=input(body),{articleId}=await upsertMaterial(material);
+  const subject='article:'+articleId+'@1';
+  const previous=process.env.LLM_BASE_URL;
+  const asked=gate(),finish=gate();
+  const local=await stub(async(hit,req)=>{
+    if(hit===inFlight){asked.open();await finish.promise;}
+    const {segments}=JSON.parse(JSON.parse(req.body).messages[1].content);
+    return {choices:[{message:{content:JSON.stringify({t:segments.map((s:string)=>s.includes('Replacement')?'新版本译文。':'旧版译文 '+s.match(/Part (\d+)/)?.[1])})}}]};
+  });
+  process.env.LLM_BASE_URL=local.url+'/v1';
+  if(review)process.env.LLM_REVIEW_MODEL='review-fixture';
+  const work=run();
+  try{
+    await asked.promise;
+    for(const status of ['pending','unknown','failed']){
+      await sql`INSERT INTO receipts(logical_key,service,purpose,subject,status,attempts)
+        VALUES(${tag()},'llm','translate_body',${subject},${status},1)`;
+    }
+    await upsertMaterial({...material,bodyHtml:'<p>Replacement text.</p>',bodyText:'Replacement text.'});
+    finish.open();await work;
+    assert.equal(local.hits(),inFlight);
+    assert.equal((await detail(articleId)).body.language,'original');
+    await run();
+    assert.equal(local.hits(),inFlight+(review?2:1));
+    assert.match((await detail(articleId)).body.html,/新版本译文/);
+    const old=await sql`SELECT status,completed_at FROM receipts WHERE subject=${subject} ORDER BY id`;
+    assert.deepEqual(old.map(r=>r.status),[...Array(inFlight).fill('completed'),'pending','unknown','failed']);
+    assert.ok(old.every(r=>!!r.completed_at===(r.status==='completed')));
+  }finally{
+    finish.open();await work;delete process.env.LLM_REVIEW_MODEL;process.env.LLM_BASE_URL=previous;await local.close();
+  }
+});
+
+test('replacing a body after a budget pause retires its saved draft without waiting for another worker',async()=>{
+  const material=input('<p>'+'first paragraph. '.repeat(150)+'</p><p>'+'second paragraph. '.repeat(130)+'</p>');
+  const {articleId}=await upsertMaterial(material);
+  const subject='article:'+articleId+'@1';
+  const status=async()=>(await sql`SELECT status FROM receipts WHERE subject=${subject}`).map(row=>row.status);
+  const previous=process.env.LLM_BASE_URL;
+  const local=await stub(async()=>{
+    await sql`UPDATE budgets SET per_minute=0 WHERE service='llm'`;
+    return {choices:[{message:{content:JSON.stringify({t:['已收到第一段。']})}}]};
+  });
+  process.env.LLM_BASE_URL=local.url+'/v1';
+  try{
+    await run();assert.deepEqual(await status(),['received']);
+    await upsertMaterial({...material,bodyHtml:'<p>Rewritten text.</p>',bodyText:'Rewritten text.'});
+    assert.deepEqual(await status(),['completed']);
+  }finally{
+    process.env.LLM_BASE_URL=previous;await local.close();
+    await sql`UPDATE budgets SET per_minute=1000 WHERE service='llm'`;
+    await run();
+  }
+});
+
 test('parallel reading omits mismatched structures and stale translations',async()=>{
   const {articleId}=await upsertMaterial(input('<p>First block.</p><p>Second block.</p>'));
   await run();
@@ -432,9 +491,12 @@ test('revoking full text during the first request stops the independent review a
     await work;assert.equal(provider.hits(),before+1);
     assert.equal((await detail(articleId)).body,null);
     assert.equal((await sql`SELECT status FROM reader_translations WHERE article_id=${articleId}`)[0]?.status,'pending');
+    const receipts=()=>sql`SELECT status FROM receipts WHERE subject=${'article:'+articleId+'@1'} ORDER BY id`;
+    assert.deepEqual((await receipts()).map(row=>row.status),['received']);
     await sql`UPDATE sources SET site_fulltext=true WHERE id=${source}`;
     await run();assert.equal(provider.hits(),before+2);
     assert.match((await detail(articleId)).body.html,/校对后译文/);
+    assert.deepEqual((await receipts()).map(row=>row.status),['completed','completed']);
   }finally{
     hold?.open(undefined);hold=null;delete process.env.LLM_REVIEW_MODEL;
     await sql`UPDATE sources SET site_fulltext=true WHERE id=${source}`;

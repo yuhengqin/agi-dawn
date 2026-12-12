@@ -12,10 +12,24 @@ import type {Finding} from './facts.ts';
 export async function registerTranslation({id}:{id:string},tx:Db){
   await tx`INSERT INTO reader_translations(article_id) VALUES(${id}) ON CONFLICT DO NOTHING`;
 }
+
+// The caller has locked the article and confirmed that this revision has been replaced.
+// A paused job may have several useful answers, but no worker will select its old revision again.
+async function settleReplacedBody(tx:Db,articleId:string,revision:number){
+  const received=await tx`SELECT id FROM receipts WHERE service='llm' AND subject=${'article:'+articleId+'@'+revision}
+    AND purpose IN ('translate_body','review_body') AND status='received' ORDER BY id FOR UPDATE`;
+  for(const row of received)await completeReceipt(tx,row.id);
+}
+
 export async function captureTranslation(capture:MaterialCapture,tx:Db){
-  await tx`UPDATE reader_translations SET body_revision=${capture.bodyRevision},source_html=${capture.bodyHtml},body_html=NULL,
+  const [prior]=await tx`UPDATE reader_translations t SET body_revision=${capture.bodyRevision},source_html=${capture.bodyHtml},body_html=NULL,
     status='pending',complete=false,attempts=0,error=NULL,updated_at=now()
-    WHERE article_id=${capture.articleId} AND (body_revision IS DISTINCT FROM ${capture.bodyRevision} OR source_html IS DISTINCT FROM ${capture.bodyHtml})`;
+    FROM reader_translations previous
+    WHERE t.article_id=${capture.articleId} AND previous.article_id=t.article_id
+      AND (t.body_revision IS DISTINCT FROM ${capture.bodyRevision} OR t.source_html IS DISTINCT FROM ${capture.bodyHtml})
+    RETURNING previous.body_revision`;
+  if(prior?.body_revision!=null&&prior.body_revision!==capture.bodyRevision)
+    await settleReplacedBody(tx,capture.articleId,prior.body_revision);
 }
 export async function publicationTranslation(input:PublishedBodyInput){
   const [row]=await sql`SELECT body_html,complete FROM reader_translations WHERE article_id=${input.articleId}
@@ -39,8 +53,8 @@ export async function translatePending(started=Date.now(),durationMs=240_000){
         WHERE article_id=${articleId} AND body_revision=${revision} AND source_html=${source}`;
       continue;
     }
+    let model:string|null=null;
     try{
-      let model:string|null=null;
       const review=!!process.env.LLM_REVIEW_MODEL?.trim();
       if(!review&&(await sql`SELECT 1 FROM receipts WHERE service='llm' AND purpose='review_body'
         AND subject=${'article:'+articleId+'@'+revision} AND status IN ('pending','received','unknown') LIMIT 1`).length)continue;
@@ -76,6 +90,14 @@ export async function translatePending(started=Date.now(),durationMs=240_000){
       if(result.checks.length)checks.push({articleId,revision,total:result.checks.length,items:result.checks.slice(0,12)});
       done++;
     }catch(error){
+      // The response can arrive after capture has already checked for received drafts. A later
+      // batch may then stop before translateHtml returns its receipt IDs (including on a budget stop).
+      if(model&&await sql.begin(async tx=>{
+        const [current]=await tx`SELECT body_revision FROM articles WHERE id=${articleId} FOR UPDATE`;
+        if(current?.body_revision===revision)return false;
+        await settleReplacedBody(tx,articleId,revision);
+        return true;
+      }))continue;
       if(error instanceof StaleTranslation)continue;
       const kind=failureKind(error);
       if(shutdownSignal.signal.aborted||['off','budget','busy','outage'].includes(kind))break;
