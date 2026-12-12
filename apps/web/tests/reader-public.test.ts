@@ -844,6 +844,13 @@ for(const engine of [chromium,webkit])test(`empty date results distinguish range
   }finally{await browser.close();await web?.stop();}
 });
 
+// Router initialization can precede React attaching the search handlers. The theme button
+// appears after that commit. Tests of pre-hydration drafts load the raw document separately.
+async function visitInteractiveFeed(page:Page,url:string){
+  await visit(page,url);
+  await expect(page.getByRole('button',{name:'主题切换',exact:true})).toBeVisible();
+}
+
 for(const engine of [chromium,webkit])test(`reader search debounces, respects composition and clears only its query (${engine.name()})`,async()=>{
   const browser=await engine.launch();let web:WebServer|undefined,slow=false;const searches:string[]=[];
   try{
@@ -853,7 +860,7 @@ for(const engine of [chromium,webkit])test(`reader search debounces, respects co
       if(url.pathname==='/api/site/sources')return {items:[]};
       if(url.pathname==='/api/site/topics')return {topics:[]};
     }));
-    const page=await browser.newPage();await visit(page,web.origin+'/?category=coding&page=2');const input=page.getByRole('searchbox');
+    const page=await browser.newPage();await visitInteractiveFeed(page,web.origin+'/?category=coding&page=2');const input=page.getByRole('searchbox');
     await expect(page.getByRole('button',{name:'搜索',exact:true})).toBeEnabled();
     await input.fill('MCP');await expect(page).toHaveURL(/q=MCP/);await expect(input).toBeFocused();
     assert.equal(new URL(page.url()).searchParams.get('category'),'coding');assert(!new URL(page.url()).searchParams.has('page'));
@@ -902,7 +909,7 @@ for(const engine of [chromium,webkit])test(`reader results delay search feedback
       if(url.pathname==='/api/site/topics')return {topics:[]};
     }));
     const page=await browser.newPage({viewport:{width:1440,height:900}});
-    await page.clock.install({time:new Date('2026-11-08T08:00:00Z')});await visit(page,web.origin+'/');
+    await page.clock.install({time:new Date('2026-11-08T08:00:00Z')});await visitInteractiveFeed(page,web.origin+'/');
     await page.clock.pauseAt(new Date('2026-11-08T10:00:00Z'));
     const input=page.getByRole('searchbox'),status=page.getByRole('status',{name:'文章分页信息',exact:true});
     await expect(status).toContainText('共 2 篇');
@@ -939,14 +946,15 @@ for(const engine of [chromium,webkit])test(`reader results delay search feedback
 });
 
 for(const engine of [chromium,webkit])test(`reader filters compose pending searches, categories, topics, dates and page sizes (${engine.name()})`,async()=>{
-  const browser=await engine.launch();let web:WebServer|undefined,release=()=>{},begun=()=>{},finished=()=>{};
-  let pending=Promise.resolve(),started=Promise.resolve(),ended=Promise.resolve(),hold:(url:URL)=>boolean=()=>false;
-  const gate=(matches:(url:URL)=>boolean)=>{hold=matches;pending=new Promise<void>(resolve=>release=resolve);started=new Promise<void>(resolve=>begun=resolve);ended=new Promise<void>(resolve=>finished=resolve);};
+  const browser=await engine.launch();let web:WebServer|undefined,release=()=>{},finished=()=>{};
+  let pending=Promise.resolve(),ended=Promise.resolve(),hold:((url:URL)=>boolean)|undefined;
+  const gate=(matches:(url:URL)=>boolean)=>{hold=matches;pending=new Promise<void>(resolve=>release=resolve);ended=new Promise<void>(resolve=>finished=resolve);};
+  const started=()=>expect.poll(()=>hold,{message:'等待指定的文章筛选请求'}).toBeUndefined();
   const base={category:'coding',topic:'mcp',from:'2026-10-01',to:'2026-10-28',limit:'50'};
   try{
     web=await startWebServer(fakeApi(async url=>{
       if(url.pathname==='/api/site/articles'){
-        if(hold(url)){hold=()=>false;begun();await pending;finished();}
+        if(hold?.(url)){hold=undefined;await pending;finished();}
         return readerPage(Array.from({length:100},(_,i)=>feedItem({id:'pending-'+i,title:'Pending result '+i,source:{id:'first',name:'Source One'}})),url);
       }
       if(url.pathname==='/api/site/categories')return {items:[{id:'coding',name:'AI 编程'}]};
@@ -954,7 +962,7 @@ for(const engine of [chromium,webkit])test(`reader filters compose pending searc
       if(url.pathname==='/api/site/topics')return {topics:['mcp','agent'].map(slug=>({slug,name:slug==='mcp'?'MCP':'Agent',group:'field',definition:'',brand:null,total:100,recent:1,indexable:true,latest:null}))};
     }));
     const page=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'});
-    await visit(page,web.origin+'/?'+new URLSearchParams({...base,sourceId:'first',q:'old',page:'2'}));
+    await visitInteractiveFeed(page,web.origin+'/?'+new URLSearchParams({...base,sourceId:'first',q:'old',page:'2'}));
     const input=page.getByRole('searchbox'),source=page.getByRole('combobox',{name:'来源',exact:true});
     const query=()=>Object.fromEntries(new URL(page.url()).searchParams);
     const settled=async(expected:Record<string,string>)=>{
@@ -964,18 +972,18 @@ for(const engine of [chromium,webkit])test(`reader filters compose pending searc
     };
 
     gate(url=>url.searchParams.get('q')==='Codex');
-    await input.fill('Codex');await started;
+    await input.fill('Codex');await started();
     await source.selectOption('second');
     await settled({...base,sourceId:'second',q:'Codex'});await expect(input).toHaveValue('Codex');
 
     gate(url=>url.searchParams.get('sourceId')==='first');
-    await source.selectOption('first');await started;
+    await source.selectOption('first');await started();
     await page.locator('aside').getByRole('link',{name:'全部类别',exact:true}).click();
     const uncategorized={topic:'mcp',from:'2026-10-01',to:'2026-10-28',limit:'50',sourceId:'first',q:'Codex'};
     await settled(uncategorized);
 
     gate(url=>url.searchParams.get('topic')==='agent');
-    await page.getByRole('navigation',{name:'文章主题',exact:true}).getByRole('link',{name:'Agent',exact:true}).click();await started;
+    await page.getByRole('navigation',{name:'文章主题',exact:true}).getByRole('link',{name:'Agent',exact:true}).click();await started();
     await page.getByRole('link',{name:'移除来源：Source One',exact:true}).click();
     const topical={topic:'agent',from:'2026-10-01',to:'2026-10-28',limit:'50',q:'Codex'};
     await settled(topical);
@@ -983,25 +991,25 @@ for(const engine of [chromium,webkit])test(`reader filters compose pending searc
     await page.locator('summary').filter({hasText:'2026-10-01'}).click();
     await page.getByLabel('起始日期',{exact:true}).fill('2026-10-03');
     gate(url=>url.searchParams.get('from')==='2026-10-03');
-    await page.getByRole('button',{name:'应用日期',exact:true}).click();await started;
+    await page.getByRole('button',{name:'应用日期',exact:true}).click();await started();
     await input.fill('updated');await input.press('Enter');
     const dated={topic:'agent',from:'2026-10-03',to:'2026-10-28',limit:'50',q:'updated'};
     await settled(dated);
 
     gate(url=>url.searchParams.get('q')==='latest');
-    await input.fill('latest');await input.press('Enter');await started;
+    await input.fill('latest');await input.press('Enter');await started();
     await page.getByRole('combobox',{name:'每页篇数',exact:true}).selectOption('100');
     await settled({...dated,limit:'100',q:'latest'});
 
     gate(url=>url.searchParams.get('q')==='article-source');
-    await input.fill('article-source');await input.press('Enter');await started;
+    await input.fill('article-source');await input.press('Enter');await started();
     await page.locator('main article').first().getByRole('link',{name:'Source One',exact:true}).click();
     await settled({...dated,limit:'100',q:'article-source',sourceId:'first'});
 
     const date=page.getByRole('group',{name:'文章检索工具',exact:true}).locator('summary');
     await date.click();await page.getByLabel('起始日期',{exact:true}).fill('2026-10-05');
     gate(url=>url.searchParams.get('from')==='2026-10-05');
-    await page.getByRole('button',{name:'应用日期',exact:true}).click();await started;
+    await page.getByRole('button',{name:'应用日期',exact:true}).click();await started();
     await date.click();await expect(page.getByLabel('起始日期',{exact:true})).toHaveValue('2026-10-05');
     await page.getByLabel('结束日期',{exact:true}).fill('2026-10-29');
     await page.getByRole('button',{name:'应用日期',exact:true}).click();
@@ -1020,7 +1028,7 @@ for(const engine of [chromium,webkit])test(`date edits reopen with the requested
     if(url.pathname==='/api/site/topics')return {topics:[]};
   })),browser=await engine.launch();
   try{
-    const page=await browser.newPage({viewport:{width:1440,height:900}});await visit(page,web.origin+'/?from=2026-10-03&to=2026-10-28');
+    const page=await browser.newPage({viewport:{width:1440,height:900}});await visitInteractiveFeed(page,web.origin+'/?from=2026-10-03&to=2026-10-28');
     await page.getByRole('group',{name:'文章检索工具',exact:true}).locator('summary').click();
     await page.getByLabel('起始日期',{exact:true}).fill('2026-10-05');
     // Reopen in the same task so a delayed navigation render cannot win the race by chance.
@@ -1046,7 +1054,7 @@ for(const engine of [chromium,webkit])for(const immediate of [false,true])test(`
       if(url.pathname==='/api/site/categories')return {items:[]};
       if(url.pathname==='/api/site/topics')return {topics:[]};
     }));
-    const page=await browser.newPage({viewport:{width:1280,height:800}});await visit(page,web.origin+'/?q=old&limit=50');
+    const page=await browser.newPage({viewport:{width:1280,height:800}});await visitInteractiveFeed(page,web.origin+'/?q=old&limit=50');
     const input=page.getByRole('searchbox');
     // Hold the debounce while the earlier response commits; composition must not be overwritten either.
     if(immediate){
@@ -1087,7 +1095,7 @@ for(const engine of [chromium,webkit])for(const composing of [false,true])test(`
     }));
     const page=await browser.newPage({viewport:{width:1280,height:800},reducedMotion:'reduce'});
     await page.clock.install({time:new Date('2026-11-06T08:00:00Z')});
-    await visit(page,web.origin+'/?q=old&category=coding&limit=50');
+    await visitInteractiveFeed(page,web.origin+'/?q=old&category=coding&limit=50');
     const input=page.getByRole('searchbox'),source=page.getByRole('combobox',{name:'来源',exact:true}),status=page.getByRole('status',{name:'文章分页信息',exact:true});
     await source.selectOption('source');await expect(page).toHaveURL(/sourceId=source/);await expect(status).toContainText('共 1 篇');
     // Keep the response commit inside the debounce window without relying on host speed.
@@ -1175,7 +1183,7 @@ for(const engine of [chromium,webkit])test(`reader search discards earlier draft
       if(url.pathname==='/api/site/topics')return {topics:[]};
     }));
     const page=await browser.newPage({viewport:{width:1280,height:800},reducedMotion:'reduce'});
-    await page.clock.install({time:new Date('2026-11-06T08:00:00Z')});await visit(page,web.origin+'/?q=old&limit=50');
+    await page.clock.install({time:new Date('2026-11-06T08:00:00Z')});await visitInteractiveFeed(page,web.origin+'/?q=old&limit=50');
     const input=page.getByRole('searchbox');await input.fill('temp');await input.press('Enter');await expect(page).toHaveURL(/q=temp/);
     await page.clock.pauseAt(new Date('2026-11-06T10:00:00Z'));
     // Replace the pushed search so two distinct history entries now have the same URL.
