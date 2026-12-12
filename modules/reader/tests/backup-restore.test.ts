@@ -21,12 +21,16 @@ import {readState} from "../state.ts";
 import {addView,updateView} from "../views.ts";
 import {savePosition} from "../positions.ts";
 import {createAnnotation} from '../annotations.ts';
+import {addQuestion,readQuestion,updateQuestion} from '../research/questions.ts';
+import {indexResearch} from '../research/indexer.ts';
+import {asRef} from '../research-links.ts';
 const run=promisify(execFile),originalData=config.dataDir,dirs:string[]=[],databases:string[]=[];
 installModules([reader]);
 after(async()=>{config.dataDir=originalData;await stopBoss();for(const name of databases)await sql.unsafe(`DROP DATABASE "${name}" WITH (FORCE)`);await closeDb();for(const dir of dirs)await rm(dir,{recursive:true,force:true});});
-test("a local-only backup restores private notes, state, views, positions and verified assets into a new database and directory",async()=>{
+test("a local-only backup restores notes, state, research citations, views, positions and verified assets into a new database and directory",async()=>{
   const started=performance.now(),root=await mkdtemp(path.join(tmpdir(),"reader-paired-"));dirs.push(root);config.dataDir=root;
   await sql`INSERT INTO sources(id,name,kind,tier,participation_mode,site_fulltext) VALUES ('restore-reader','Restore source','rss','T1','editorial',true)`;
+  const topic=await addQuestion({question:'Restored original body'},'restore-test');
   const bytes=await sharp({create:{width:40,height:30,channels:3,background:"#145b54"}}).png().toBuffer();
   const {articleId}=await upsertMaterial({sourceId:"restore-reader",title:"Restored article",url:"https://example.com/restored",bodyHtml:`<h2>Saved section</h2><p>Restored original body</p><img alt="Restored image" src="data:image/png;base64,${bytes.toString("base64")}">`,bodyText:"Saved section Restored original body",bodyStatus:"ok",via:"fetch"});
   const [snapshot]=await sql`SELECT id FROM reader_snapshots WHERE article_id=${articleId}`;await archiveSnapshot(snapshot!.id);
@@ -37,7 +41,11 @@ test("a local-only backup restores private notes, state, views, positions and ve
   await savePosition(snapshot!.id,{expectedVersion:0,anchor:'sec-1',offset:0.1,progress:0.2});
   const position=await savePosition(snapshot!.id,{expectedVersion:1,anchor:'sec-1',offset:0.3,progress:0.4});
   const annotation=await createAnnotation(articleId,{bodyKey:'a'.repeat(64),start:0,end:5,quote:'Saved',color:'blue',note:'Private passage sentinel'},'restore-test');
-  const expected={note:await readNote(articleId),state:await readState(articleId),view,position,annotation};
+  const indexed=await indexResearch();assert.equal(indexed.matched,1);
+  const tracked=await readQuestion(topic.question.id);
+  const workspace=await updateQuestion(topic.question.id,{expectedVersion:1,memo:'Research memo sentinel',
+    pins:[asRef(tracked.inbox[0]!)]},'restore-test');
+  const expected={note:await readNote(articleId),state:await readState(articleId),view,position,annotation,workspace};
   const summary=await runBackup(new Date("2026-10-27T10:00:00Z"),{localOnly:true});
   assert.equal(summary.uploaded,false);assert.equal(summary.complete,true);
   const manifest=JSON.parse(await readFile(summary.group!.manifest,"utf8"));
@@ -63,6 +71,8 @@ test("a local-only backup restores private notes, state, views, positions and ve
     import {readView} from "./modules/reader/views.ts";
     import {readPosition} from "./modules/reader/positions.ts";
     import {exportNote,exportNotes} from "./modules/reader/note-export.ts";
+    import {readQuestion,exportQuestion} from "./modules/reader/research/questions.ts";
+    import {research} from "./modules/reader/research/search.ts";
     import {unzipSync,strFromU8} from "fflate";
     try {
       const expected=JSON.parse(process.env.RESTORED_EXPECTED),id=process.env.RESTORED_ARTICLE;
@@ -70,6 +80,16 @@ test("a local-only backup restores private notes, state, views, positions and ve
       assert.deepEqual(await readNote(id),expected.note);assert.deepEqual(await readState(id),expected.state);assert.deepEqual(await readView(expected.view.id),expected.view);
       assert.deepEqual(await readPosition(process.env.RESTORED_SNAPSHOT),{position:expected.position,previous:null});
       assert.deepEqual(Array.from((await listAnnotations(id)).items),[expected.annotation]);
+      const restored=await readQuestion(expected.workspace.question.id);
+      assert.deepEqual(restored,expected.workspace);
+      const evidence=restored.pinned[0];
+      assert.equal(evidence.key,'archive:'+process.env.RESTORED_SNAPSHOT);
+      assert.equal(evidence.text,'Restored original body');
+      assert.equal((await research({question:evidence.text})).items[0].fingerprint,evidence.fingerprint);
+      const report=await exportQuestion(restored.question.id);
+      assert.ok(report.includes(restored.question.memo));
+      assert.ok(report.includes('/snapshots/'+process.env.RESTORED_SNAPSHOT+'#research-block-1'));
+      assert.equal((await sql\`SELECT count(*) AS count FROM reader_research_index WHERE passages IS NOT NULL\`)[0].count,1);
       const library=await readLibrary(expected.view.filters);assert.deepEqual(library.items.map(item=>item.id),[id]);assert(library.items[0].matches.some(match=>match.field==='note'));assert(library.items[0].note.updatedAt===expected.note.updatedAt);
       assert.equal((await readLibrary({sourceId:'restore-reader',q:'original body'})).items[0].id,id,'restored current body is searchable');
       const single=await exportNote(id),notes=unzipSync(await exportNotes({articleIds:[id]}));assert.equal(strFromU8(notes[single.filename]),single.text);assert(single.text.endsWith(expected.note.text+'\\n'));assert(single.text.includes('note_version: 7'));
@@ -78,6 +98,8 @@ test("a local-only backup restores private notes, state, views, positions and ve
       const chunks=[];for await(const chunk of bundle.stream)chunks.push(chunk);
       const files=unzipSync(Buffer.concat(chunks));assert.ok(Buffer.from(files["article.html"]).includes("Restored original body"));assert(!Buffer.from(files['article.html']).includes(expected.note.text));
       assert(!Buffer.from(files['article.html']).includes(expected.annotation.note));
+      for(const data of Object.values(files))assert(!Buffer.from(data).includes(restored.question.memo));
+      assert(!single.text.includes(restored.question.memo));
       assert.deepEqual(await privateRows(),before,'restored search, reading and exports are read-only');
       console.log(JSON.stringify({notes:1,state:1,views:1,positions:1,assets:result.assets,exportFiles:Object.keys(files).length}));
     } finally {await closeDb();}

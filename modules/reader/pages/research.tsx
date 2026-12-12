@@ -2,7 +2,7 @@ import {useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {Link,useLoaderData,type LoaderFunctionArgs} from 'react-router';
 import {SITE} from '@agidawn/site';
 import {adminGet} from '../../../apps/web/app/lib/admin.server.ts';
-import {readerDate} from '../../../apps/web/app/lib/format.ts';
+import {fullDateTime,readerDate} from '../../../apps/web/app/lib/format.ts';
 import {IconArrowUpRight,IconBookmark,IconSearch} from '../../../apps/web/app/components/icons.tsx';
 import {researchFields,type ResearchHome,type ResearchHit,type ResearchScope} from '../contracts.ts';
 import {useResearch} from '../components/useResearch.ts';
@@ -31,8 +31,9 @@ function Evidence({hit,desk,number,children}:{hit:ResearchHit;desk:Desk;number?:
   return <article className="research-hit" tabIndex={-1} id={number?'evidence-'+number:undefined}>
     <div className="research-info">
       <span>{researchFields[hit.field]}{hit.revision!==null?' · 修订 '+hit.revision:''}</span>
-      <span>{hit.source}</span>
+      <span>{hit.source}{hit.author?' · '+hit.author:''}</span>
       <time dateTime={date}>{hit.publishedAt?'':'收录于 '}{readerDate(date)}</time>
+      {hit.archivedAt&&<time dateTime={hit.archivedAt}>归档于 {fullDateTime(hit.archivedAt)}</time>}
     </div>
     <h3><a href={evidencePath(hit)} target="_blank" rel="noreferrer">
       {number&&<span className="research-order">[{number}] </span>}{hit.title} <IconArrowUpRight size={15}/>

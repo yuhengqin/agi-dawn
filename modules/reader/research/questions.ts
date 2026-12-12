@@ -3,6 +3,7 @@ import {sql,type Db} from '@agidawn/backend/db';
 import {audit,Conflict} from '@agidawn/backend/audit';
 import {researchFields,type ResearchQuestion,type ResearchRef,type ResearchWorkspace,type ResearchHit,type ResearchHome,type QuestionListEntry} from '../contracts.ts';
 import {config} from '@agidawn/backend/config';
+import {beijingDate,beijingTime} from '@agidawn/contracts/time';
 import {markdownText} from '../markdown.ts';
 import {evidencePath,refKey} from '../research-links.ts';
 import {answerModelAvailable,localModelAvailable} from './local.ts';
@@ -78,8 +79,10 @@ export async function exportQuestion(id:string){
     if(!hit){sections.push((i+1)+'. 来源已更新或不可用，请重新核对。');continue;}
     const link=new URL(evidencePath(hit),config.siteUrl).href;
     const revision=hit.revision===null?'':' · 正文修订 '+hit.revision;
+    const archive=hit.archivedAt?' · 归档于 '+beijingDate(hit.archivedAt)+' '+beijingTime(hit.archivedAt):'';
+    const credit=[hit.source,hit.author].filter((value):value is string=>!!value).map(markdownText).join(' · ');
     sections.push('### '+(i+1)+'. ['+markdownText(hit.title)+'](<'+link+'>)',
-      markdownText(hit.source)+' · '+researchFields[hit.field]+revision,
+      credit+' · '+researchFields[hit.field]+revision+archive,
       hit.text.split('\n').map(line=>'> '+markdownText(line)).join('\n'));
   }
   return sections.join('\n\n')+'\n';

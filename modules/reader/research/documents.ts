@@ -2,13 +2,15 @@ import {z} from 'zod';
 import {sql,type Db} from '@agidawn/backend/db';
 import {Conflict} from '@agidawn/backend/audit';
 import {READER_FROM,readerVisible,readerBodyAllowed} from '@agidawn/backend/publication/access';
-import type {ResearchContext,ResearchField,ResearchHit,ResearchRef,ResearchScope} from '../contracts.ts';
+import type {ArchiveSnapshot,ResearchContext,ResearchField,ResearchHit,ResearchRef,ResearchScope} from '../contracts.ts';
 import {listAnnotations} from '../annotations.ts';
 import {bodyFragments,splitFragments,type Fragment} from './passages.ts';
 
 export interface DocumentRow {
   document_key:string;fingerprint:string;article_id:string;title:string;source:string;published_at:Date|null;
   discovered_at:Date;captured:Date|null;revision:number|null;raw:string|null;passages:Fragment[]|null;vectors:Buffer|null;
+  author:string|null;
+  archive:Pick<ArchiveSnapshot,'title'|'sourceName'|'author'|'publishedAt'|'discoveredAt'>|null;
 }
 
 export const reference=z.object({
@@ -20,23 +22,23 @@ export const reference=z.object({
 // passage still exists. Only immutable archives may cache the text itself.
 const documents=sql`
   SELECT 'archive:'||r.id AS document_key,r.article_id,r.representation_hash AS stamp,r.data->>'bodyHtml' AS raw,
-    r.body_revision AS revision,r.created_at AS captured
+    r.body_revision AS revision,r.created_at AS captured,r.data AS snapshot
     FROM reader_snapshots r
   UNION ALL
-  SELECT 'note:'||n.article_id,n.article_id,n.version::text,n.text,NULL,n.updated_at
+  SELECT 'note:'||n.article_id,n.article_id,n.version::text,n.text,NULL,n.updated_at,NULL
     FROM reader_notes n WHERE btrim(n.text)<>''
   UNION ALL
-  SELECT 'mark:'||m.id,m.article_id,m.version::text,concat_ws(E'\\n',m.quote,nullif(m.note,'')),NULL,NULL
+  SELECT 'mark:'||m.id,m.article_id,m.version::text,concat_ws(E'\\n',m.quote,nullif(m.note,'')),NULL,NULL,NULL
     FROM reader_annotations m
   UNION ALL
-  SELECT 'article:'||a.id,a.id,md5(meta.raw),meta.raw,NULL,a.discovered_at
+  SELECT 'article:'||a.id,a.id,md5(meta.raw),meta.raw,NULL,a.discovered_at,NULL
     FROM articles a LEFT JOIN publications p ON p.article_id=a.id
     LEFT JOIN reader_metadata_translations mt ON mt.article_id=a.id AND mt.status='translated'
       AND mt.source_title=p.title AND mt.source_summary IS NOT DISTINCT FROM p.summary
     CROSS JOIN LATERAL (SELECT concat_ws(E'\\n',coalesce(p.title,a.title),
       CASE WHEN p.article_id IS NULL THEN a.excerpt ELSE p.summary END,mt.title,mt.summary) AS raw) meta
   UNION ALL
-  SELECT 'translation:'||a.id,a.id,md5(row(t.body_revision,t.body_html)::text),t.body_html,t.body_revision,t.updated_at
+  SELECT 'translation:'||a.id,a.id,md5(row(t.body_revision,t.body_html)::text),t.body_html,t.body_revision,t.updated_at,NULL
     ${READER_FROM}
     JOIN reader_translations t ON t.article_id=a.id AND t.source_html=a.body_html AND t.body_revision=a.body_revision
     WHERE ${readerVisible} AND ${readerBodyAllowed} AND t.status IN ('translated','partial') AND t.body_html IS NOT NULL`;
@@ -47,7 +49,8 @@ export function readDocuments(db:Db,options:Options={}){
   const personal=sql`split_part(d.document_key,':',1) IN ('mark','note')`;
   const stamp=sql`md5('research-v1:'||d.stamp)`;
   return db<DocumentRow[]>`SELECT d.document_key,d.article_id,${stamp} AS fingerprint,d.revision,
-    coalesce(p.title,a.title) AS title,s.name AS source,coalesce(p.published_at,a.published_at) AS published_at,
+    coalesce(p.title,a.title) AS title,s.name AS source,a.author,coalesce(p.published_at,a.published_at) AS published_at,
+    ${keys?sql`d.snapshot-'bodyHtml'`:sql`NULL`} AS archive,
     a.discovered_at,d.captured,i.passages,CASE WHEN i.passages IS NULL THEN d.raw END AS raw,i.vectors
     FROM (${documents}) d JOIN articles a ON a.id=d.article_id JOIN sources s ON s.id=a.source_id
     LEFT JOIN publications p ON p.article_id=d.article_id
@@ -67,10 +70,15 @@ export function fragments(row:DocumentRow){
 }
 
 export function evidence(row:DocumentRow,part:number,fragment:Fragment):ResearchHit{
+  const field=fieldOf(row),archive=row.archive;
+  if(field==='archive'&&!archive)throw new Error('An archive citation requires its saved attribution');
   return {
-    key:row.document_key,fingerprint:row.fingerprint,part,field:fieldOf(row),articleId:row.article_id,
-    title:row.title,source:row.source,publishedAt:row.published_at?.toISOString()??null,
-    discoveredAt:row.discovered_at.toISOString(),revision:row.revision,...fragment,
+    key:row.document_key,fingerprint:row.fingerprint,part,field,articleId:row.article_id,
+    title:archive?archive.title:row.title,source:archive?archive.sourceName:row.source,
+    author:archive?archive.author:field==='mark'||field==='note'?null:row.author,
+    publishedAt:archive?archive.publishedAt:row.published_at?.toISOString()??null,
+    discoveredAt:archive?archive.discoveredAt:row.discovered_at.toISOString(),
+    archivedAt:archive?row.captured!.toISOString():null,revision:row.revision,...fragment,
   };
 }
 

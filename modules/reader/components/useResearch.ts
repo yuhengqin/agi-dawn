@@ -61,8 +61,8 @@ export function useResearch(home:ResearchHome,article:string|null){
 
   const change=async(action:'open'|'create'|'update'|'reload',id?:string,edit?:Edit)=>{
     if(writing.current)return;
-    if(action==='open'&&id===active?.id){setTab(active.unread?'inbox':'pins');return;}
-    if((action==='open'||action==='create')&&!canLeave())return;
+    const reopening=action==='open'&&id===active?.id;
+    if(!reopening&&(action==='open'||action==='create')&&!canLeave())return;
     setOpening(action==='open');
     setPending(true);setProblem('');setNotice('');
     const abort=writing.current=new AbortController();
@@ -76,11 +76,11 @@ export function useResearch(home:ResearchHome,article:string|null){
       setQuestions(items=>[{id:saved.id,question:saved.question,tracking:saved.tracking,unread:saved.unread,pinCount:saved.pins.length},
         ...items.filter(item=>item.id!==saved.id)]);
       setUncertain(false);
-      const keep=action==='reload'&&(dirty||uncertain)||saving&&edit?.memo===undefined;
+      const keep=(action==='reload'||reopening)&&(dirty||uncertain)||saving&&edit?.memo===undefined;
       if(!keep)setDraft(saved.memo);
-      setReview(keep&&draft!==saved.memo&&(action==='reload'||review));
+      setReview(keep&&draft!==saved.memo&&(action==='reload'||review||reopening&&active?.memo!==saved.memo));
       if(action==='open'){
-        clearSearch();setInput(saved.question);setScope('all');
+        if(!reopening){clearSearch();setInput(saved.question);setScope('all');}
         setTab(saved.unread?'inbox':'pins');
       }
       if(creating)setTab(result||searching?'results':'pins');

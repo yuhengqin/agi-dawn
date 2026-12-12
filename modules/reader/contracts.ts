@@ -29,6 +29,7 @@ export type ResearchScope='all'|'notes'|'articles';
 export interface ResearchRef {key:string;fingerprint:string;part:number}
 export interface ResearchHit extends ResearchRef {
   articleId:string;title:string;source:string;publishedAt:string|null;discoveredAt:string;
+  author:string|null;archivedAt:string|null;
   field:ResearchField;text:string;block:number|null;revision:number|null;
 }
 export interface ResearchResults {

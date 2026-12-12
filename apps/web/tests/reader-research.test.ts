@@ -7,7 +7,7 @@ import type {ResearchHit,ResearchQuestion,ResearchRef} from '../../../modules/re
 const root='/api/admin/reader',base=root+'/questions';
 const stamp='2026-12-01T08:00:00Z';
 const hit:ResearchHit={key:'archive:archive-one',field:'archive',title:'恢复任务',articleId:'worker',source:'工程实践',
-  discoveredAt:stamp,publishedAt:null,text:'Record a checkpoint after every step.',revision:2,part:1,block:2,fingerprint:'a'.repeat(32)};
+  author:'早期作者',archivedAt:stamp,discoveredAt:stamp,publishedAt:null,text:'Record a checkpoint after every step.',revision:2,part:1,block:2,fingerprint:'a'.repeat(32)};
 
 test('private research keeps citations across tabs, resolves stale drafts and clears content when the session ends',async()=>{
   let authenticated=true,stored:ResearchQuestion|null=null;
@@ -23,7 +23,7 @@ test('private research keeps citations across tabs, resolves stale drafts and cl
       if(url.pathname===base+'/topic/notes.md'){
         res.setHeader('content-type','text/markdown');res.end(stored!.memo);return;
       }
-      if(url.pathname===base)return {items:[]};
+      if(url.pathname===base)return {items:stored?[{...stored,pinCount:stored.pins.length}]:[]};
       return;
     }
     assert.equal(req.headers['x-csrf-token'],'test');
@@ -63,6 +63,8 @@ test('private research keeps citations across tabs, resolves stale drafts and cl
     const question=page.getByRole('searchbox',{name:'研究问题'});
     await question.fill('怎么记录检查点');await question.press('Enter');
     await expect(page.getByRole('article').getByRole('link')).toHaveAttribute('href','/admin/reader/snapshots/archive-one#research-block-2');
+    await expect(page.getByRole('article')).toContainText('工程实践 · 早期作者');
+    await expect(page.getByRole('article')).toContainText('归档于 2026-12-01 16:00');
     assert.equal(answers,0);
     await button('根据所选材料回答').click();await button('查看材料 1').click();
     await expect(page.getByRole('article')).toBeFocused();
@@ -77,7 +79,13 @@ test('private research keeps citations across tabs, resolves stale drafts and cl
     await button('检索结果').click();await expect(page.getByRole('article')).toContainText(hit.text);
     assert.equal(searches,1);
     const memo=page.getByRole('textbox',{name:'专题笔记'});
-    await memo.fill('草稿');await button('暂停跟踪').click();
+    await memo.fill('草稿');
+    stored!.unread=1;
+    await button('刷新列表').click();
+    await page.getByRole('button',{name:/怎么记录检查点.*1 条新线索/}).click();
+    await expect(button('将这 1 条标为已阅')).toBeVisible();
+    await expect(memo).toHaveValue('草稿');
+    await button('暂停跟踪').click();
     await expect(button('恢复跟踪')).toBeVisible();await expect(memo).toHaveValue('草稿');
     await button('保存专题笔记').click();await expect(page.getByRole('alert')).toContainText('其他窗口');
     await expect(button('保存专题笔记')).toBeDisabled();

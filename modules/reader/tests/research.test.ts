@@ -95,6 +95,29 @@ test('both live and indexed searches cite immutable versions, notes and marks wi
   assert.equal((await results('笔记暗号')).items.length,0);assert.equal((await results('私人摘录')).items.length,0);
 });
 
+test('search, pins and exports cite the original archival attribution even when an article is renamed or redated',async()=>{
+  const sourceId='archive-attribution',url='https://example.org/attribution';
+  await sql`INSERT INTO sources(id,name,kind) VALUES(${sourceId},'Earlier journal','rss')`;
+  const input={sourceId,url,author:'First author',title:'First paper',bodyText:'Vaultproof evidence',bodyHtml:'<p>Vaultproof evidence</p>',bodyStatus:'ok' as const,via:'fetch' as const};
+  const {articleId}=await upsertMaterial(input);
+  const first=await currentSnapshot(articleId);assert.ok(first);
+  const hit=(await results('Vaultproof')).items[0]!;
+  const topic=(await post(questions,{question:'文章出处去哪里核对'})).json<ResearchWorkspace>().question;
+  const path=questions+'/'+topic.id;
+  assert.equal((await post(path,{expectedVersion:1,pins:[ref(hit)]},'PATCH')).statusCode,200);
+  await sql`UPDATE sources SET name='Later journal' WHERE id=${sourceId}`;
+  await sql`UPDATE articles SET author='Later author',published_at='2026-12-09T01:00:00Z' WHERE id=${articleId}`;
+  await upsertMaterial({...input,title:'Second paper',author:'Later author',bodyHtml:'<p>New investigation</p>',bodyText:'New investigation'});
+  await indexResearch();
+  const found=(await results('Vaultproof')).items[0]!;
+  assert.equal(found.title,'First paper');assert.equal(found.source,'Earlier journal');assert.equal(found.author,'First author');
+  assert.equal(found.publishedAt,null);assert.equal(found.archivedAt,first.createdAt);
+  assert.deepEqual((await app.inject({url:path,headers})).json().pinned,[found]);
+  const markdown=await app.inject({url:path+'/notes.md',headers});
+  assert.match(markdown.body,/First paper/);assert.match(markdown.body,/First author/);
+  assert.doesNotMatch(markdown.body,/Later journal|Later author|Second paper/);
+});
+
 test('only current, permitted translations can be retrieved or pinned and stale references never substitute new content',async()=>{
   const {articleId}=await save('translated','Priority queue.');
   await sql`UPDATE sources SET site_fulltext=true WHERE id=${source}`;
