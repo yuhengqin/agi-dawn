@@ -9,7 +9,8 @@ import {upsertMaterial} from '@agidawn/backend/content/materials';
 import {publishArticle} from '@agidawn/backend/publication/publish';
 import {installModules} from '@agidawn/backend/modules';
 import {recordRun,stopBoss} from '@agidawn/backend/jobs/queue';
-import {paidRequest,releaseUnknownReceipt} from '@agidawn/backend/providers/receipts';
+import {paidRequest,releaseUnknownReceipt,ReceiptUnknownError} from '@agidawn/backend/providers/receipts';
+import {autoReleaseUnknownReceipts} from '@agidawn/backend/operations/recover';
 import {buildApp} from '../../../apps/api/src/app.ts';
 import reader from '../server.ts';
 import {metadataSystem,requestTranslation} from '../translation/model.ts';
@@ -352,6 +353,54 @@ test('pre-count v2 receipts preserve both drafts and reviews before and after to
   }
 });
 
+for(const purpose of ['translate_body','review_body'] as const)test('cross-version '+purpose+' permits only one automatic release',async()=>{
+  const text='Keep the context window small.';
+  const {articleId}=await upsertMaterial(input('<p>'+text+'</p>'));
+  const subject='article:'+articleId+'@1',review=purpose==='review_body';
+  let attempts=0,allow=false;
+  const local=await stub((_hit,req)=>{
+    const isReview=JSON.parse(req.body).model==='review-fixture';
+    if(isReview===review){
+      attempts++;
+      if(!allow)return disconnect;
+    }
+    return {choices:[{message:{content:JSON.stringify({t:[isReview?'校对后保持较小的上下文窗口。':'保持较小的上下文窗口。']})}}]};
+  });
+  const before=process.env.LLM_BASE_URL;
+  process.env.LLM_BASE_URL=local.url+'/v1';
+  if(review)process.env.LLM_REVIEW_MODEL='review-fixture';
+  const release=async()=>{
+    await sql`UPDATE receipts SET updated_at=now()-interval '31 minutes' WHERE subject=${subject} AND purpose=${purpose} AND status='unknown'`;
+    return (await autoReleaseUnknownReceipts()).released;
+  };
+  try{
+    const context={opening:text,outline:[],terms:{'context window':'上下文窗口'}};
+    const oldDraft=()=>requestTranslation(articleId,1,[text],undefined,'translate_body',context);
+    if(review){
+      const draft=await oldDraft();
+      await assert.rejects(requestTranslation(articleId,1,[text],undefined,'review_body',context,draft.t!),ReceiptUnknownError);
+    }else await assert.rejects(oldDraft(),ReceiptUnknownError);
+    assert.equal(attempts,1);
+    assert.equal(await release(),1);
+    await run();
+    assert.equal(attempts,2);
+    assert.equal(await release(),0);
+    await run();
+    assert.equal(attempts,2);
+    const rows=await sql`SELECT id,status,attempts FROM receipts WHERE purpose=${purpose} AND subject=${subject}`;
+    assert.deepEqual(rows.map(row=>[row.status,row.attempts]),[['unknown',2]]);
+    assert.equal((await detail(articleId)).body.language,'original');
+    await sql.begin(tx=>releaseUnknownReceipt(tx,rows[0]!.id,'reviewed local test failure'));
+    allow=true;
+    await run();
+    assert.equal(attempts,3);
+    assert.equal((await detail(articleId)).body.language,'translation');
+  }finally{
+    process.env.LLM_BASE_URL=before;delete process.env.LLM_REVIEW_MODEL;
+    await local.close();
+  }
+});
+
 test('review gets grounded checks, respects a late withdrawal and reuses both answers after permission returns',async()=>{
   const previous=process.env.LLM_BASE_URL;
   const reached=gate(),release=gate();
@@ -398,7 +447,8 @@ test('review gets grounded checks, respects a late withdrawal and reuses both an
 
 test('the regular schedule reports remaining checks by revision without storing prose or paying for review',async()=>{
   const {articleId}=await upsertMaterial(input('<p>The model does not store prompts.</p>'));
-  await translateMetadataPending();
+  // This file supplies more than one batch of public titles. Only the body should reach the next stub.
+  while((await translateMetadataPending()).done>0)continue;
   const schedule=reader.schedules?.find(s=>s.name==='reader.translate');assert.ok(schedule);
   const previous=process.env.LLM_BASE_URL;
   const local=await stub(()=>({choices:[{message:{content:JSON.stringify({t:['模型会保存提示词。']})}}]}));

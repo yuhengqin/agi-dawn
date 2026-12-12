@@ -86,10 +86,15 @@ test("a claim considers old encodings, keeps pending and unknown outcomes blocke
   await assert.rejects(paidRequest(current, unexpected), ReceiptUnknownError);
   await sql`UPDATE receipts SET status='failed' WHERE id=${paid.receiptId}`;
   const fresh = await paidRequest(current, async () => ({ response: "current format" }));
-  assert.notEqual(fresh.receiptId, paid.receiptId);
-  const [saved] = await sql`SELECT logical_key FROM receipts WHERE id=${fresh.receiptId}`;
+  assert.equal(fresh.receiptId, paid.receiptId);
+  assert.equal(fresh.reused, false);
+  const [saved] = await sql`SELECT logical_key,attempts FROM receipts WHERE id=${fresh.receiptId}`;
   assert.equal(saved!.logical_key, logicalKeyFor(current));
+  assert.equal(saved!.attempts, 2);
   assert.equal((await paidRequest({ ...current, model: "different" }, async () => ({ response: "other" }))).reused, false);
+  assert.equal((await paidRequest({ ...current, attemptTag: "retry" }, async () => ({ response: "retry" }))).reused, false);
+  assert.equal((await paidRequest({ ...old, identity: { v: 3, batch: 2 }, previousIdentities: [{ v: 2, batch: 2 }] },
+    async () => ({ response: "next batch" }))).reused, false);
 });
 
 test("stale recovery waiting on a response transaction preserves its committed answer and attempt", async () => {

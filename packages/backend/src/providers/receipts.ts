@@ -379,10 +379,12 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
     // Serialise budget checks per service so concurrent workers cannot overshoot.
     await tx`SELECT pg_advisory_xact_lock(hashtext(${"budget:" + req.service}))`;
     if (req.legacyJinaBody) await adoptJinaBodyReceipt(tx, logicalKey, req.legacyJinaBody);
-    // Check earlier formats inside the same claim lock. Never send an obsolete prompt for a failed attempt.
+    // Released unknowns are also failed. Retain their receipt ID and attempt history across upgrades.
+    // If the current key already exists, use it for retries so renaming cannot collide with it.
     const match = previous?.length ? tx`
-      WHERE logical_key = ${logicalKey} OR (logical_key IN ${tx(previous)} AND status <> 'failed')
-      ORDER BY (status IN ('pending','unknown')) DESC, (status IN ('received','completed')) DESC, id DESC LIMIT 1`
+      WHERE logical_key IN ${tx([logicalKey, ...previous])}
+      ORDER BY (status IN ('pending','unknown')) DESC, (status IN ('received','completed')) DESC,
+        (logical_key=${logicalKey}) DESC, id DESC LIMIT 1`
       : tx`WHERE logical_key = ${logicalKey}`;
     let [existing] = await tx<ReceiptRow[]>`
       SELECT id, status, response, request, created_at, updated_at FROM receipts ${match} FOR UPDATE`;
@@ -417,6 +419,7 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
       await beforeRequest?.(tx);
       const [r] = await tx<{ attempts: number }[]>`
         UPDATE receipts SET status = 'pending', attempts = attempts + 1, error = NULL, updated_at = now(),
+          ${previous?.length ? tx`logical_key=${logicalKey},` : tx``}
           request = coalesce(request, '{}'::jsonb) || ${tx.json((req.requestSummary ?? {}) as never)}
         WHERE id = ${existing.id} RETURNING attempts`;
       const attemptId = await startAttempt(tx, existing.id, r!.attempts, req);
