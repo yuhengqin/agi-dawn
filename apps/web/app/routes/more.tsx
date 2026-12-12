@@ -72,7 +72,7 @@ export default function MorePage() {
       <h1 className="hidden pb-4 pt-1 text-[22px] font-bold text-ink lg:block">我的</h1>
       <div className="lg:grid lg:grid-cols-2 lg:items-start lg:gap-x-4 2xl:grid-cols-3">
         <Group>
-          <RowLink reloadDocument row={{ to: "/admin/reader", label: "站主私人书库", icon: <IconBookmark size={20} />, detail:"登录后管理收藏、笔记与归档" }} />
+          <RowLink reloadDocument row={{ to: "/admin/reader", label: "站主私人书库", icon: <IconBookmark size={20} />, detail:"登录后管理收藏与笔记" }} />
         </Group>
         <Group title="工具与入口">
           {tools().map((r) => (

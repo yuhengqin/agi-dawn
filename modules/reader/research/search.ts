@@ -3,7 +3,7 @@ import {withSearchSlot} from '@agidawn/backend/publication/pool';
 import {withCustomPlans} from '@agidawn/backend/db';
 import {shutdownSignal} from '@agidawn/backend/lib/shutdown';
 import type {ResearchRef,ResearchResults} from '../contracts.ts';
-import {fragments,readDocuments,resolveEvidence} from './documents.ts';
+import {currentSearchDocument,fragments,readDocuments,resolveEvidence} from './documents.ts';
 import {queries,relevance,type Query} from './rank.ts';
 import {EncoderFailure,localModelAvailable,dimensions} from './local.ts';
 
@@ -38,7 +38,7 @@ function scan({scope,excludeArticle}:z.infer<typeof schema>,query:Query,model:Re
     for await(const rows of readDocuments(db,{scope}).cursor(32)){
       stop.throwIfAborted();
       for(const row of rows){
-        if(row.article_id===excludeArticle)continue;
+        if(row.article_id===excludeArticle||!currentSearchDocument(row))continue;
         const parts=fragments(row),vectors=row.vectors?.length===parts.length*dimensions?row.vectors:null;
         total+=parts.length;if(vectors)indexed+=parts.length;
         let best=0,at=0;

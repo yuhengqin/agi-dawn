@@ -2,7 +2,7 @@ import {useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {Link,useLoaderData,type LoaderFunctionArgs} from 'react-router';
 import {SITE} from '@agidawn/site';
 import {adminGet} from '../../../apps/web/app/lib/admin.server.ts';
-import {fullDateTime,readerDate} from '../../../apps/web/app/lib/format.ts';
+import {readerDate} from '../../../apps/web/app/lib/format.ts';
 import {IconArrowUpRight,IconBookmark,IconSearch} from '../../../apps/web/app/components/icons.tsx';
 import {researchFields,type ResearchHome,type ResearchHit,type ResearchScope} from '../contracts.ts';
 import {useResearch} from '../components/useResearch.ts';
@@ -22,7 +22,7 @@ export async function loader({request}:LoaderFunctionArgs){
   return {home,article};
 }
 type Desk=ReturnType<typeof useResearch>;
-const scopes={all:'整个书库',articles:'文章与归档',notes:'划线与笔记'};
+const scopes={all:'整个书库',articles:'文章与译文',notes:'划线与笔记'};
 
 function Evidence({hit,desk,number,children}:{hit:ResearchHit;desk:Desk;number?:number;children?:ReactNode}){
   const topic=desk.workspace?.question,ref=asRef(hit);
@@ -30,10 +30,9 @@ function Evidence({hit,desk,number,children}:{hit:ResearchHit;desk:Desk;number?:
   const date=hit.publishedAt??hit.discoveredAt;
   return <article className="research-hit" tabIndex={-1} id={number?'evidence-'+number:undefined}>
     <div className="research-info">
-      <span>{researchFields[hit.field]}{hit.revision!==null?' · 修订 '+hit.revision:''}</span>
+      <span>{researchFields[hit.field]}</span>
       <span>{hit.source}{hit.author?' · '+hit.author:''}</span>
       <time dateTime={date}>{hit.publishedAt?'':'收录于 '}{readerDate(date)}</time>
-      {hit.archivedAt&&<time dateTime={hit.archivedAt}>归档于 {fullDateTime(hit.archivedAt)}</time>}
     </div>
     <h3><a href={evidencePath(hit)} target="_blank" rel="noreferrer">
       {number&&<span className="research-order">[{number}] </span>}{hit.title} <IconArrowUpRight size={15}/>
@@ -132,7 +131,7 @@ function Notebook({desk}:{desk:Desk}){
         {item.question}
         <span>{item.tracking?'跟踪中':'已暂停'} · {item.pinCount} 段材料{item.unread>0&&<strong> · {item.unread} 条新线索</strong>}</span>
       </button>
-    </li>)}</ul>:<p className="research-hint">保存一个想持续研究的问题。每次归档新文章时，书库会把相关段落放进专题。</p>}
+    </li>)}</ul>:<p className="research-hint">保存想持续研究的问题，书库会把新发现的相关段落放进专题。</p>}
   </aside>;
 }
 
@@ -185,7 +184,7 @@ function DeskPage({home,article}:{home:ResearchHome;article:string|null}){
             </p>)}
         </section>}
         {tab==='inbox'&&workspace&&<section>
-          {workspace.inbox.length?<div className="research-row"><h2>新归档的相关段落</h2>
+          {workspace.inbox.length?<div className="research-row"><h2>新发现的相关段落</h2>
             <button type="button" disabled={desk.pending||desk.uncertain}
               onClick={()=>void desk.update({read:workspace.inbox.map(hit=>hit.key.split(':')[1]!)})}>将这 {workspace.inbox.length} 条标为已阅</button>
           </div>:<p className="research-hint">没有待阅线索。</p>}

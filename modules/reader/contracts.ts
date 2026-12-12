@@ -24,7 +24,7 @@ export interface PassageAnnotation extends Passage {
 }
 export interface ArticleAnnotations {items:PassageAnnotation[];currentBodyKey?:string|null}
 
-export const researchFields={archive:'归档原文',translation:'中文译文',article:'标题与摘要',note:'整篇笔记',mark:'划线与选区笔记'} as const;
+export const researchFields={archive:'文章原文',translation:'中文译文',article:'标题与摘要',note:'整篇笔记',mark:'划线与选区笔记'} as const;
 export type ResearchField=keyof typeof researchFields;
 export type ResearchScope='all'|'notes'|'articles';
 export interface ResearchRef {key:string;fingerprint:string;part:number}
@@ -107,27 +107,6 @@ export interface ArchiveSnapshot {
   createdAt: string; completedAt: string | null; formatVersion: number; status: "pending" | "partial" | "complete";
 }
 export type SnapshotSummary = Pick<ArchiveSnapshot, "id" | "bodyRevision" | "title" | "status" | "createdAt">;
-export type ComparedSnapshot = SnapshotSummary & Pick<ArchiveSnapshot,"author"|"originalUrl"|"publishedAt"|"sourceName"|"quality"> & {
-  characters:number; codeBlocks:number; images:number; missingImages:number; links:number; issues:number;
-};
-export interface ChangedParagraph {
-  block:number|null;
-  text:string;
-  highlight:[number,number];
-}
-export interface SnapshotComparison {
-  before:ComparedSnapshot;
-  after:ComparedSnapshot;
-  htmlChanged:boolean;
-  linksChanged:boolean;
-  imagesChanged:boolean;
-  issuesChanged:boolean;
-  added:number;
-  removed:number;
-  skipped:boolean;
-  truncated:boolean;
-  changes:Array<{before:ChangedParagraph[];after:ChangedParagraph[]}>;
-}
 export type PersonalReading = {state: ReaderState; note: ReaderNote};
 export interface ArchiveManifest {
   formatVersion: number; snapshotId: string; articleId: string; bodyRevision: number; representationHash: string;

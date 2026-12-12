@@ -20,7 +20,7 @@ export default function SnapshotReading({snapshot,libraryReturnSearch}:{snapshot
     const match=/^#research-block-(\d{1,8})$/.exec(hash);
     if(!match)return;
     const target=root.current?.querySelectorAll<HTMLElement>(researchBlockSelector)[Number(match[1])];
-    if(!target){setMessage('无法定位摘录，请在这个版本中查找原文。');return;}
+    if(!target){setMessage('无法定位摘录，请在下方原文中查找。');return;}
     const previous=target.getAttribute('tabindex');
     target.setAttribute('tabindex','-1');target.setAttribute('data-research-match','');
     target.focus({preventScroll:true});target.scrollIntoView({block:'center',behavior:'instant'});
@@ -33,16 +33,20 @@ export default function SnapshotReading({snapshot,libraryReturnSearch}:{snapshot
   const entries=(label:string)=><nav aria-label={label}><ol className="space-y-1">{outline.map(entry=><li key={entry.id} style={{paddingLeft:(entry.level-2)*12}}><a className={'block min-h-11 py-2 text-sm leading-relaxed '+(current===entry.id?'font-semibold text-accent underline':'text-ink-3 hover:text-ink')} href={'#'+entry.id} aria-current={current===entry.id?'location':undefined} onClick={event=>{event.preventDefault();jump(entry.id);}}>{entry.text}</a></li>)}</ol></nav>;
   const missing=snapshot.resources.filter(resource=>resource.status!=='ready');
   return <>
-    <p className="my-3 text-sm text-ink-3">{snapshot.sourceName}{snapshot.author?' · '+snapshot.author:''} · 正文修订 {snapshot.bodyRevision} · {snapshot.status==='complete'?'已完整保存':'不完整归档'}</p>
-    <div className="my-5 flex flex-wrap gap-5"><a className="text-accent underline" href={'/api/admin/reader/snapshots/'+snapshot.id+'/export.zip'}>下载此版本 ZIP</a><a className="text-accent underline" href={snapshot.originalUrl} target="_blank" rel="noreferrer">对照原文</a>{missing.length>0&&<button className="text-accent underline" onClick={async()=>{try{await ownerRequest('/api/admin/reader/snapshots/'+snapshot.id+'/retry','POST',{});setMessage('已排队，稍后刷新查看。');}catch(error){setMessage(error instanceof Error?error.message:'重试失败');}}}>重试缺失图片</button>}</div>
+    <p className="my-3 text-sm text-ink-3">{snapshot.sourceName}{snapshot.author?' · '+snapshot.author:''}</p>
+    <div className="my-5 flex flex-wrap gap-5">
+      <a className="text-accent underline" href={'/api/admin/reader/snapshots/'+snapshot.id+'/export.zip'}>下载离线 ZIP</a>
+      <a className="text-accent underline" href={snapshot.originalUrl} target="_blank" rel="noreferrer">对照原文</a>
+      {missing.length>0&&<button className="text-accent underline" onClick={async()=>{try{await ownerRequest('/api/admin/reader/snapshots/'+snapshot.id+'/retry','POST',{});setMessage('正在重新获取图片，请稍后刷新。');}catch(error){setMessage(error instanceof Error?error.message:'重试失败');}}}>重试缺失图片</button>}
+    </div>
     {message&&<p role="status">{message}</p>}{snapshot.issues.map((issue,index)=><p className="my-2 text-sm text-ink-3" key={index}>{issue.message}</p>)}
-    {snapshot.quality==='partial'&&!missing.length&&<p className="my-3 text-sm text-ink-3">图片已保存，正文仍有图表等内容需要对照原文；重试图片不会修复这些内容。</p>}
-    {missing.map((resource,index)=><p className="my-2 break-all text-sm text-ink-3" key={index}>{resource.original_url.startsWith('data:')?'内嵌图片':resource.original_url}：{resource.error??'尚未保存'}</p>)}
+    {snapshot.quality==='partial'&&!snapshot.issues.length&&<p className="my-3 text-sm text-ink-3">正文可能缺少部分内容，请对照原文。</p>}
+    {missing.length>0&&<p className="my-2 text-sm text-ink-3">有 {missing.length} 张图片暂不可用，离线 ZIP 也会缺少这些图片。</p>}
     <ReadingDisplay/>
     <div className="my-5 min-h-11 text-sm" aria-label="继续阅读">
       {reading.loading&&<p className="text-ink-3">正在载入阅读位置…</p>}
       {reading.offer?.position&&<button className="min-h-11 rounded-control border border-line px-4 text-accent" onClick={reading.resume}>继续阅读（{Math.round(reading.offer.position.progress*100)}%）</button>}
-      {reading.offer?.previous&&<p className="text-ink-3">上次阅读的是正文修订 {reading.offer.previous.bodyRevision}。<Link className="text-accent underline" to={withLibrarySearch('/admin/reader/snapshots/'+reading.offer.previous.snapshotId,libraryReturnSearch)}>前往之前阅读的正文版本</Link></p>}
+      {reading.offer?.previous&&<p className="text-ink-3">上次阅读的位置与这篇正文不匹配。<Link className="text-accent underline" to={withLibrarySearch('/admin/reader/snapshots/'+reading.offer.previous.snapshotId,libraryReturnSearch)}>打开上次阅读的原文</Link></p>}
       {reading.error&&<p role="alert" className="text-hot">{reading.error} <button className="min-h-11 text-accent underline" disabled={reading.loading} onClick={reading.reload}>载入阅读位置</button></p>}
       {reading.message&&<p role="status" className="mt-2 text-ink-3">{reading.message}</p>}
     </div>

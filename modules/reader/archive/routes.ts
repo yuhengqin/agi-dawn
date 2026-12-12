@@ -6,7 +6,7 @@ import { withOutline } from "@agidawn/backend/content/outline";
 import { missing, requireArticle } from "../state.ts";
 import { readPosition, savePosition } from "../positions.ts";
 import { archiveQueue } from "./capture.ts";
-import { listSnapshots, readComparison, readSnapshot } from "./snapshots.ts";
+import { listSnapshots, readSnapshot } from "./snapshots.ts";
 import { assetFile, currentSnapshotMatches, snapshotBody } from "./assets.ts";
 import { exportSnapshot } from "./export.ts";
 import { mediaCandidates, fetchMedia, streamMedia, MediaRangeError, MediaStreamRequired } from "./media.ts";
@@ -33,10 +33,6 @@ export const archiveRoutes: NonNullable<ServerModule["http"]> = (app, { adminHan
       await requireArticle(id(req));
       return { items: await listSnapshots(id(req)) };
     }),
-  );
-  app.get(
-    "/api/admin/reader/articles/:id/compare",
-    adminHandler(async (req) => readComparison(id(req),req.query)),
   );
   app.get(
     "/api/admin/reader/snapshots/:snapshotId/export.zip",

@@ -33,7 +33,7 @@ function ContentEditor({chain,reload}:{chain:AdminContentChain;reload:()=>Promis
     if(result!==null){correction.reset();setEditReason("");}else correction.failed();
   }
   return <AdminPage title={article.title} subtitle={article.id}>
-    <div className="mb-5 flex flex-wrap gap-5 text-sm text-accent"><Link to={"/admin/sources/"+article.source_id}>来源：{article.source_name}</Link><Link to={"/items/"+article.id}>公开页面</Link><a href={article.url} target="_blank" rel="noreferrer">原文</a><Link to={"/admin/reader/articles/"+article.id}>笔记、分类与归档版本</Link></div>
+    <div className="mb-5 flex flex-wrap gap-5 text-sm text-accent"><Link to={"/admin/sources/"+article.source_id}>来源：{article.source_name}</Link><Link to={"/items/"+article.id}>公开页面</Link><a href={article.url} target="_blank" rel="noreferrer">原文</a><Link to={"/admin/reader/articles/"+article.id}>私人阅读、笔记与分类</Link></div>
     <div className="grid gap-5 xl:grid-cols-2"><Card title="公开状态">
       <p className="mb-4 text-sm text-ink-3">当前：{publication?VISIBILITY_LABEL[publication.visibility]??publication.visibility:"尚未发布"} · {article.site_fulltext?"来源允许全文":"来源只展示摘要和链接"}</p>
       <label className="block text-sm">状态修改原因<Input className="mt-2" required disabled={busy} value={reason} onChange={event=>setReason(event.target.value)} placeholder="说明更正或下架原因"/></label>

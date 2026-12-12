@@ -95,7 +95,7 @@ export function useResearch(home:ResearchHome,article:string|null){
         setTab(saved.unread?'inbox':'pins');
       }
       if(creating)setTab(result||searching?'results':'pins');
-      if(creating)setNotice('已保存问题。新归档的匹配段落将出现在“新线索”中。');
+      if(creating)setNotice('已保存问题。后续发现的相关段落将出现在“新线索”中。');
       else if(saving)setNotice(edit?.memo!==undefined?'专题笔记已保存。':edit?.pins?'专题材料已更新。':edit?.read?'已标记为已阅。':saved.tracking?'已恢复跟踪。':'已暂停跟踪。');
       else if(action==='reload')setNotice('已载入保存的版本。');
     }catch(err){

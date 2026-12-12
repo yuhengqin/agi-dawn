@@ -64,7 +64,9 @@ test('private research keeps citations across tabs, resolves stale drafts and cl
     await question.fill('怎么记录检查点');await question.press('Enter');
     await expect(page.getByRole('article').getByRole('link')).toHaveAttribute('href','/admin/reader/snapshots/archive-one#research-block-2');
     await expect(page.getByRole('article')).toContainText('工程实践 · 早期作者');
-    await expect(page.getByRole('article')).toContainText('归档于 2026-12-01 16:00');
+    await expect(page.getByRole('article')).toContainText('文章原文');
+    await expect(page.getByRole('article')).not.toContainText(/修订|归档于/);
+    await expect(page.getByRole('option',{name:'文章与译文'})).toHaveCount(1);
     assert.equal(answers,0);
     await button('根据所选材料回答').click();await button('查看材料 1').click();
     await expect(page.getByRole('article')).toBeFocused();
@@ -126,7 +128,9 @@ test('only the owner can continue from an article title or selection into scoped
     const article=web.origin+'/items/study',notes=page.getByRole('link',{name:'查找相关笔记'});
     await visit(page,article);await expect(notes).toHaveCount(0);assert.deepEqual(queries,[]);
     await page.context().addCookies([{name:'testowner',value:'1',url:web.origin}]);
-    await visit(page,article);await notes.click();
+    await visit(page,article);await expect(notes).toBeVisible();
+    await expect(page.getByRole('region',{name:'站主私人阅读'})).not.toContainText(/归档版本|历史版本/);
+    await notes.click();
     await expect(page.getByRole('searchbox',{name:'研究问题'})).toHaveValue(source.title);
     await expect(page.getByRole('combobox',{name:'检索范围'})).toHaveValue('notes');
     await expect.poll(()=>queries).toEqual([{question:source.title,scope:'notes'}]);

@@ -1,6 +1,8 @@
 import {z} from 'zod';
 import {sql,type Db} from '@agidawn/backend/db';
 import {Conflict} from '@agidawn/backend/audit';
+import {materialFromRow} from '@agidawn/backend/content/capture';
+import {materialRepresentationHash} from '@agidawn/backend/modules';
 import {READER_FROM,readerVisible,readerBodyAllowed} from '@agidawn/backend/publication/access';
 import type {ArchiveSnapshot,ResearchContext,ResearchField,ResearchHit,ResearchRef,ResearchScope} from '../contracts.ts';
 import {listAnnotations} from '../annotations.ts';
@@ -43,24 +45,38 @@ const documents=sql`
     JOIN reader_translations t ON t.article_id=a.id AND t.source_html=a.body_html AND t.body_revision=a.body_revision
     WHERE ${readerVisible} AND ${readerBodyAllowed} AND t.status IN ('translated','partial') AND t.body_html IS NOT NULL`;
 
+type SearchRow=DocumentRow & Parameters<typeof materialFromRow>[0] & {stamp:string};
 interface Options {scope?:ResearchScope;keys?:string[];pending?:'text'|'model'}
-export function readDocuments(db:Db,options:Options={}){
+export function readDocuments<T extends Options>(db:Db,options:T){
   const {scope,keys,pending}=options;
+  type Row=T extends {scope:ResearchScope}?SearchRow:DocumentRow;
   const personal=sql`split_part(d.document_key,':',1) IN ('mark','note')`;
   const stamp=sql`md5('research-v1:'||d.stamp)`;
-  return db<DocumentRow[]>`SELECT d.document_key,d.article_id,${stamp} AS fingerprint,d.revision,
+  return db<Row[]>`SELECT d.document_key,d.article_id,${stamp} AS fingerprint,d.revision,
     coalesce(p.title,a.title) AS title,s.name AS source,a.author,coalesce(p.published_at,a.published_at) AS published_at,
+    ${scope?sql`d.stamp,a.id,a.title AS raw_title,a.url AS raw_url,a.published_at AS raw_published_at,
+      a.source_id,s.name AS source_name,a.body_revision,a.body_quality,a.body_issues,
+      CASE WHEN d.snapshot IS NOT NULL THEN a.body_html END AS quality_html,`:sql``}
     ${keys?sql`d.snapshot-'bodyHtml'`:sql`NULL`} AS archive,
     a.discovered_at,d.captured,i.passages,CASE WHEN i.passages IS NULL THEN d.raw END AS raw,i.vectors
     FROM (${documents}) d JOIN articles a ON a.id=d.article_id JOIN sources s ON s.id=a.source_id
     LEFT JOIN publications p ON p.article_id=d.article_id
     LEFT JOIN reader_research_index i ON i.document_key=d.document_key AND i.fingerprint=${stamp}
     WHERE true ${keys?sql`AND d.document_key=ANY(${keys}::text[])`:sql``}
+    ${scope?sql`AND (d.snapshot IS NULL OR d.revision=a.body_revision)`:sql``}
     ${scope==='notes'?sql`AND ${personal}`:scope==='articles'?sql`AND NOT (${personal})`:sql``}
     ${pending?sql`AND (i.document_key IS NULL ${pending==='model'?sql`OR i.vectors IS NULL`:sql``})
       ORDER BY (i.document_key IS NULL) DESC,d.captured DESC NULLS LAST,d.document_key LIMIT 24`:sql``}`;
 }
 export const fieldOf=(row:DocumentRow)=>row.document_key.split(':')[0] as ResearchField;
+
+// Only new searches follow the live article. A pin, a citation or a previous reading position
+// must still resolve its exact snapshot, even after the source or the layout changes.
+export function currentSearchDocument(row:SearchRow){
+  if(fieldOf(row)!=='archive')return true;
+  const capture=materialFromRow(row);
+  return capture!==null&&materialRepresentationHash(capture)===row.stamp;
+}
 
 export function fragments(row:DocumentRow){
   if(row.passages)return row.passages;

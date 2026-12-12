@@ -62,44 +62,6 @@ async function ownerHeaders(){
 }
 
 const noteMetadata=(body:string)=>Object.fromEntries(body.split('\n').slice(1,body.split('\n').indexOf('---',1)).map(line=>{const at=line.indexOf(': ');return [line.slice(0,at),JSON.parse(line.slice(at+2))];}));
-test('only the owner can compare two ordered representations of the same article without leaking notes or raw resources',async()=>{
-  const sourceId=tag(),url='https://example.org/'+tag(),headers=await ownerHeaders();
-  await sql`INSERT INTO sources(id,name,kind,site_fulltext) VALUES(${sourceId},'Source','rss',true)`;
-  const input={sourceId,url,title:'Version comparison',bodyStatus:'ok' as const,via:'fetch' as const,
-    bodyText:'Version A',bodyHtml:'<p>Version A</p>'};
-  const {articleId}=await upsertMaterial(input);
-  const first=(await currentSnapshot(articleId))!;
-  await upsertMaterial({...input,bodyHtml:'<p><strong>Version A</strong></p>'});
-  const styled=(await currentSnapshot(articleId))!;
-  await upsertMaterial({...input,bodyText:'Version B',bodyHtml:'<p>Version B</p><img src="/private-asset.png">'});
-  const last=(await currentSnapshot(articleId))!;
-  const other=await upsertMaterial({...input,url:url+'-other'});
-  const foreign=(await currentSnapshot(other.articleId))!;
-  await sql`INSERT INTO reader_notes(article_id,text) VALUES(${articleId},'private comparison note')`;
-  const path='/api/admin/reader/articles/'+articleId+'/compare';
-  const read=(from:string,to:string)=>app.inject({url:path+'?'+new URLSearchParams({from,to}),headers});
-  assert.equal((await app.inject(path+'?from='+first.id+'&to='+last.id)).statusCode,401);
-  assert.equal((await read(first.id,first.id)).statusCode,400);
-  assert.equal((await read(last.id,first.id)).statusCode,400);
-  assert.equal((await read(first.id,'bad/id')).statusCode,400);
-  assert.equal((await read(first.id,foreign.id)).statusCode,404);
-  assert.equal((await read(first.id,tag())).statusCode,404);
-  const layout=(await read(first.id,styled.id)).json();
-  assert.deepEqual(layout.changes,[]);
-  assert.equal(layout.htmlChanged,true);
-  assert.equal(layout.before.bodyRevision,layout.after.bodyRevision);
-  const result=await read(first.id,last.id);
-  assert.equal(result.statusCode,200);assert.equal(result.headers['cache-control'],'no-store');
-  const pair=result.json();
-  assert.equal(pair.before.id,first.id);assert.equal(pair.after.id,last.id);
-  assert.equal(pair.changes[0].before[0].text,'Version A');assert.equal(pair.changes[0].after[0].text,'Version B');
-  assert.equal(pair.imagesChanged,true);assert.equal(pair.after.missingImages,1);
-  assert.doesNotMatch(result.body,/private comparison note|bodyHtml|private-asset|representationHash/);
-  assert.equal((await sql`SELECT 1 FROM reader_positions WHERE snapshot_id IN (${first.id},${last.id})`).length,0);
-  const publicView=await app.inject('/api/site/items/'+articleId);
-  assert.doesNotMatch(publicView.body,/Version A|private comparison note|imagesChanged/);
-});
-
 test('passage annotations stay private, identify an exact range and reject stale changes',async()=>{
   const headers=await ownerHeaders(),source='annotations-'+tag();
   await sql`INSERT INTO sources(id,name,kind,site_fulltext) VALUES(${source},'Annotations','rss',true)`;
@@ -812,13 +774,19 @@ test('private article reading selects the exact current representation while pub
   await sql`INSERT INTO sources(id,name,kind,site_fulltext) VALUES ('same-page-reader','Private source','rss',false)`;
   const material={sourceId:'same-page-reader',url:'https://example.com/same-page',title:'Same page',bodyText:'private-body-sentinel',bodyHtml:'<p>private-body-sentinel</p>',bodyStatus:'ok' as const,via:'fetch' as const};
   const {articleId}=await upsertMaterial(material);
+  const saved=await currentSnapshot(articleId);assert.ok(saved);
   await upsertMaterial({...material,bodyHtml:'<p><strong>private-body-sentinel</strong></p>'});
   const route='/api/admin/reader/articles/'+articleId;
+  const original='/api/admin/reader/snapshots/'+saved.id;
+  assert.equal((await app.inject(original)).statusCode,401);
   assert.equal((await app.inject(route)).statusCode,401);
   const {token}=await passwordLogin(config.adminPassword!,'/admin/reader','test');
   const response=await app.inject({url:route,headers:{cookie:`${SESSION_COOKIE}=${token}`}});
   assert.equal(response.headers['cache-control'],'no-store');
   assert.equal(response.json().currentSnapshot.bodyHtml, '<p><strong>private-body-sentinel</strong></p>');
+  const cited=await app.inject({url:original,headers:{cookie:`${SESSION_COOKIE}=${token}`}});
+  assert.equal(cited.headers['cache-control'],'no-store');
+  assert.equal(cited.json().bodyHtml,material.bodyHtml);
   assert.ok(!(await app.inject('/api/site/items/'+articleId)).body.includes('private-body-sentinel'));
   await sql`UPDATE articles SET author='New unrecorded metadata' WHERE id=${articleId}`;
   assert.equal((await app.inject({url:route,headers:{cookie:`${SESSION_COOKIE}=${token}`}})).json().currentSnapshot,null,'never substitute an older unmatched snapshot');

@@ -71,9 +71,12 @@ test('answers resolve identifiers on the server and discard the result if a priv
   assert.doesNotMatch(response.body,/专题答疑的旧证据|新证据/);
 });
 
-test('both live and indexed searches cite immutable versions, notes and marks without exposing them publicly',async()=>{
+test('live and indexed searches only find current originals, while existing citations still resolve privately',async()=>{
   const {articleId}=await save('history','Persist checkpoints to resume after an interruption.');
   const first=await currentSnapshot(articleId);assert.ok(first);
+  const cited=(await results('检查点')).items[0]!;
+  assert.equal(cited.key,'archive:'+first.id);
+  assert.equal(cited.block,1);
   const path=base+'/articles/'+articleId;
   await post(path+'/note',{text:'专用笔记暗号',expectedVersion:0},'PUT');
   const mark=(await post(path+'/annotations',{start:0,end:4,quote:'私人摘录',color:'yellow',note:'选区想法',bodyKey:'1'.repeat(64)})).json();
@@ -81,10 +84,14 @@ test('both live and indexed searches cite immutable versions, notes and marks wi
   const context=await post(path+'/excerpt',linked);
   assert.equal(context.statusCode,200,context.body);assert.equal(context.json().mark.id,mark.id);
   await save('history','This edition only discusses automated testing.');
+  const current=await currentSnapshot(articleId);assert.ok(current);
   for(let pass=0;pass<2;pass++){
-    const archive=await results('检查点');
-    assert.equal(archive.model,'absent');assert.equal(archive.items[0]?.key,'archive:'+first.id);
-    assert.equal(archive.items[0]?.block,1);assert.equal(archive.items[0]?.revision,first.bodyRevision);
+    assert.equal((await results('检查点')).items.length,0);
+    assert.equal((await results('checkpoints','articles')).items.length,0);
+    const archive=await results('automated testing','articles');
+    assert.equal(archive.model,'absent');assert.equal(archive.items[0]?.key,'archive:'+current.id);
+    assert.equal(archive.items[0]?.block,1);assert.equal(archive.items[0]?.revision,current.bodyRevision);
+    assert.deepEqual((await post(path+'/excerpt',ref(cited))).json().hit,cited);
     assert.equal((await results('笔记暗号','notes')).items[0]?.field,'note');
     assert.equal((await results('选区想法')).items[0]?.field,'mark');
     assert.equal((await results('私人摘录','articles')).items.length,0);
@@ -100,7 +107,7 @@ test('both live and indexed searches cite immutable versions, notes and marks wi
   assert.equal((await results('笔记暗号')).items.length,0);assert.equal((await results('私人摘录')).items.length,0);
 });
 
-test('search, pins and exports cite the original archival attribution even when an article is renamed or redated',async()=>{
+test('pins and exports preserve original attribution when a new search no longer finds the old text',async()=>{
   const sourceId='archive-attribution',url='https://example.org/attribution';
   await sql`INSERT INTO sources(id,name,kind) VALUES(${sourceId},'Earlier journal','rss')`;
   const input={sourceId,url,author:'First author',title:'First paper',bodyText:'Vaultproof evidence',bodyHtml:'<p>Vaultproof evidence</p>',bodyStatus:'ok' as const,via:'fetch' as const};
@@ -114,13 +121,31 @@ test('search, pins and exports cite the original archival attribution even when 
   await sql`UPDATE articles SET author='Later author',published_at='2026-12-09T01:00:00Z' WHERE id=${articleId}`;
   await upsertMaterial({...input,title:'Second paper',author:'Later author',bodyHtml:'<p>New investigation</p>',bodyText:'New investigation'});
   await indexResearch();
-  const found=(await results('Vaultproof')).items[0]!;
-  assert.equal(found.title,'First paper');assert.equal(found.source,'Earlier journal');assert.equal(found.author,'First author');
-  assert.equal(found.publishedAt,null);assert.equal(found.archivedAt,first.createdAt);
-  assert.deepEqual((await app.inject({url:path,headers})).json().pinned,[found]);
+  assert.equal((await results('Vaultproof')).items.length,0);
+  assert.equal(hit.title,'First paper');assert.equal(hit.source,'Earlier journal');assert.equal(hit.author,'First author');
+  assert.equal(hit.publishedAt,null);assert.equal(hit.archivedAt,first.createdAt);
+  assert.deepEqual((await app.inject({url:path,headers})).json().pinned,[hit]);
   const markdown=await app.inject({url:path+'/notes.md',headers});
   assert.match(markdown.body,/First paper/);assert.match(markdown.body,/First author/);
   assert.doesNotMatch(markdown.body,/Later journal|Later author|Second paper/);
+});
+
+test('research follows the exact current representation even if it is older than another copy of the same revision',async()=>{
+  const input={sourceId:source,url:'https://example.org/layout',title:'Layout',bodyStatus:'ok' as const,via:'fetch' as const,
+    bodyText:'Typographyprobe',bodyHtml:'<p>Typographyprobe</p>'};
+  const {articleId}=await upsertMaterial(input);
+  const first=await currentSnapshot(articleId);assert.ok(first);
+  await upsertMaterial({...input,bodyHtml:'<p><strong>Typographyprobe</strong></p>'});
+  const styled=await currentSnapshot(articleId);assert.ok(styled);
+  assert.equal(styled.bodyRevision,first.bodyRevision);assert.notEqual(styled.id,first.id);
+  await indexResearch();
+  const matches=async()=>(await results('Typographyprobe')).items.map(hit=>hit.key);
+  assert.deepEqual(await matches(),['archive:'+styled.id]);
+  await upsertMaterial(input);
+  assert.deepEqual(await matches(),['archive:'+first.id]);
+  await sql`UPDATE articles SET author='Different author' WHERE id=${articleId}`;
+  assert.equal(await currentSnapshot(articleId),null);
+  assert.deepEqual(await matches(),[]);
 });
 
 test('only current, permitted translations can be retrieved or pinned and stale references never substitute new content',async()=>{

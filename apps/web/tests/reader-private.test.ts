@@ -206,74 +206,18 @@ test('late private saves cannot restore owner state after the quiet session prob
   }finally{release();await browser.close();await web?.stop();}
 });
 
-test('version comparison opens on demand, keeps the selected pair through late replies and links to original paragraphs',async()=>{
-  const articles='/api/admin/reader/articles/archive',query='?status=reading&cursor=p2';
-  const library='?'+new URLSearchParams({library:query});
-  const items=['last','middle','first'].map((id,i)=>({
-    id,bodyRevision:i===2?1:2,title:'存档',createdAt:'2026-12-0'+(3-i)+'T10:30:00Z',
-    status:'complete',quality:'ready',characters:600,author:null,publishedAt:null,sourceName:'笔记',originalUrl:'https://example.org',
-    images:0,missingImages:0,links:0,codeBlocks:0,issues:0,
-  }));
-  const pending=Promise.withResolvers<void>();
-  let calls=0,expired=false,signedIn=true;
-  const web=await startWebServer(fakeApi(async(url,res,req)=>{
-    if(!signedIn&&url.pathname.startsWith('/api/admin/')){res.statusCode=401;return {};}
-    if(url.pathname==='/api/admin/me')return {name:'Owner',csrf:'fixture'};
-    if(url.pathname===articles)return {article:{id:'archive',title:'存档',classificationVersion:0,category:null,topicSlugs:[]},note:{text:'',version:0},state:{status:'reading',version:1},currentSnapshot:null};
-    if(url.pathname==='/api/site/categories')return {items:[]};
-    if(url.pathname==='/api/site/topics')return {topics:[]};
-    if(url.pathname===articles+'/snapshots')return {items};
-    if(url.pathname===articles+'/compare'){
-      assert.equal(req.method,'GET');
-      if(expired){signedIn=false;res.statusCode=401;return {};}
-      const from=url.searchParams.get('from'),to=url.searchParams.get('to');
-      calls++;
-      if(calls===1){assert.equal(from,'middle');assert.equal(to,'last');await pending.promise;}
-      if(calls===3){res.statusCode=503;return {};}
-      const before=items.find(item=>item.id===from),after=items.find(item=>item.id===to);
-      return {before,after,htmlChanged:true,linksChanged:true,imagesChanged:false,issuesChanged:false,skipped:false,
-        truncated:false,added:1,removed:1,changes:[{before:[{text:'原文 '+from,block:5,highlight:[3,9]}],after:[{text:'修订 '+to,block:7,highlight:[3,9]}]}]};
-    }
-  }));
+test('private reading skips the history list but keeps downloads, previous reading position and exact citation links',async()=>{
   const browser=await chromium.launch();
-  try{
-    const page=await browser.newPage({viewport:{width:960,height:780}});
-    await page.context().addCookies([{name:'testowner',value:'1',url:web.origin}]);
-    await visit(page,web.origin+'/admin/reader/articles/archive'+library);
-    const toggle=page.getByRole('button',{name:'对比版本'});
-    await toggle.focus();assert.equal(calls,0);await page.keyboard.press('Enter');
-    const comparison=page.getByRole('region',{name:'原文版本对比'});
-    await expect.poll(()=>calls).toBe(1);
-    await comparison.getByRole('combobox',{name:'较早版本'}).selectOption('2');
-    await expect(comparison).toContainText('原文 first');
-    pending.resolve();
-    await expect(comparison.getByRole('link',{name:/在较早版本中定位/})).toHaveAttribute('href','/admin/reader/snapshots/first'+library+'#research-block-5');
-    await expect(comparison).toContainText('链接目标或顺序有变化');
-    await expect(comparison).not.toContainText('原文 middle');
-    await comparison.getByRole('combobox',{name:'较新版本'}).selectOption('1');
-    await expect(comparison.getByRole('alert')).toContainText('暂时无法对比');
-    await expect(comparison).not.toContainText('修订 last');
-    await comparison.getByRole('button',{name:'重试'}).click();
-    await expect(comparison).toContainText('修订 middle');
-    await expect(comparison.getByRole('link',{name:/在较新版本中定位/})).toHaveAttribute('href','/admin/reader/snapshots/middle'+library+'#research-block-7');
-    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
-    expired=true;
-    await comparison.getByRole('combobox',{name:'较新版本'}).selectOption('0');
-    await expect(page).toHaveURL(/\/admin\/login/);
-    await expect(comparison).toHaveCount(0);
-  }finally{pending.resolve();await browser.close();await web.stop();}
-});
-
-test('the previous version survives pointer interaction and keeps the library page across versions',async()=>{
-  const browser=await chromium.launch();
+  let historyRequests=0;
   const time='2026-10-28T18:30:00.000Z',snapshot={id:'current',articleId:'book',title:'Book',sourceName:'Source',createdAt:time,bodyRevision:2,status:'complete',quality:'ready',issues:[],resources:[],bodyHtml:'<p>正文</p>',outline:[],originalUrl:'https://example.org'};
   const web=await startWebServer(fakeApi(url=>{
     if(url.pathname==='/api/admin/me')return {name:'Owner',csrf:'fixture'};
     if(url.pathname==='/api/admin/reader/articles/book')return {article:{id:'book',title:'Book',classificationVersion:0,category:null,topicSlugs:[]},note:{text:'',version:0},state:{status:'read',version:1},currentSnapshot:snapshot};
     if(url.pathname==='/api/site/categories')return {items:[]};
     if(url.pathname==='/api/site/topics')return {topics:[]};
-    if(url.pathname.endsWith('/snapshots'))return {items:[snapshot]};
-    if(url.pathname.endsWith('/snapshots/old'))return {...snapshot,id:'old',bodyRevision:1};
+    if(url.pathname.endsWith('/snapshots')||url.pathname.endsWith('/compare')){historyRequests++;return {items:[]};}
+    if(url.pathname.endsWith('/snapshots/old'))return {...snapshot,id:'old',bodyRevision:1,bodyHtml:'<p>之前读过的段落</p><p>被引用的段落</p>',
+      status:'partial',resources:[{original_url:'https://example.org/missing.png',status:'failed',error:'internal error'}]};
     if(url.pathname.endsWith('/position'))return {position:null,previous:url.pathname.includes('/current/')?{snapshotId:'old',bodyRevision:1}:null};
   }));
   try{
@@ -282,16 +226,26 @@ test('the previous version survives pointer interaction and keeps the library pa
     await page.context().addCookies([{name:'testowner',value:'1',url:web.origin}]);
     const articleUrl=web.origin+'/admin/reader/articles/book?'+new URLSearchParams({library:query});
     await visit(page,articleUrl);
-    const version=page.getByRole('link',{name:'前往之前阅读的正文版本'});
-    await expect(version).toBeVisible();await page.getByRole('heading',{name:'Book',exact:true}).click();
-    await expect(page.locator('time[datetime="'+time+'"]').first()).toContainText('2026-10-29 02:30');
-    await version.click();await expect(page).toHaveURL(/snapshots\/old\?/);
-    await page.getByRole('link',{name:'当前文章与版本'}).click();
+    const previous=page.getByRole('link',{name:'打开上次阅读的原文'});
+    await expect(previous).toBeVisible();await page.getByRole('heading',{name:'Book',exact:true}).click();
+    await expect(page.getByRole('main')).not.toContainText(/归档版本|历史版本|对比版本|正文修订|已完整保存/);
+    const download=page.getByRole('link',{name:'下载离线 ZIP'});
+    await expect(download).toHaveAttribute('href','/api/admin/reader/snapshots/current/export.zip');
+    await previous.press('Enter');await expect(page).toHaveURL(/snapshots\/old\?/);
+    await expect(download).toHaveAttribute('href','/api/admin/reader/snapshots/old/export.zip');
+    await expect(page.getByText(/有 1 张图片暂不可用/)).toBeVisible();
+    await expect(page.getByRole('button',{name:'重试缺失图片'})).toBeVisible();
+    await expect(page.getByRole('main')).not.toContainText(/internal error|missing\.png/);
+    await page.getByRole('link',{name:'查看当前文章'}).click();
     // The snapshot has its own return link. Check both links on the destination after navigation.
     await expect(page).toHaveURL(articleUrl);
     const returns=page.getByRole('main').getByRole('link',{name:'私人书库',exact:true});
     await expect(returns).toHaveCount(2);
     for(const link of await returns.all())await expect(link).toHaveAttribute('href','/admin/reader'+query);
+    await visit(page,web.origin+'/admin/reader/snapshots/old#research-block-1');
+    await expect(page.getByText('被引用的段落',{exact:true})).toBeFocused();
+    await expect(page.getByRole('link',{name:'查看当前文章'})).toHaveAttribute('href','/admin/reader/articles/book');
+    assert.equal(historyRequests,0);
   }finally{await browser.close();await web.stop();}
 });
 
@@ -313,7 +267,6 @@ for(const engine of [chromium,webkit])test(`private reading navigation resumes s
         }
         if(req.method!=='GET')otherWrites++;
         if(url.pathname==='/api/admin/reader/snapshots/resume-snapshot')return snapshot;
-        if(url.pathname.endsWith('/snapshots'))return {items:[snapshot]};
         if(url.pathname==='/api/admin/reader/articles/resume-ui')return {article:{id:'resume-ui',title:snapshot.title,classificationVersion:0,category:null,topicSlugs:[]},note,state,currentSnapshot:snapshot};
       }
     }));
@@ -357,7 +310,6 @@ test('reading without headings stops after conflicts or failures, flushes on hid
           if(mode){if(mode===401)expired=true;res.statusCode=mode;return {};}
           assert.equal(patch.expectedVersion,position?.version??0);return position={snapshotId:snapshot.id,bodyRevision:1,anchor:patch.anchor,offset:patch.offset,progress:patch.progress,version:(position?.version??0)+1,updatedAt:new Date().toISOString()};
         }
-        if(url.pathname.endsWith('/snapshots'))return {items:[snapshot]};
         if(url.pathname==='/api/admin/reader/articles/plain-ui')return {article:{id:'plain-ui',title:snapshot.title,classificationVersion:0,category:null,topicSlugs:[]},note,state,currentSnapshot:snapshot};
       }
     }));
@@ -481,7 +433,6 @@ test('private reading keeps body and notes together, protects drafts and restore
         if(url.pathname==='/api/admin/reader/views'&&req.method==='GET')return {items:[]};
         if(url.pathname==='/api/admin/reader/library'){if([...url.searchParams.values()].some(value=>value==='')){res.statusCode=400;return {detail:'empty filter'};}return {items:[{id:'daily-ui',title:'Daily reading',source:'Source',category:null,topicSlugs:[],classificationVersion:0,state,matches:[]}],nextCursor:null,filters:{sources:[],categories:[{id:'uncategorized',name:'待分类'}],topics:[]}};}
         if(url.pathname==='/api/admin/reader/snapshots/daily-snapshot')return snapshot;
-        if(url.pathname.endsWith('/snapshots'))return {items:[snapshot]};
         if(req.method==='PUT'){let body='';for await(const chunk of req)body+=chunk;note={...note,text:JSON.parse(body).text,version:note.version+1};return note;}
         if(url.pathname==='/api/admin/reader/articles/daily-ui')return {article:{id:'daily-ui',title:'Daily reading',classificationVersion:0,category:null,topicSlugs:[]},state,note,currentSnapshot:snapshot};
       }
@@ -727,7 +678,6 @@ test('private article topic choices save, survive reload and remain editable aft
           if(conflict||body.expectedVersion!==article.classificationVersion){res.statusCode=409;return {detail:'分类冲突'};}
           article={...article,category:body.category==='uncategorized'?null:body.category,topicSlugs:body.topicSlugs,classificationVersion:article.classificationVersion+1};return article;
         }
-        if(url.pathname.endsWith('/snapshots'))return {items:[]};
         if(url.pathname==='/api/admin/reader/articles/topics-ui')return {article,state:{articleId:article.id,starred:false,status:'to-read',version:0},note:{articleId:article.id,text:'Saved note',version:1},currentSnapshot:null};
       }
     }));
@@ -1106,7 +1056,6 @@ test('topic management creates and renames topics and updates library, article a
       const state={articleId:'topic-book',starred:false,status:'to-read',version:0,updatedAt:null};
       if(url.pathname==='/api/admin/reader/views'&&req.method==='GET')return {items:[]};
       if(url.pathname==='/api/admin/reader/library')return {items:[{id:'topic-book',title:'Topic article',source:'Source',category:null,topicSlugs:['mcp'],withdrawn:false,classificationVersion:0,state,matches:[]}],nextCursor:null,filters:{sources:[],categories:[{id:'uncategorized',name:'待分类'}],topics}};
-      if(url.pathname.endsWith('/snapshots'))return {items:[]};
       if(url.pathname==='/api/admin/reader/articles/topic-book')return {article:{id:'topic-book',title:'Topic article',classificationVersion:0,category:null,topicSlugs:['mcp']},state,note:{articleId:'topic-book',text:'',version:0,updatedAt:null},currentSnapshot:null};
     }));
     const context=await browser.newContext({viewport:{width:390,height:844}});await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);const page=await context.newPage();
@@ -1417,7 +1366,6 @@ test('private library expands formatted whole notes inline, handles 401 expiry a
           filters:{sources:[{id:'source',name:'Source'}],categories:[{id:'uncategorized',name:'待分类'}],topics:[]},
         };
       }
-      if(url.pathname==='/api/admin/reader/articles/lib-note/snapshots')return {items:[]};
       if(url.pathname==='/api/admin/reader/articles/lib-note'){
         if(expireDetail){res.statusCode=401;return {};}
         return {
@@ -1471,7 +1419,6 @@ test("private article reuses its loader, discards downloads during logout and un
     if (url.pathname === "/api/site/topics") return {topics: []};
     if (expired) { res.statusCode = 401; return {}; }
     if (url.pathname === "/api/admin/me") return {name: "Owner", csrf: "test"};
-    if (url.pathname === base + "/snapshots") return {items: []};
     if (url.pathname === base) {
       articleReads++;
       return {article: {id: "session", title: "Private fixture", classificationVersion: 0, category: null, topicSlugs: []},

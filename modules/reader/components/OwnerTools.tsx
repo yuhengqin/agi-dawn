@@ -202,7 +202,7 @@ export default function OwnerTools({articleId,initial,libraryReturnSearch="",pas
       </>}
     </NoteWindow>}
     <section aria-label="站主私人阅读" className="my-8 border-y border-line py-5">
-      <div className="mb-4 flex flex-wrap items-center gap-3"><h2 className="mr-auto text-lg font-semibold">私人阅读</h2><Link to={"/admin/reader"+libraryReturnSearch} className="text-sm text-accent">私人书库</Link><Link to={articleHref} className="text-sm text-accent">私人阅读全文</Link><Link to={articleHref+"#versions"} className="text-sm text-accent">归档版本</Link></div>
+      <div className="mb-4 flex flex-wrap items-center gap-3"><h2 className="mr-auto text-lg font-semibold">私人阅读</h2><Link to={"/admin/reader"+libraryReturnSearch} className="text-sm text-accent">私人书库</Link><Link to={articleHref} className="text-sm text-accent">私人阅读全文</Link></div>
       {passages&&<div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
         <span className="text-ink-3">在书库中检索本文标题</span>
         <Link className="article-tool-link" to={'/admin/reader/research?article='+articleId} state={{research:'articles'}}>查找相似段落</Link>
