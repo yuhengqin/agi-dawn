@@ -12,7 +12,8 @@ function amounts(text:string){
   const expand=(_:string,n:string,unit:string)=>n+' '+scale[unit]+' ';
   return quantities(text
     .replace(/((?:[$€£]|\bUSD)\s*\d[\d,.]{0,24})\s?([KMB])\b/g,expand)
-    .replace(/\b(\d[\d,.]{0,24})\s?([KMB])(?=\s*(?:(?:input |output )?(?:tokens?|parameters?|models?|records?|users?|requests?|examples?|USD)\b|个|条|美元|参数|模型|词元|用户|请求|记录|示例|样本|输入|输出))/g,expand));
+    // The dash after 7B joins the count to its unit. The dash before 7B in Qwen-7B binds a name.
+    .replace(/(?<!\w[-‐‑–]|[\d.,])\b(\d[\d,.]{0,24})\s?([KMB])[-‐‑–]?(?=\s*(?:(?:input |output )?(?:tokens?|parameters?|models?|records?|users?|requests?|examples?|USD)\b|个|条|美元|参数|模型|词元|用户|请求|记录|示例|样本|输入|输出))/g,expand));
 }
 
 function mismatch(before:string,after:string,a:ReturnType<typeof amounts>,b:ReturnType<typeof amounts>){

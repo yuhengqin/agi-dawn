@@ -191,6 +191,27 @@ test('long articles share a bounded outline, surrounding prose and relevant term
   assert.match(JSON.stringify(seen.at(-1)),/useful example/);
 });
 
+test('hyphenated model counts keep the multiplier without converting product names, bytes or temperatures',async()=>{
+  for(const [source,correct,wrong] of [
+    ['A 7B-parameter model.','一个 70 亿参数的模型。','一个 7 参数的模型。'],
+    ['A 32K-token window.','一个 3.2 万个 token 的窗口。','一个 32 个 token 的窗口。'],
+    ['A 1.5B‑parameter model.','一个 15 亿参数的模型。','一个 1.5 个参数的模型。'],
+    ['A 2M-token limit.','上限为 200 万个 token。','上限为 2 个 token。'],
+  ] as const){
+    const html='<p>'+source+'</p>';
+    let calls=0;
+    const good=await translateHtml(html,async()=>({t:[correct],receiptId:++calls}));
+    assert.equal(good.complete,true,source);assert.equal(calls,1);assert.equal(good.html,'<p>'+correct+'</p>');
+    const bad=await translateHtml(html,async()=>({t:[wrong],receiptId:++calls}));
+    assert.equal(bad.complete,false,source);assert.equal(calls,3);assert.equal(bad.html,html);
+  }
+  for(const [source,translated] of [
+    ['The Qwen-7B model.','模型 Qwen-7B。'],['Use an A100 GPU.','使用 A100 GPU。'],
+    ['Use a 32KB buffer.','使用 32 KB 缓冲区。'],['Read a 32B-byte block.','读取 32 字节块。'],
+    ['We measured 300K.','测得 300 开尔文。'],['A 300K-temperature test.','300 开尔文的温度测试。'],
+  ] as const)assert.equal(factualIssue(source,translated),undefined,source);
+});
+
 test('an independent review gets only validated drafts and cannot introduce new facts or erase protected text',async()=>{
   const html='<p>It costs $9.</p><p>Read <code>tool</code>.</p><p>A valid sentence.</p>';
   const result=await translateHtml(html,async()=>({t:['费用为 9 美元。','阅读 ⟦0⟧。','有效句子。'],receiptId:11}),undefined,
