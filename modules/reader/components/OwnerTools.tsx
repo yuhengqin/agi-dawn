@@ -29,16 +29,21 @@ export default function OwnerTools({articleId,initial,libraryReturnSearch="",pas
     invalidateDownload();savedRef.current=null;setSaved(null);setDraft('');setServerNote(null);setMessage('');setError('');
     setWindowMode("closed");setView("read");focusEditor.current=false;openerRef.current=null;hashHandled.current="";
   };
-  const departing = useRef(false);
-  useEffect(() => {
-    const unsubscribe = onDownloadDeparture(invalidateDownload, () => { departing.current = true; });
-    return () => { unsubscribe(); invalidateDownload(); };
-  }, [articleId]);
   const dirty=!!saved&&draft!==saved.note.text;
   const unsaved=dirty||passageDirty||classificationDirty;
+  const departing = useRef(false), hasDraft = useRef(unsaved);
+  hasDraft.current = unsaved;
+  useEffect(() => {
+    const unsubscribe = onDownloadDeparture(invalidateDownload, () => {
+      // Decide before submitting so cancelling the logout leaves future downloads available.
+      if (hasDraft.current && !window.confirm("当前修改尚未保存，确定放弃并退出登录？")) return false;
+      departing.current = true;
+    });
+    return () => { unsubscribe(); invalidateDownload(); };
+  }, [articleId]);
   const blocker=useBlocker(({currentLocation,nextLocation})=>unsaved&&(currentLocation.pathname!==nextLocation.pathname||currentLocation.search!==nextLocation.search));
   useEffect(()=>{if(blocker.state==='blocked'){if(!unsaved||window.confirm(classificationDirty?'当前修改尚未保存，确定放弃并离开？':'笔记尚未保存，确定放弃草稿并离开？'))blocker.proceed();else blocker.reset();}},[blocker,unsaved,classificationDirty]);
-  useEffect(()=>{if(!unsaved)return;const protect=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue='';};window.addEventListener('beforeunload',protect);return()=>window.removeEventListener('beforeunload',protect);},[unsaved]);
+  useEffect(()=>{if(!unsaved)return;const protect=(event:BeforeUnloadEvent)=>{if(departing.current)return;event.preventDefault();event.returnValue='';};window.addEventListener('beforeunload',protect);return()=>window.removeEventListener('beforeunload',protect);},[unsaved]);
   useEffect(()=>{
     let active=true;const abort=new AbortController();
     let loading:Promise<{state:ReaderState;note:ReaderNote}>|null=null;

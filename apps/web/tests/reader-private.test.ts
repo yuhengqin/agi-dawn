@@ -1399,10 +1399,18 @@ test("private article reuses its loader, discards downloads during logout and un
     const download = page.getByRole("button", {name: "导出整篇笔记 Markdown", exact: true});
     await expect(download).toBeEnabled();
     assert.equal(articleReads, 1);
+    await page.getByRole("button",{name:"编辑笔记",exact:true}).click();
+    const note = page.getByRole("dialog",{name:"整篇笔记"}).getByLabel("整篇笔记");
+    await note.fill("keep this draft");
+    page.once("dialog", dialog => dialog.dismiss());
+    await page.evaluate(() => document.querySelector<HTMLFormElement>('form[action="/api/auth/logout"]')!.requestSubmit());
+    await expect(note).toHaveValue("keep this draft");
+    await note.fill("private note");
     page.on("download", () => downloads++);
-    const requested = page.waitForRequest("**/session/note.md");
-    await download.click();
-    await requested;
+    await Promise.all([
+      page.waitForRequest("**/session/note.md"),
+      page.getByRole("dialog", {name: "整篇笔记"}).getByRole("button", {name: "导出整篇笔记 Markdown", exact: true}).click(),
+    ]);
     const submitted = page.waitForRequest("**/api/auth/logout");
     await page.evaluate(() => document.querySelector<HTMLFormElement>('form[action="/api/auth/logout"]')!.requestSubmit());
     await submitted;

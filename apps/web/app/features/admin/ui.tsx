@@ -285,6 +285,7 @@ export function ReasonDialog({
   confirmLabel = "确认",
   danger,
   requireReason = true,
+  retainFailedReason = false,
   confirmDisabled = false,
   children,
   onClose,
@@ -298,6 +299,7 @@ export function ReasonDialog({
   confirmLabel?: string;
   danger?: boolean;
   requireReason?: boolean;
+  retainFailedReason?: boolean;
   confirmDisabled?: boolean;
   children?: ReactNode;
   onClose: () => void;
@@ -309,9 +311,11 @@ export function ReasonDialog({
   const ref = useRef<HTMLTextAreaElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const descriptionId = useId();
+  const failed = useRef(false);
   useEffect(() => {
-    if (open) setReason("");
-  }, [open]);
+    if (!retainFailedReason) failed.current = false;
+    if (open && !failed.current) setReason("");
+  }, [open, retainFailedReason]);
   return (
     <Dialog.Root open={open} onOpenChange={next => { if (!next && !busy) onClose(); }}>
       <Dialog.Portal>
@@ -335,6 +339,7 @@ export function ReasonDialog({
                 e.preventDefault();
                 if (busy || confirmDisabled || (requireReason && !reason.trim())) return;
                 const closed = await onSubmit(reason.trim());
+                failed.current = closed === false && retainFailedReason;
                 if (closed !== false) onClose();
               }}
             >

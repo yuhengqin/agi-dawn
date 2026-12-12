@@ -53,7 +53,7 @@ function QrSlot({ slot, label, src }: { slot: "wechatQr" | "feishuQr"; label: st
 function BudgetRow({ b, reload }: { reload: () => Promise<void>; b: AdminSettings["budgets"][number] }) {
   const { run, pending } = useAdminAction();
   const id = useId();
-  const {draft: v, update: setV, failed, conflict, notice} = useAdminDraft(reload,
+  const {draft: v, update: setV, failed, conflict, notice, dirty} = useAdminDraft(reload,
     { perMinute: String(b.per_minute), perHour: String(b.per_hour), perDay: String(b.per_day) },
     { perMinute: "每分钟", perHour: "每小时", perDay: "每天" });
   const [open, setOpen] = useState(false);
@@ -88,6 +88,7 @@ function BudgetRow({ b, reload }: { reload: () => Promise<void>; b: AdminSetting
           title={`调整 ${b.service} 的请求上限`}
           description={`上限是付费请求的熔断：超过后请求暂停并按窗口重试。填 0 表示立即停用这个服务。${ADMIN.budgetNote ?? ""} ${changes.map(({ key, label, before }) => `${label}：${before} → ${Number(v[key])}`).join("；")}。${stopsService ? `此更改将立即停用 ${b.service} 服务。` : ""}`}
           confirmLabel="保存"
+          retainFailedReason={dirty}
           busy={pending === "budget"}
           onClose={() => setOpen(false)}
           onSubmit={async reason => {

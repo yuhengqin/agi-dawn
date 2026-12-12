@@ -311,6 +311,11 @@ for (const engine of [chromium, webkit]) test(`reason dialog contains focus and 
     await expect(save).toBeEnabled();
     await expect(dialog).toBeVisible();
     await expect(reason).toHaveValue("  核实后调整预算  ");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", {name:"重新载入核对"}).click();
+    await expect(opener).toBeEnabled();
+    await opener.click();
+    await expect(reason).toHaveValue("  核实后调整预算  ");
     fail = false;
     await save.click();
     await expect.poll(() => commands.length).toBe(2);
