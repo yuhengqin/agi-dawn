@@ -36,6 +36,24 @@ test('semantic search ignores empty rows and reads signed vectors at the passage
   assert.equal(relevance(query,'test',null,1),0);
 });
 
+test('common English question words are not evidence, but literal phrases still match',async()=>{
+  const [question,literal]=await queries(['What is in a checkpoint?','to be'],false);
+  assert.equal(relevance(question!,'An example is in the article.',null,0),0);
+  assert.ok(relevance(question!,'检查点记录了进度。',null,0)>0);
+  assert.ok(relevance(literal!,'to be continued',null,0)>0);
+});
+
+test('a weaker cross-language lead can appear in search without generating a notification',()=>{
+  const bytes=Buffer.alloc(dimensions);
+  bytes.writeInt8(127,0);
+  const query={phrase:'recover after an interruption',terms:[],projection:new Float64Array(dimensions)};
+  query.projection[0]=.035;
+  assert.ok(relevance(query,'进程退出后从上次进度继续',bytes,0)>0);
+  assert.equal(relevance(query,'进程退出后从上次进度继续',bytes,0,true),0);
+  query.projection[0]=.01;
+  assert.equal(relevance(query,'无关段落',bytes,0),0);
+});
+
 test('local answers require an existing source, verbatim quote and grounded numbers, never model links',()=>{
   const passage='Cost is $3 per million tokens.';
   const valid={source:1,quote:'$3 per million tokens',answer:'每百万 token 收费 3 美元。'};

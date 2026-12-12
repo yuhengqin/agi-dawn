@@ -1,9 +1,11 @@
 import {dimensions,encode,EncoderFailure} from './local.ts';
 
-const stop=new Set('怎么 如何 哪些 什么 为什么 哪里 怎样 有没有 一个 文章 作者 之前 记得 提到 关于 使用 是不是 可以 这个 时候 问题 解决 进行 什么样 是否 需要 以及 能够 the for about when how what why was would should with that this can and does have are from which who where'.split(' '));
+const stop=new Set(('怎么 如何 哪些 什么 为什么 哪里 怎样 有没有 一个 文章 作者 之前 记得 提到 关于 使用 是不是 可以 这个 时候 问题 解决 进行 什么样 是否 需要 以及 能够 '+
+  'the for about when how what why was would should with that this can and does have are from which who where '+
+  'to in of is on by at as if it an be do did we my your you or has will could were').split(' '));
 const segmenter=new Intl.Segmenter('zh',{granularity:'word'});
 const aliases=[
-  ['agent','agents','智能体'],['context rot','上下文污染','上下文腐化'],['context','上下文'],['handoff','hand off','交接'],
+  ['agent','agents','智能体'],['context rot','上下文污染','上下文腐化','上下文退化'],['context','上下文'],['handoff','hand off','交接'],
   ['checkpoint','checkpoints','检查点'],['memory','记忆'],['token','tokens','词元'],['harness','运行框架'],
   ['embedding','embeddings','嵌入向量'],['inference','reasoning','推理'],['retrieval','检索'],['evaluation','evals','评测'],
   ['verification','verify','验证'],['resume','恢复'],['training','训练'],['latency','延迟'],['模型','model','models'],
@@ -46,8 +48,9 @@ export async function queries(questions:string[],semantic:boolean,signal?:AbortS
   const references=controls.map(list=>list.map(()=>unitVector(vectors,n++)));
   return items.map((item,i)=>{
     const baseline=references[/\p{Script=Han}/u.test(item.phrase)?0:1]!;
-    // Combine the normalized query and controls once. Each passage now needs one dot product.
-    const projection=unitVector(vectors,i).map((x,j)=>x-.8*baseline.reduce((sum,b)=>sum+b[j]!,0)/baseline.length);
+    // Subtract the complete control centroid. The dot product measures the excess similarity
+    // to this question, so passages with a high background score get no fixed advantage.
+    const projection=unitVector(vectors,i).map((x,j)=>x-baseline.reduce((sum,b)=>sum+b[j]!,0)/baseline.length);
     return {...item,projection};
   });
 }
@@ -79,10 +82,12 @@ export function relevance(query:Query,text:string,vectors:Buffer|null,part:numbe
       dot+=value*query.projection[i]!;
       size+=value*value;
     }
-    if(size)semantic=dot/Math.sqrt(size)-.2*.80;
+    if(size)semantic=dot/Math.sqrt(size);
   }
   // The inbox should be quieter than a manual search. Don't notify on weak incidental matches.
-  if(tracking&&!exact&&coverage<.65&&semantic<(matches ? .032 : .058))return 0;
-  if(!exact&&semantic<.04&&coverage<.34&&matches<2)return 0;
+  if(tracking&&!exact&&coverage<.65&&semantic<(matches ? .04 : .065))return 0;
+  // English questions give smaller margins against Chinese evidence in research.local.ts.
+  const minimum=/\p{Script=Han}/u.test(query.phrase) ? .04 : .03;
+  if(!exact&&semantic<minimum&&coverage<.34&&matches<2)return 0;
   return (exact?3:0)+coverage+Math.max(0,semantic)*25;
 }
