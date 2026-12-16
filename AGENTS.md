@@ -116,6 +116,7 @@ node scripts/smoke.ts --base http://localhost:3000
 - 单个数据库测试保留完整准备入口，例如 `DATABASE_URL=postgres://127.0.0.1:5432/reader_test node --test-global-setup=tests/databases.ts --import ./tests/databases.ts --test --test-timeout=120000 tests/publication.test.ts`。单个无数据库测试用 `node --import ./tests/standalone.ts --test tests/url.standalone.test.ts`。
 - 自动测试不加载真实 `.env`。后端测试预加载清除模板中的部署配置与常见代理变量，保留测试库连接、连接池大小和 curl_cffi 解释器；四个外部开关初始关闭。测试文件使用独立资源目录，按需显式启用本地假服务。Web 测试子进程使用回环地址和显式测试参数。调用方仍须提供隔离的数据库与工具环境，特别是启动 Node 前生效的参数和代理。
 - 真实来源验收命令为 `node --env-file=.env scripts/validate-reader-sources.ts --live`。它访问外网，并对当前配置库执行采集、正文提取和资源归档；运行前核对目标库与资源目录，确认这些写入已在授权范围内，不把它当作只读检查或自动测试入口。
+- 后端的内容核对和离线导出测试也需要 Playwright 无头 Chromium。独立运行的 CI 作业分别[准备浏览器及系统库](Install.md#开发检查)，不能依赖其他作业的安装结果。
 - web 测试先构建，自行启动假 API 与隔离 web，不需要真实 API/数据库；完整集合需要 Playwright Chromium、WebKit 及系统运行库。启动或更新站点后，待服务就绪再运行 smoke，`--base` 指向实际目标；smoke 本身不启动服务。
 - 迁移检查读取当前工作树；`--base HEAD` 用于未提交改动，检查分支整体时改为实际目标基准，不假定本地存在 `main`。
 - 代码、依赖及环境未变且检查已通过时，不为提交步骤重复运行。失败先区分本次回归与环境问题；缺少工具或权限时完成可做部分，并明确哪些行为尚未验证，不能把跳过写成通过。

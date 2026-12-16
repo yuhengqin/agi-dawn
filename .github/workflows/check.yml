@@ -89,6 +89,15 @@ jobs:
       - &build
         name: Build web
         run: npm run build -w @agidawn/web
+      # 离线导出和内容核对在后端套件中启动无头 Chromium，使用独立于 Web 分片的缓存。
+      - name: Cache backend Chromium
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-headless-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/playwright-core/browsers.json') }}
+      - name: Install Chromium for export and content audit
+        timeout-minutes: 5
+        run: npx playwright install --with-deps --only-shell chromium
       # Each test file runs on its own copy of agidawn_ci (tests/databases.ts), which the run migrates and
       # leaves empty; the smoke check then reads that empty database.
       - name: Backend tests

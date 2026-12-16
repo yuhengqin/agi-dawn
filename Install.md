@@ -94,6 +94,8 @@ node scripts/smoke.ts --base http://localhost:3000
 
 ## 开发检查
 
+内容核对和离线导出测试会启动无头 Chromium，运行 `npm run test:standalone` 或 `npm test` 前需准备浏览器与系统库。只跑后端时可用 `npx playwright install --with-deps --only-shell chromium`。还要跑完整 Web 测试时直接用 `npx playwright install --with-deps chromium webkit`，两套测试共用这次安装。
+
 ```bash
 npm run test:architecture
 npm run typecheck
