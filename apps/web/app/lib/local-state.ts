@@ -1,4 +1,4 @@
-// Browser appearance preferences, recent searches and feedback drafts. Private reading data lives on the server.
+// Browser preferences, searches and feedback drafts. The reader module handles its encrypted, unsynced drafts.
 import { useEffect, useSyncExternalStore } from "react";
 
 export const KEYS = {

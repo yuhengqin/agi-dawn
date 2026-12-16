@@ -113,12 +113,14 @@ const IconRestore = () => (
 export interface NoteWindowProps {
   mode: NoteWindowMode;
   title: string;
-  dirty: boolean;
+  status: string;
+  attention: boolean;
   hasFloatingTools: boolean;
   headerExtra?: ReactNode;
   footer?: ReactNode;
   onModeChange: (next: NoteWindowMode) => void;
   onClose: () => void;
+  onSave: () => void;
   children: ReactNode;
 }
 
@@ -126,12 +128,14 @@ export interface NoteWindowProps {
 export default function NoteWindow({
   mode,
   title,
-  dirty,
+  status,
+  attention,
   hasFloatingTools,
   headerExtra,
   footer,
   onModeChange,
   onClose,
+  onSave,
   children,
 }: NoteWindowProps) {
   const titleId = useId();
@@ -246,6 +250,11 @@ export default function NoteWindow({
   };
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s") {
+      event.preventDefault();
+      if (!event.nativeEvent.isComposing && !event.repeat) onSave();
+      return;
+    }
     if (event.key === "Escape" && !event.nativeEvent.isComposing) {
       event.preventDefault();
       event.stopPropagation();
@@ -284,7 +293,7 @@ export default function NoteWindow({
       >
         <div className="note-window-title-group">
           <h2 id={titleId} className="note-window-title">{title}</h2>
-          {dirty && <span className="note-window-badge">未保存</span>}
+          <span role="status" className={attention ? "note-window-badge" : "note-window-status"}>{status}</span>
         </div>
         {mode !== "minimized" && headerExtra}
         <div className="note-window-controls">

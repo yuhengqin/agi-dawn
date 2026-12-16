@@ -1,4 +1,4 @@
-import { ADMIN_SESSION_ENDED as OWNER_SESSION_ENDED } from "@agidawn/contracts/admin";
+import { ADMIN_SESSION_ENDED as OWNER_SESSION_ENDED, type AdminMe } from "@agidawn/contracts/admin";
 export class OwnerRequestError extends Error {
   readonly status: number;
   constructor(status: number, message: string) {
@@ -41,7 +41,7 @@ export async function ownerMe(signal?: AbortSignal) {
     if (response.status === 401) sessionEnded();
     throw new OwnerRequestError(response.status, "请重新登录站主空间");
   }
-  return response.json() as Promise<{ csrf: string; name: string }>;
+  return response.json() as Promise<AdminMe>;
 }
 interface RequestOptions {
   csrf?: string;

@@ -23,6 +23,7 @@ test("only the owner can confirm article deletion, review a conflict and restore
       return {title,source,version:String(previews),hasNote:previews>1,starred:false,annotations:previews>1?2:0,selectionNotes:previews>1?1:0,pins:previews>1?1:0};
     }
     if(url.pathname===base&&req.method==="GET")return {state:{starred:false,status:"to-read",version:0},note:{text:"",version:0}};
+    if(url.pathname===base+"/note"&&req.method==="PUT"){res.statusCode=503;return {};}
     if(req.method==="DELETE"||req.method==="POST"){
       assert.equal(req.headers["x-csrf-token"],"fixture");
       let payload="";for await(const part of req)payload+=part;
@@ -56,6 +57,8 @@ test("only the owner can confirm article deletion, review a conflict and restore
     await page.keyboard.press("Escape");assert.equal(previews,0);
     await page.getByRole("button",{name:/打开整篇笔记/}).click();
     await expect(draft).toHaveValue("未保存的笔记");await draft.fill("");
+    await page.getByRole("button",{name:"查看差异"}).click();
+    await expect(page.getByRole("button",{name:"查看差异"})).toHaveCount(0);
     await page.getByRole("dialog",{name:"整篇笔记"}).getByRole("button",{name:"关闭",exact:true}).click();
     await trigger.focus();await page.keyboard.press("Enter");
     await expect(dialog).toContainText("7 天");await expect(confirm).toBeEnabled();
@@ -412,6 +415,7 @@ for(const engine of [chromium,webkit])test(`private reading navigation resumes s
           if(req.method==='PUT'){assert.equal(req.headers['x-csrf-token'],'test-csrf');let body='';for await(const part of req)body+=part;const patch=JSON.parse(body);if(patch.expectedVersion!==(position?.version??0)){res.statusCode=409;return {detail:'另一窗口已更新'};}puts++;position={snapshotId:snapshot.id,bodyRevision:2,anchor:patch.anchor,offset:patch.offset,progress:patch.progress,version:(position?.version??0)+1,updatedAt:new Date().toISOString()};return position;}
           return {position,previous:null};
         }
+        if(url.pathname.endsWith('/note')&&req.method==='PUT'){res.statusCode=503;return {};}
         if(req.method!=='GET')otherWrites++;
         if(url.pathname==='/api/admin/reader/snapshots/resume-snapshot')return snapshot;
         if(url.pathname==='/api/admin/reader/articles/resume-ui')return {article:{id:'resume-ui',title:snapshot.title,classificationVersion:0,category:null,topicSlugs:[]},note,state,currentSnapshot:snapshot};
@@ -430,7 +434,7 @@ for(const engine of [chromium,webkit])test(`private reading navigation resumes s
     await first.getByRole('button',{name:'编辑笔记',exact:true}).click();await first.getByRole('textbox',{name:'整篇笔记',exact:true}).fill('Display changes keep this unsaved draft');await first.getByRole('button',{name:'关闭',exact:true}).click();await first.getByText('阅读设置',{exact:true}).click();await first.getByRole('slider',{name:'正文字号',exact:true}).fill('20');await first.getByRole('group',{name:'正文行距',exact:true}).getByRole('radio',{name:'宽松',exact:true}).check();
     await expect.poll(()=>second.locator('#reader-body .prose').evaluate(el=>parseFloat(getComputedStyle(el).fontSize))).toBe(20);
     const offset=()=>second.evaluate(anchor=>{const root=document.getElementById('reader-body')!,heading=document.getElementById(anchor!)!,next=heading.parentElement!.querySelector('#sec-3')!;const line=scrollY+parseFloat(getComputedStyle(root).scrollMarginTop),start=heading.getBoundingClientRect().top+scrollY,end=next.getBoundingClientRect().top+scrollY;return (line-start)/(end-start);},beforeDisplay.anchor);
-    assert.equal(beforeDisplay.anchor,'sec-2');await expect.poll(offset).toBeGreaterThan(beforeDisplay.offset-0.005);await expect.poll(offset).toBeLessThan(beforeDisplay.offset+0.005);await second.waitForTimeout(1100);assert.equal(puts,displayVersion,'appearance-only reflow never writes reading position');assert.equal(position!.version,beforeDisplay.version);await first.getByRole('button',{name:'打开整篇笔记（未保存）',exact:true}).click();await expect(first.getByRole('textbox',{name:'整篇笔记',exact:true})).toHaveValue('Display changes keep this unsaved draft');
+    assert.equal(beforeDisplay.anchor,'sec-2');await expect.poll(offset).toBeGreaterThan(beforeDisplay.offset-0.005);await expect.poll(offset).toBeLessThan(beforeDisplay.offset+0.005);await second.waitForTimeout(1100);assert.equal(puts,displayVersion,'appearance-only reflow never writes reading position');assert.equal(position!.version,beforeDisplay.version);await first.getByRole('button',{name:'打开整篇笔记（保存失败）',exact:true}).click();await expect(first.getByRole('textbox',{name:'整篇笔记',exact:true})).toHaveValue('Display changes keep this unsaved draft');
     const history=await context.newPage();await visit(history,web.origin+'/admin/reader/snapshots/resume-snapshot');await expect.poll(()=>history.locator('#reader-body .prose').evaluate(el=>parseFloat(getComputedStyle(el).fontSize))).toBe(20);assert.equal(puts,displayVersion);
     await history.getByText('阅读设置',{exact:true}).click();await history.getByRole('group',{name:'正文宽度',exact:true}).getByRole('radio',{name:'窄',exact:true}).check();
     for(const path of ['/admin/reader/articles/resume-ui','/admin/reader/snapshots/resume-snapshot'])for(const width of [800,900,1440]){await history.setViewportSize({width,height:850});await visit(history,web.origin+path);const measure=await history.locator('#reader-body .prose').evaluate(el=>el.getBoundingClientRect().width);assert(measure<=641,`${path} at ${width}: narrow body ${measure} exceeds its reading measure`);assert(await history.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));}
@@ -511,6 +515,182 @@ test('a late successful note export is discarded after session verification clea
     const returned=page.waitForResponse(response=>response.url().endsWith('/note.md'));release!();const response=await returned;assert.equal(response.status(),200);await response.finished();await page.waitForTimeout(500);assert.equal(downloads,0,'a response from the expired private session must never create a download');assert(!(await page.content()).includes('Saved private note'));
   }finally{release?.();await browser.close();await web?.stop();}
 });
+async function articleNoteFixture() {
+  const id="auto-note",base="/api/admin/reader/articles/"+id;
+  const state={articleId:id,starred:false,status:"to-read",version:0};
+  const note={articleId:id,text:"",version:0,updatedAt:null as string|null};
+  const writes:{text:string;expectedVersion:number}[]=[];
+  const session={csrf:"fixture-session-private",active:true};
+  const request={wait:Promise.resolve(),fail:false};
+  const web=await startWebServer(fakeApi(async(url,res,req)=>{
+    if(url.pathname==="/api/site/items/"+id)return itemDetail({id,title:"整篇笔记测试"});
+    if(url.pathname==="/api/auth/session")return {authenticated:session.active};
+    if(!url.pathname.startsWith("/api/admin/"))return;
+    if(!session.active){res.statusCode=401;return {};}
+    if(url.pathname==="/api/admin/me")return {name:"Owner",csrf:session.csrf};
+    if(url.pathname===base)return {state,note};
+    if(url.pathname===base+"/annotations")return {items:[],currentBodyKey:"v1"};
+    if(url.pathname===base+"/note"&&req.method==="PUT"){
+      assert.equal(req.headers["x-csrf-token"],session.csrf);
+      let body="";for await(const part of req)body+=part;
+      const patch=JSON.parse(body);
+      writes.push(patch);
+      await request.wait;
+      if(request.fail){res.statusCode=503;return {};}
+      if(patch.expectedVersion!==note.version){res.statusCode=409;return {};}
+      note.text=patch.text;note.version++;note.updatedAt="2026-10-01T06:32:00Z";
+      return note;
+    }
+  }));
+  const browser=await chromium.launch();
+  const page=await browser.newPage({viewport:{width:1280,height:800}});
+  const win=page.getByRole("dialog",{name:"整篇笔记"});
+  const field=win.getByRole("textbox",{name:"整篇笔记"});
+  const button=(name:string)=>win.getByRole("button",{name,exact:true});
+  const open=async()=>{
+    await visit(page,web.origin+"/items/"+id);
+    await page.getByRole("button",{name:"编辑笔记",exact:true}).click();
+  };
+  return {page,win,button,field,open,note,writes,request,session,async stop(){await browser.close();await web.stop();}};
+}
+
+test("whole notes coalesce typing, save during continuous input and serialize shortcuts with slow writes",async()=>{
+  const fixture=await articleNoteFixture();
+  const {page,win,field,button,open,note,writes,request}=fixture;
+  const delayed=Promise.withResolvers<void>();
+  try{
+    await page.clock.install();
+    await open();
+    await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+2000)));
+    await field.fill("初稿");
+    await page.clock.runFor(900);
+    await field.fill("第一段");
+    await page.clock.runFor(999);
+    assert.deepEqual(writes,[]);
+    await page.clock.runFor(1);
+    await expect(win.getByRole("status")).toHaveText("已保存 14:32");
+    await expect(field).toBeFocused();
+    assert.equal(note.text,"第一段");
+    const rechecked=page.waitForResponse(response=>response.url().endsWith("/api/admin/me"));
+    await field.evaluate((el:HTMLTextAreaElement)=>{
+      el.setSelectionRange(1,2);
+      window.dispatchEvent(new Event("focus"));
+    });
+    await rechecked;
+    await expect(field).toBeFocused();
+    assert.deepEqual(await field.evaluate((el:HTMLTextAreaElement)=>[el.selectionStart,el.selectionEnd]),[1,2]);
+    for(let n=0;n<20;n++){
+      await field.fill("持续输入"+n);
+      await page.clock.runFor(750);
+    }
+    await expect.poll(()=>note.version).toBe(2);
+    await expect(win.getByRole("status")).toHaveText("已保存 14:32");
+    assert.equal(note.text,"持续输入19");
+    request.wait=delayed.promise;
+    await field.fill("先保存");await field.press("Control+s");
+    await expect.poll(()=>writes.length).toBe(3);
+    await field.fill("在保存期间改过");await field.press("Meta+s");await field.press("Control+s");
+    await expect(win.getByRole("status")).toHaveText("保存中…");
+    assert.equal(writes.length,3);
+    delayed.resolve();
+    await expect.poll(()=>note.version).toBe(4);
+    assert.deepEqual(writes.slice(2),[{expectedVersion:2,text:"先保存"},{expectedVersion:3,text:"在保存期间改过"}]);
+    await expect(field).toHaveValue("在保存期间改过");
+    await expect(field).toBeFocused();
+    await field.press("Control+s");await page.clock.runFor(16000);
+    await expect(button("立即保存")).toBeDisabled();
+    assert.equal(writes.length,4);
+    await field.fill("");await button("最小化").click();
+    await expect.poll(()=>note.version).toBe(5);
+    assert.equal(note.text,"");
+    await button("还原").click();
+    for(let n=0;n<20;n++){
+      await field.dispatchEvent("compositionstart");
+      await field.fill("待选字"+n);
+      await page.clock.runFor(750);
+      await field.dispatchEvent("compositionend");
+      await field.fill("输入完成"+n);
+    }
+    assert.equal(writes.length,5);
+    await page.clock.runFor(5);
+    await expect.poll(()=>note.version).toBe(6);
+    assert.equal(note.text,"输入完成19");
+  }finally{delayed.resolve();await fixture.stop();}
+});
+
+test("whole notes recover a failed draft only in its session, compare stale content and retry without losing edits",async()=>{
+  const fixture=await articleNoteFixture();
+  const {page,win,field,button,open,note,writes,session,request}=fixture;
+  try{
+    await open();
+    request.fail=true;
+    await field.fill("本机待恢复内容");
+    await button("立即保存").click();
+    await expect(win.getByRole("alert")).toContainText("保存失败");
+    await page.waitForTimeout(1100);
+    assert.equal(writes.length,1);
+    const stored=await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]));
+    assert(!stored.includes("本机待恢复内容")&&!stored.includes(session.csrf));
+    page.once("dialog",dialog=>dialog.accept());await page.reload();
+    await page.getByRole("button",{name:"打开整篇笔记（有草稿）"}).click();
+    await expect(field).toHaveValue("");
+    await expect(win.getByText("本机待恢复内容",{exact:true})).toBeVisible();
+    await page.waitForTimeout(1200);assert.equal(writes.length,1);
+    await button("恢复草稿").click();await expect(field).toHaveValue("本机待恢复内容");
+    await expect(win.getByRole("alert")).toContainText("保存失败");
+    await field.fill("恢复后继续写");
+    request.fail=false;
+    await button("重试").click();
+    await expect(win.getByRole("status")).toHaveText("已保存 14:32");
+    assert.equal(note.text,"恢复后继续写");
+    await open();await expect(button("恢复草稿")).toHaveCount(0);
+    request.fail=true;
+    await field.fill("过期草稿");await field.press("Control+s");
+    await expect(win.getByRole("alert")).toContainText("保存失败");
+    note.text="另一个窗口新内容";note.version++;
+    page.once("dialog",dialog=>dialog.accept());await open();
+    request.fail=false;
+    await button("恢复草稿").click();
+    await expect(field).toHaveValue("过期草稿");
+    await expect(win.getByText("另一个窗口新内容",{exact:true})).toBeVisible();
+    await page.waitForTimeout(1100);
+    assert.equal(writes.length,4);
+    page.once("dialog",dialog=>dialog.accept());await button("采用已保存的笔记").click();
+    await expect(field).toHaveValue("另一个窗口新内容");
+    request.fail=true;
+    await field.fill("仅限本次会话");await field.press("Control+s");
+    await expect(win.getByRole("alert")).toContainText("保存失败");
+    session.csrf="fixture-new-session";
+    page.once("dialog",dialog=>dialog.accept());await open();
+    await expect(button("恢复草稿")).toHaveCount(0);
+    assert(!(await page.content()).includes("仅限本次会话"));
+  }finally{await fixture.stop();}
+});
+
+test("whole notes preserve manual saving without storage and reject late updates on session expiry",async()=>{
+  const fixture=await articleNoteFixture(),delayed=Promise.withResolvers<void>();
+  const {page,win,field,button,open,writes,session,request}=fixture;
+  try{
+    await page.addInitScript(()=>Object.defineProperty(window,"localStorage",{get(){throw new Error("unavailable");}}));
+    await open();
+    await field.fill("无本机存储");
+    await expect(win.getByRole("alert")).toContainText("无法在本机暂存");
+    await button("立即保存").click();
+    await expect(win.getByRole("status")).toHaveText("已保存 14:32");
+    request.wait=delayed.promise;
+    await field.fill("迟到的私人内容");await button("立即保存").click();
+    await expect.poll(()=>writes.length).toBe(2);
+    await field.fill("不得补交");
+    session.active=false;
+    await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+    await expect(win).toHaveCount(0);
+    delayed.resolve();
+    await page.waitForTimeout(1200);
+    assert.equal(writes.length,2);
+    assert(!(await page.content()).includes("迟到的私人内容"));
+  }finally{delayed.resolve();await fixture.stop();}
+});
+
 test("private notes keep a conflicting draft and disappear when the session ends",async()=>{
   let note={articleId:"private-ui",text:"server note",version:1,updatedAt:null};
   let state={articleId:"private-ui",starred:false,status:"to-read",version:0,updatedAt:null};
@@ -547,17 +727,23 @@ test("private notes keep a conflicting draft and disappear when the session ends
     const firstWin=first.getByRole("dialog",{name:"整篇笔记",exact:true});
     await expect(firstWin.getByLabel("整篇笔记")).toHaveValue("server note");
     await firstWin.getByLabel("整篇笔记").fill("first saved");
-    await firstWin.getByRole("button",{name:"保存笔记",exact:true}).click();
-    await expect(firstWin.getByText("笔记已保存", {exact:true})).toBeVisible();
+    await firstWin.getByRole("button",{name:"立即保存",exact:true}).click();
+    await expect(firstWin.getByText("已保存", {exact:true})).toBeVisible();
     await second.getByRole("button",{name:"编辑笔记",exact:true}).click();
     const secondWin=second.getByRole("dialog",{name:"整篇笔记",exact:true});
     await secondWin.getByLabel("整篇笔记").fill("second unsaved draft");
-    await secondWin.getByRole("button",{name:"保存笔记",exact:true}).click();
+    await secondWin.getByRole("button",{name:"立即保存",exact:true}).click();
     await expect(secondWin.getByRole("alert")).toContainText("冲突");
     await expect(secondWin.getByLabel("整篇笔记")).toHaveValue("second unsaved draft");
-    await secondWin.getByRole("button",{name:"载入服务端版本",exact:true}).click();
+    await secondWin.getByRole("button",{name:"查看差异",exact:true}).click();
     await expect(secondWin.getByText("first saved",{exact:true})).toBeVisible();
     await expect(secondWin.getByLabel("整篇笔记")).toHaveValue("second unsaved draft");
+    await secondWin.getByLabel("整篇笔记").fill("keep for review");
+    await secondWin.getByLabel("整篇笔记").press("Control+s");
+    await second.waitForTimeout(1200);
+    assert.equal(note.text,"first saved");
+    await secondWin.getByRole("button",{name:"用当前草稿覆盖"}).click();
+    await expect.poll(()=>note.text).toBe("keep for review");
     await context.clearCookies();await second.evaluate(()=>window.dispatchEvent(new Event("focus")));
     await expect(secondWin).toHaveCount(0);
     assert.ok(!(await second.content()).includes("second unsaved draft"));
@@ -591,12 +777,10 @@ test('private reading keeps body and notes together, protects drafts and restore
     await page.getByRole('button',{name:'编辑笔记',exact:true}).click();
     const noteWin=page.getByRole('dialog',{name:'整篇笔记',exact:true});
     await noteWin.getByLabel('整篇笔记').fill('Unfinished draft');
-    await expect(noteWin.getByText('笔记尚未保存',{exact:true})).toBeVisible();
-    const cancelled=page.waitForEvent('dialog').then(dialog=>dialog.dismiss());
-    await page.getByRole('link',{name:'私人书库',exact:true}).first().click();await cancelled;
-    await expect(noteWin.getByLabel('整篇笔记')).toHaveValue('Unfinished draft');
-    await noteWin.getByRole('button',{name:'保存笔记',exact:true}).click();await expect(noteWin.getByText('笔记已保存',{exact:true})).toBeVisible();
-    await noteWin.getByRole('button',{name:'关闭',exact:true}).click();
+    await expect(noteWin.getByText('未保存',{exact:true})).toBeVisible();
+    await page.getByRole('link',{name:'私人书库',exact:true}).first().click();
+    await expect(page).toHaveURL(web.origin+'/admin/reader');
+    assert.equal(note.text,'Unfinished draft');
     await visit(page,web.origin+'/admin/reader?q=memory&starred=true&status=reading&cursor=daily-return');
     await page.getByRole('link',{name:'Daily reading',exact:true}).click();await expect.poll(()=>new URL(page.url()).pathname).toBe('/admin/reader/articles/daily-ui');
     const back=page.locator('section.private-reading-page').getByRole('link',{name:'私人书库',exact:true}).first();await expect(back).toBeVisible();await back.click();await expect.poll(()=>new URL(page.url()).pathname).toBe('/admin/reader');
@@ -618,9 +802,11 @@ test('private reading keeps body and notes together, protects drafts and restore
       await expect(page.getByText('Private body in the reading page.',{exact:true})).toBeVisible();
       await page.getByRole('button',{name:'编辑笔记',exact:true}).click();
       const draftWin=page.getByRole('dialog',{name:'整篇笔记',exact:true});
-      await draftWin.getByLabel('整篇笔记').fill('Private session draft');
+      const version=note.version;
+      await draftWin.getByLabel('整篇笔记').fill('Private session draft '+version);
       await draftWin.getByRole('button',{name:'关闭',exact:true}).click();
-      await expect(page.getByText('笔记尚未保存',{exact:true})).toBeVisible();
+      await expect.poll(()=>note.version).toBe(version+1);
+      await expect(page.getByText('Private session draft '+version,{exact:true})).toBeVisible();
       const source=page.getByRole('button',{name:'查看大图：Private diagram',exact:true}),viewer=page.getByRole('dialog');
       await source.click();await viewer.getByRole('button',{name:'原尺寸',exact:true}).click();await page.keyboard.press('Escape');await expect(viewer).toHaveCount(0);await expect(source).toBeFocused();
       await source.click();await viewer.getByRole('button',{name:'原尺寸',exact:true}).click();
@@ -1319,7 +1505,7 @@ test('topic refresh failure after a successful save preserves every draft and ca
   }finally{await browser.close();await web?.stop();}
 });
 
-test('article notes render safe GFM Markdown by default and support edit, cancel confirmation and save back to read mode',async()=>{
+test('article notes render safe GFM Markdown, keep editing after a save and finish in read mode',async()=>{
   const browser=await chromium.launch();let web:WebServer|undefined;
   let note={
     articleId:'md-note',
@@ -1366,18 +1552,11 @@ test('article notes render safe GFM Markdown by default and support edit, cancel
     const win=page.getByRole('dialog',{name:'整篇笔记',exact:true});
     const editor=win.getByRole('textbox',{name:'整篇笔记',exact:true});
     await expect(editor).toHaveValue(note.text);
-    await editor.fill('# 临时草稿');
-    page.once('dialog',d=>d.dismiss());
-    await win.getByRole('button',{name:'取消编辑',exact:true}).click();
-    await expect(editor).toHaveValue('# 临时草稿');
-    page.once('dialog',d=>d.accept());
-    await win.getByRole('button',{name:'取消编辑',exact:true}).click();
-    await expect(editor).toHaveCount(0);
-    await expect(win.locator('.reader-note h3',{hasText:'主标题'})).toBeVisible();
-
-    await win.getByRole('button',{name:'编辑笔记',exact:true}).click();
     await editor.fill('# 更新标题\n\n新段落');
-    await win.getByRole('button',{name:'保存笔记',exact:true}).click();
+    await win.getByRole('button',{name:'立即保存',exact:true}).click();
+    await expect(win.getByText('已保存',{exact:true})).toBeVisible();
+    await expect(editor).toHaveValue('# 更新标题\n\n新段落');
+    await win.getByRole('button',{name:'完成编辑',exact:true}).click();
     await expect(editor).toHaveCount(0);
     await expect(win.locator('.reader-note h3',{hasText:'更新标题'})).toBeVisible();
     await expect(bottomNote.locator('h3',{hasText:'更新标题'})).toBeVisible();
@@ -1397,6 +1576,7 @@ test('floating note window can move, resize, maximize, minimize, persist geometr
         if(!req.headers.cookie?.includes('testowner=1')){res.statusCode=401;return {};}
         if(url.pathname==='/api/admin/me')return {name:'Owner',csrf:'test-csrf'};
         if(url.pathname==='/api/admin/reader/articles/float-ui'&&req.method==='GET')return {state,note};
+        if(url.pathname.endsWith('/note')&&req.method==='PUT'){res.statusCode=503;return {};}
         if(url.pathname==='/api/admin/reader/articles/float-ui/annotations'&&req.method==='GET')return {items:[],currentBodyKey:'v1'};
       }
     }));
@@ -1453,7 +1633,7 @@ test('floating note window can move, resize, maximize, minimize, persist geometr
     await editor.fill('Floating window unsaved draft');
     await win.getByRole('button',{name:'最小化',exact:true}).click();
     await expect(win).toHaveAttribute('data-mode','minimized');
-    await expect(win.getByText('未保存',{exact:true})).toBeVisible();
+    await expect(win.getByText('保存失败',{exact:true})).toBeVisible();
     await expect(editor).toHaveCount(0);
     await win.getByRole('button',{name:'还原',exact:true}).click();
     await expect(win).toHaveAttribute('data-mode','normal');
@@ -1461,8 +1641,8 @@ test('floating note window can move, resize, maximize, minimize, persist geometr
 
     await win.getByRole('button',{name:'关闭',exact:true}).click();
     await expect(win).toHaveCount(0);
-    await expect(page.getByText('笔记尚未保存',{exact:true})).toBeVisible();
-    const reopen=page.getByRole('button',{name:'打开整篇笔记（未保存）',exact:true});
+    await expect(page.getByText('整篇笔记尚未保存，请打开笔记窗口处理。',{exact:true})).toBeVisible();
+    const reopen=page.getByRole('button',{name:'打开整篇笔记（保存失败）',exact:true});
     await expect(reopen).toBeFocused();
     // Select as soon as the editor reappears, before a deferred focus could clear the range.
     const paragraph=page.getByRole('region',{name:'文章正文'}).locator('p').first();
@@ -1490,7 +1670,8 @@ test('floating note window can move, resize, maximize, minimize, persist geometr
 
     page.once('dialog',d=>d.accept());
     await page.reload();
-    await page.getByRole('button',{name:'打开整篇笔记',exact:true}).click();
+    await page.getByRole('button',{name:'打开整篇笔记（有草稿）',exact:true}).click();
+    await expect(win.getByRole('button',{name:'恢复草稿'})).toBeVisible();
     const persistedBox=(await win.boundingBox())!;
     assert(Math.abs(persistedBox.x-afterResize.x)<=2&&Math.abs(persistedBox.y-afterResize.y)<=2);
     assert(Math.abs(persistedBox.width-afterResize.width)<=2&&Math.abs(persistedBox.height-afterResize.height)<=2);

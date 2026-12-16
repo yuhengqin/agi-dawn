@@ -34,6 +34,7 @@
 
 .note-window {
   position: fixed; z-index: 52;
+  container-type: inline-size;
   display: flex; flex-direction: column;
   border: 1px solid var(--line-strong); border-radius: var(--radius-panel);
   background: var(--surface); color: var(--ink);
@@ -67,6 +68,7 @@
   font-size: 15px; font-weight: 600;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.note-window-status { color: var(--ink-3); font-size: 12px; white-space: nowrap; }
 .note-window-badge {
   flex-shrink: 0; padding: 2px 7px; border-radius: 9999px;
   background: var(--amber-soft); color: var(--amber-ink);
@@ -103,7 +105,7 @@
   padding: 16px;
 }
 .note-window-field {
-  flex: 1 1 auto; min-height: 0;
+  flex: 1 0 172px;
   display: flex; flex-direction: column; gap: 6px; font-size: 14px;
 }
 .note-window-textarea {
@@ -123,7 +125,27 @@
   background: var(--surface); color: var(--ink); font-size: 13px; cursor: pointer;
 }
 .note-window-btn:hover:not(:disabled) { background: var(--bg-sunk); }
-.note-window-btn:disabled { opacity: 0.55; cursor: wait; }
+.note-window-btn:disabled { opacity: 0.55; cursor: default; }
+@container (max-width: 405px) {
+  .note-window-header { gap: 4px; padding-inline: 10px 6px; }
+  .note-window-title-group { gap: 5px; }
+  .note-window-tabs button { padding-inline: 6px; }
+  .note-window-footer { gap: 6px; padding-inline: 10px; }
+  .note-window-btn { padding-inline: 8px; }
+}
+.note-window-notice {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 10px 12px; font-size: 13px; background: var(--bg-sunk);
+  border: 1px solid var(--line); border-radius: var(--radius-control);
+}
+.note-window-notice p { width: 100%; }
+.note-window-copy { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow-y: auto; }
+.floating-tool-button[data-note-alert]::after {
+  content: ""; position: absolute; top: 2px; right: 2px;
+  width: 9px; height: 9px; background: var(--amber-ink);
+  border-radius: 50%; box-shadow: 0 0 0 2px var(--surface);
+}
+.floating-tool-button[data-note-alert] { position: relative; }
 .note-window-btn.primary {
   background: var(--accent); border-color: var(--accent); color: var(--accent-contrast);
 }
