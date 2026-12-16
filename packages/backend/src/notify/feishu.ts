@@ -122,8 +122,7 @@ export async function sendAlert(title: string, lines: string[]): Promise<"sent" 
   const webhook = credential("integrations", "FEISHU_ALERT_WEBHOOK_URL");
   if (webhook) {
     for (const piece of webhookPieces(text)) {
-      await webhookTurn();
-      const result = await sendWebhook(webhook, { msg_type: "text", content: { text: piece } });
+      const result = await sendAlertPiece(webhook, piece);
       if (result.status !== "sent") throw new Error(`feishu alert webhook ${result.status}: ${result.body}`);
     }
     return "sent";
@@ -139,11 +138,26 @@ export async function sendAlert(title: string, lines: string[]): Promise<"sent" 
 const WEBHOOK_GAP_MS = 600;
 const WEBHOOK_TEXT_BYTES = 18_000;
 let webhookNext = 0;
+let webhookQueue = Promise.resolve();
 
-async function webhookTurn(): Promise<void> {
-  const wait = webhookNext - performance.now();
-  webhookNext = Math.max(webhookNext, performance.now()) + WEBHOOK_GAP_MS;
-  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+async function sendAlertPiece(url: string, text: string) {
+  const previous = webhookQueue;
+  const turn = Promise.withResolvers<void>();
+  webhookQueue = turn.promise;
+  await previous;
+  try {
+    while (true) {
+      const remaining = webhookNext - performance.now();
+      if (remaining <= 0) break;
+      await new Promise((resolve) => setTimeout(resolve, Math.ceil(remaining)));
+    }
+    // 只排队到发起请求，响应由各自的调用方等待。
+    return sendWebhook(url, { msg_type: "text", content: { text } });
+  } finally {
+    // 定时器晚醒后从实际发送重新计时，失败的请求也占用一次额度。
+    webhookNext = performance.now() + WEBHOOK_GAP_MS;
+    turn.resolve();
+  }
 }
 
 /** Bytes the text takes in the request body, where quotes, backslashes and line breaks are escaped. */
