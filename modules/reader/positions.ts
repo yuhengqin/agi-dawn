@@ -4,7 +4,7 @@ import {sha256} from '@agidawn/backend/lib/ids';
 import {Conflict} from '@agidawn/backend/audit';
 import {withOutline} from '@agidawn/backend/content/outline';
 import {readSnapshot} from './archive/snapshots.ts';
-import {missing} from './state.ts';
+import {missing,requireArticle} from './state.ts';
 import type {ArchiveSnapshot,ReaderPosition} from './contracts.ts';
 
 // Metadata and asset readiness may change without changing the saved body or its anchors.
@@ -23,6 +23,7 @@ export async function savePosition(snapshotId:string,value:unknown):Promise<Read
   const patch=input.parse(value);
   return sql.begin(async db=>{
     const snapshot=await readSnapshot(snapshotId,db);if(!snapshot)throw missing();
+    await requireArticle(snapshot.articleId,db);
     if(patch.anchor&&!withOutline(snapshot.bodyHtml).outline.some(entry=>entry.id===patch.anchor))throw Object.assign(new Error('章节不属于该正文版本'),{statusCode:400});
     const hash=positionBodyKey(snapshot);
     const [row]=patch.expectedVersion===0

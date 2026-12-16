@@ -8,7 +8,7 @@ import { publishArticleTx } from "../publication/publish.ts";
 import { reconcileMaterialSource } from "./provenance.ts";
 import { emit } from "../modules.ts";
 import { captureStoredMaterial } from "./capture.ts";
-import { audit } from "../audit.ts";
+import { audit, Conflict } from "../audit.ts";
 import { normalizeTechnicalMarkup } from "./technical-markup.ts";
 import { sanitizeBody,textToHtml } from "./sanitize.ts";
 
@@ -134,7 +134,7 @@ export async function fillPublicationTime(db: Db, articleId: string, claimed: Da
  * caller queues the returned articles). A date further ahead (an event page) stays refused.
  */
 export async function fillScheduledPublications(sourceId: string, hooks?: { current: (tx: Tx) => Promise<boolean>; queued: (tx: Tx, id: string) => Promise<unknown> }): Promise<string[]> {
-  const due = await sql<{ id: string }[]>`SELECT id FROM articles WHERE source_id = ${sourceId} AND published_at IS NULL
+  const due = await sql<{ id: string }[]>`SELECT id FROM articles WHERE source_id = ${sourceId} AND deleted_at IS NULL AND published_at IS NULL
     AND published_at_claim > discovered_at + ${FUTURE_TOLERANCE_MS / 1000} * interval '1 second'
     AND published_at_claim <= discovered_at + ${SCHEDULED_AHEAD_MS / 1000} * interval '1 second'
     AND published_at_claim <= now() + ${FUTURE_TOLERANCE_MS / 1000} * interval '1 second'`;
@@ -143,7 +143,7 @@ export async function fillScheduledPublications(sourceId: string, hooks?: { curr
     await sql.begin(async (tx) => {
       if (hooks && !await hooks.current(tx)) return;
       const [a] = await tx<{ title: string; body_text: string | null; excerpt: string | null; published_at_claim: Date; publication_time: string | null }[]>`
-        SELECT title, body_text, excerpt, published_at_claim, publication_time FROM articles WHERE id = ${id} AND published_at IS NULL FOR UPDATE`;
+        SELECT title, body_text, excerpt, published_at_claim, publication_time FROM articles WHERE id = ${id} AND deleted_at IS NULL AND published_at IS NULL FOR UPDATE`;
       if (!a || !(await fillPublicationTime(tx, id, a.published_at_claim, SCHEDULED_AHEAD_MS, a.publication_time))) return;
       await reviseMaterial(tx, id, { set: sql`title = title`, hash: contentHash({ title: a.title, bodyText: a.body_text, excerpt: a.excerpt }), title: a.title, bodyText: a.body_text });
       await hooks?.queued(tx, id);
@@ -195,16 +195,38 @@ export function identityKeyFor(m: MaterialInput): string {
   return `src:${m.sourceId}:${sha256(m.url + "\u0001" + m.title).slice(0, 32)}`;
 }
 
+function externalId(raw: unknown): string | null {
+  const value = raw && typeof raw === "object" ? (raw as Record<string, unknown>).externalId : null;
+  return typeof value === "string" && value.length > 0 ? value : typeof value === "number" && Number.isFinite(value) ? String(value) : null;
+}
+
+/** Keep only one-way identities after purge, including a publisher's stable ID across URL changes. */
+export function exclusionKeys(sourceId: string, identity: string, raw?: unknown) {
+  const external = externalId(raw);
+  const keys = [sha256(identity)];
+  if (external) keys.push(sha256(JSON.stringify(["external", sourceId, external])));
+  return keys;
+}
+
+/** Filter before detail fetches (which can be paid). The store checks again after taking the row lock. */
+export async function excludedEntries(sourceId: string, entries: {identityKey:string;raw?:unknown}[]) {
+  const keys = new Map(entries.map(entry => [entry.identityKey, exclusionKeys(sourceId, entry.identityKey, entry.raw)]));
+  const excluded = new Set<string>();
+  if (!keys.size) return excluded;
+  const rows = await sql`SELECT identity_key FROM articles WHERE deleted_at IS NOT NULL AND identity_key=ANY(${[...keys.keys()]}::text[])`;
+  for (const row of rows) excluded.add(row.identity_key);
+  const blocked = await sql`SELECT fingerprint FROM article_exclusions WHERE fingerprint=ANY(${[...keys.values()].flat()}::text[])`;
+  const hashes = new Set(blocked.map(row => row.fingerprint));
+  for (const [identity, fingerprints] of keys) if (fingerprints.some(key => hashes.has(key))) excluded.add(identity);
+  return excluded;
+}
+
 /**
  * A publisher's stable entry ID survives a URL rename. Reuse the earliest material for that ID within
  * its source; new entries still use URL identity, so another discovery of the same URL converges.
  * Existing duplicate rows remain untouched. Only collectors declaring an external ID call this.
  */
 export async function reuseExternalMaterialIdentities<C extends Pick<MaterialInput, "identityKey" | "raw">>(sourceId: string, candidates: C[], db: Db = sql): Promise<C[]> {
-  const externalId = (raw: unknown): string | null => {
-    const value = raw && typeof raw === "object" ? (raw as Record<string, unknown>).externalId : null;
-    return typeof value === "string" && value.length > 0 ? value : typeof value === "number" && Number.isFinite(value) ? String(value) : null;
-  };
   const ids = [...new Set(candidates.map(c => externalId(c.raw)).filter((id): id is string => id !== null))];
   if (ids.length === 0) return candidates;
   const rows = await db<{ external_id: string; identity_key: string }[]>`
@@ -223,10 +245,14 @@ export async function reuseExternalMaterialIdentities<C extends Pick<MaterialInp
  * stored content really changes. Concurrent reports of the same material are serialised on the row,
  * so every change gets its own revision number. Returns whether processing is needed.
  */
-export function upsertMaterial(m: MaterialInput, db?: Db): Promise<MaterialResult>;
-/** A detail read supplies its observed row, or null if none existed. Return null if it lost the race. */
-export function upsertMaterial(m: MaterialInput, db: Tx, expected: MaterialVersion | null | undefined): Promise<MaterialResult | null>;
-export async function upsertMaterial(m: MaterialInput, db: Db = sql, expected?: MaterialVersion | null): Promise<MaterialResult | null> {
+export async function upsertMaterial(m: MaterialInput, db: Db = sql): Promise<MaterialResult> {
+  const result = await tryUpsertMaterial(m, db);
+  if (!result) throw new Conflict("文章已删除，无法重新收录。");
+  return result;
+}
+
+/** A collector skips a deleted identity or a detail read that lost its revision race. */
+export async function tryUpsertMaterial(m: MaterialInput, db: Db, expected?: MaterialVersion | null): Promise<MaterialResult | null> {
   const run = async (tx: Db) => {
     const html=m.bodyHtml??(m.bodyText&&(!m.bodyStatus||m.bodyStatus==="ok")?textToHtml(m.bodyText):null);
     const technical=html?normalizeTechnicalMarkup(html,m.url):null;
@@ -244,8 +270,8 @@ export async function upsertMaterial(m: MaterialInput, db: Db = sql, expected?: 
 }
 
 async function lockMaterial(db: Db, identityKey: string) {
-    const [existing] = await db<{ id: string; source_id: string; revision: number; content_hash: string | null; backfill: boolean; published_at: Date | null; publication_time: string | null; title: string;author:string|null; body_text: string | null; excerpt: string | null; participation_mode: string }[]>`
-    SELECT a.id, a.source_id, a.revision, a.content_hash, a.backfill, a.published_at, a.publication_time, a.title,a.author, a.body_text, a.excerpt, s.participation_mode
+    const [existing] = await db<{ id: string; deleted_at: Date|null; source_id: string; revision: number; content_hash: string | null; backfill: boolean; published_at: Date | null; publication_time: string | null; title: string;author:string|null; body_text: string | null; excerpt: string | null; participation_mode: string }[]>`
+    SELECT a.id, a.deleted_at, a.source_id, a.revision, a.content_hash, a.backfill, a.published_at, a.publication_time, a.title,a.author, a.body_text, a.excerpt, s.participation_mode
     FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.identity_key = ${identityKey} FOR UPDATE OF a`;
   return existing;
 }
@@ -266,6 +292,9 @@ async function upsertIn(db: Db, m: MaterialInput, expected?: MaterialVersion | n
   let existing = await lockMaterial(db, identityKey);
   if (expected && (!existing || existing.id !== expected.id || existing.revision !== expected.revision)) return null;
   if (!existing) {
+    // A purge that held this identity's row lock committed its exclusion before the row disappeared.
+    const keys = exclusionKeys(m.sourceId, identityKey, m.raw);
+    if ((await db`SELECT 1 FROM article_exclusions WHERE fingerprint IN ${db(keys)} LIMIT 1`).length) return null;
     const newId = m.id ?? newArticleId();
     const hash = contentHash({ title, bodyText: m.bodyText, excerpt: m.excerpt });
     const [inserted] = await db<{ id: string }[]>`
@@ -289,7 +318,7 @@ async function upsertIn(db: Db, m: MaterialInput, expected?: MaterialVersion | n
     existing = await lockMaterial(db, identityKey);
   }
   // This also covers a concurrent first insert that won ON CONFLICT above.
-  if (expected === null) return null;
+  if (!existing || existing.deleted_at || expected === null) return null;
   await db`INSERT INTO article_discoveries (article_id, source_id, via, discovered_at)
            VALUES (${existing!.id}, ${m.sourceId}, ${m.via}, ${discoveredAt}) ON CONFLICT DO NOTHING`;
   const unchanged: MaterialResult = { articleId: existing!.id, created: false, revised: false, backfill: existing!.backfill };

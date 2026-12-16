@@ -8,6 +8,13 @@ export interface ReaderState {
   version: number;
 }
 export interface ReadArticles {read:string[]}
+export interface DeletionPreview {
+  title:string;source:string;hasNote:boolean;annotations:number;selectionNotes:number;starred:boolean;pins:number;version:string;
+}
+export interface TrashedArticle {
+  id:string;title:string;source:string;deletedAt:string;expiresAt:string;
+}
+export interface ArticleTrash {items:TrashedArticle[]}
 export interface ReaderNote {
   articleId: string;
   text: string;

@@ -10,8 +10,8 @@ export async function readNote(articleId: string,db:Db=sql): Promise<ReaderNote>
 }
 export async function writeNote(articleId: string,input: unknown,actor: string): Promise<ReaderNote> {
   const patch = z.object({expectedVersion:z.number().int().nonnegative(),text:z.string().max(20000)}).strict().parse(input);
-  await requireArticle(articleId);
   return sql.begin(async tx=>{
+    await requireArticle(articleId,tx);
     const rows = patch.expectedVersion===0
       ? await tx`INSERT INTO reader_notes (article_id,text) VALUES (${articleId},${patch.text}) ON CONFLICT DO NOTHING RETURNING *`
       : await tx`UPDATE reader_notes SET text=${patch.text},version=version+1,updated_at=now()

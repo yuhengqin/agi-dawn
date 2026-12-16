@@ -48,6 +48,7 @@ for(const path of ["/hot","/daily","/agent","/feed.xml","/api/v1/items","/api/mc
   catch(error){console.log(`✗ retired ${path} ${String(error)}`);failed++;}
 }
 for(const path of ["/api/admin/reader/library","/api/admin/reader/articles/unknown","/api/admin/reader/snapshots/unknown",
+  "/api/admin/reader/trash","/api/admin/reader/articles/unknown/deletion",
   "/api/admin/reader/research","/api/admin/reader/questions","/api/admin/reader/questions/unknown/progress","/api/admin/reader/read-status?ids=example"]) {
   const res=await fetch(base+path,{redirect:"manual",signal:AbortSignal.timeout(30_000)});const ok=res.status===401&&res.headers.get('cache-control')?.includes('no-store');console.log(`${ok?"✓":"✗"} private ${path} ${res.status}`);if(!ok)failed++;
 }

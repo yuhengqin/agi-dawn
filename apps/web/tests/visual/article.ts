@@ -89,7 +89,10 @@ export async function openArticle(page: Page, origin: string, reader: "guest" | 
   await visit(page, `${origin}/items/${id}`);
   await expect(page.getByRole("heading", { level: 1, name: article.title })).toBeVisible();
   await expect(page.getByRole("button", { name: "点赞", exact: true })).toBeEnabled();
-  if (reader === "owner") await expect(page.getByRole("button", { name: /查看选区笔记/ })).toBeVisible();
+  if (reader === "owner") {
+    await expect(page.getByRole("button", { name: /查看选区笔记/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: "删除文章", exact: true })).toBeVisible();
+  }
   const body = page.getByRole("region", { name: "文章正文" });
   await expect(body.locator("pre code span").first()).toBeVisible();
   await page.evaluate(() => document.fonts.ready);

@@ -90,8 +90,8 @@ async function contentProcessing(now: number, open: AlertState): Promise<Finding
   const waitingAfter = new Date(detectedAt - 2 * 86400_000);
   const waitingBefore = new Date(incident ? Math.max(overdueBefore, detectedAt) : overdueBefore);
   const failedAfter = new Date(detectedAt - 3 * 3600_000);
-  const unfinished = sql`(processing_state = 'new' AND discovered_at > ${waitingAfter} AND discovered_at < ${waitingBefore})
-    OR (processing_state = 'failed' AND discovered_at > ${failedAfter})`;
+  const unfinished = sql`deleted_at IS NULL AND ((processing_state = 'new' AND discovered_at > ${waitingAfter} AND discovered_at < ${waitingBefore})
+    OR (processing_state = 'failed' AND discovered_at > ${failedAfter}))`;
   const [p] = await sql<{ waiting: number; failed: number; oldest: Date | null }[]>`
     SELECT count(*) FILTER (WHERE processing_state = 'new')::int AS waiting,
            count(*) FILTER (WHERE processing_state = 'failed')::int AS failed,

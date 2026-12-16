@@ -3,6 +3,7 @@ import type { FastifyRequest } from "fastify";
 import { defineServerModule } from "@agidawn/backend/modules";
 import { patchState, saveBulkState, readArticles,readLibrary, readState, requireArticle } from "./state.ts";
 import { readNote, writeNote } from "./notes.ts";
+import { deletionPreview, listTrash, moveToTrash, restoreArticle, purgeTrash } from "./trash.ts";
 import { createAnnotation, deleteAnnotation, listAnnotations, updateAnnotation } from "./annotations.ts";
 import { archiveQueue, captureSnapshot } from "./archive/capture.ts";
 import { archiveRoutes, privateSnapshot } from "./archive/routes.ts";
@@ -44,6 +45,7 @@ export default defineServerModule({
   publicationMetadata,
   publicationSearch,
   schedules: [
+    { name: "reader.trash", cron: "* * * * *", missed: "once", run: purgeTrash },
     { name: "reader.research", cron: "* * * * *", run: indexResearch },
     {
       name: "reader.translate",
@@ -86,6 +88,11 @@ export default defineServerModule({
     archiveRoutes(app, {...context, adminHandler});
     const id = (req: { params: unknown }) => (req.params as { id: string }).id;
     const questions = "/api/admin/reader/questions";
+    const articles = "/api/admin/reader/articles/:id";
+    app.get("/api/admin/reader/trash", adminHandler(async () => listTrash()));
+    app.get(articles + "/deletion", adminHandler(async req => deletionPreview(id(req))));
+    app.delete(articles, adminHandler(async (req, _reply, admin) => moveToTrash(id(req), req.body, admin.name)));
+    app.post(articles + "/restore", adminHandler(async (req, _reply, admin) => restoreArticle(id(req), req.body, admin.name)));
     app.get("/api/admin/reader/read-status",adminHandler(async req=>readArticles(req.query)));
     app.get("/api/admin/reader/research", adminHandler(async req => researchHome(req.query)));
     const localResearch=(run:(input:unknown,signal:AbortSignal)=>Promise<unknown>)=>adminHandler(async (req,reply) => {
@@ -155,7 +162,7 @@ export default defineServerModule({
       ),
     );
     app.get(
-      "/api/admin/reader/articles/:id",
+      articles,
       adminHandler(async (req) => {
         await requireArticle(id(req));
         const [state, note] = await Promise.all([readState(id(req)), readNote(id(req))]);

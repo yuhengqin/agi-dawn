@@ -11,7 +11,7 @@ interface ClassificationRow {id:string;title:string;category:string|null;source_
 async function classificationRow(id:string,db:Db,locked=false){
   const [row]=await db<ClassificationRow[]>`SELECT a.id,a.title,p.category,s.tags AS source_tags,o.fields,coalesce(o.version,0) AS version
     FROM articles a JOIN sources s ON s.id=a.source_id LEFT JOIN publications p ON p.article_id=a.id
-    LEFT JOIN editorial_overrides o ON o.article_id=a.id WHERE a.id=${id} ${locked?sql`FOR UPDATE OF a FOR SHARE OF s`:sql``}`;
+    LEFT JOIN editorial_overrides o ON o.article_id=a.id WHERE a.id=${id} AND a.deleted_at IS NULL ${locked?sql`FOR UPDATE OF a FOR SHARE OF s`:sql``}`;
   if(!row)throw missing();return row;
 }
 const effectiveTags=(row:ClassificationRow):string[]=>Array.isArray(row.fields?.tags)?row.fields.tags:row.source_tags;
@@ -51,7 +51,7 @@ export async function saveBulkClassification(input:unknown,actor:string):Promise
     if(category&&!await categoryExists(category,tx))throw invalid("分类不存在");
     const ids=value.articles.map(a=>a.id).sort();
     // Lock every article in the same order, then read versions after any wait.
-    const locked=await tx`SELECT id FROM articles WHERE id=ANY(${ids}::text[]) ORDER BY id FOR UPDATE`;
+    const locked=await tx`SELECT id FROM articles WHERE deleted_at IS NULL AND id=ANY(${ids}::text[]) ORDER BY id FOR UPDATE`;
     if(locked.length!==ids.length)throw missing();
     await tx`SELECT id FROM sources WHERE id IN (SELECT source_id FROM articles WHERE id=ANY(${ids}::text[])) ORDER BY id FOR SHARE`;
     const removeTags=new Set(value.removeTopicSlugs.flatMap(slug=>find(slug)!.tags));

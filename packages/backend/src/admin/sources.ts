@@ -37,7 +37,7 @@ export async function listSources(f: SourceListFilters): Promise<BeforeJson<Admi
     sql<BeforeJson<AdminSourceRow>[]>`
     SELECT s.id, s.name, s.kind, s.tier, s.participation_mode, s.enabled, s.health, s.fail_count, s.interval_minutes,
            s.last_ok_at, s.last_fetch_at, s.last_error, (s.tier = 'T1') AS first_party, s.next_fetch_at,
-           (SELECT count(*)::int FROM articles a WHERE a.source_id = s.id AND a.discovered_at > now() - interval '7 days') AS items_7d
+           (SELECT count(*)::int FROM articles a WHERE a.source_id = s.id AND a.deleted_at IS NULL AND a.discovered_at > now() - interval '7 days') AS items_7d
     FROM (
       SELECT * FROM sources
       WHERE (${q}::text IS NULL OR name ILIKE ${q} OR id ILIKE ${q} OR config::text ILIKE ${q})
@@ -64,10 +64,10 @@ export async function sourceDetail(id: string): Promise<BeforeJson<AdminSourceDe
     sql<BeforeJson<AdminSourceDetail["runs"][number]>[]>`SELECT id, started_at, finished_at, status, found_count, new_count, error, detail FROM fetch_runs WHERE source_id = ${id} ORDER BY started_at DESC LIMIT 30`,
     sql<BeforeJson<AdminSourceDetail["items"][number]>[]>`
     SELECT a.id, a.title, a.url, a.discovered_at, a.published_at, a.processing_state, p.visibility, p.title AS public_title
-    FROM articles a LEFT JOIN publications p ON p.article_id = a.id WHERE a.source_id = ${id} ORDER BY a.discovered_at DESC LIMIT 30`,
+    FROM articles a LEFT JOIN publications p ON p.article_id = a.id WHERE a.source_id = ${id} AND a.deleted_at IS NULL ORDER BY a.discovered_at DESC LIMIT 30`,
     sql<AdminSourceDetail["stats"][]>`
     SELECT count(*)::int AS total, count(*) FILTER (WHERE a.discovered_at > now() - interval '7 days')::int AS last7d
-    FROM articles a WHERE a.source_id = ${id}`,
+    FROM articles a WHERE a.source_id = ${id} AND a.deleted_at IS NULL`,
     auditHistory(`source:${id}`),
     sql<{ value: Record<string, unknown> }[]>`SELECT value FROM settings WHERE key = ${republishKey(id)}`,
   ]);

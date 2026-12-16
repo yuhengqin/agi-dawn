@@ -30,7 +30,7 @@ export async function storedMaterials(db: Db, articleIds: string[]): Promise<Mat
     SELECT a.id, a.title AS raw_title, a.author, a.url AS raw_url, a.published_at AS raw_published_at,
       a.discovered_at, a.source_id, s.name AS source_name, a.body_revision, a.body_html AS quality_html,
       a.body_quality, a.body_issues
-    FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = ANY(${articleIds}::text[])`;
+    FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = ANY(${articleIds}::text[]) AND a.deleted_at IS NULL`;
   return rows.map(materialFromRow).filter(capture => capture !== null);
 }
 

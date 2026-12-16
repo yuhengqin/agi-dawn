@@ -13,7 +13,7 @@ const MAX_EXTRACT_FAILURES = 3;
 export async function queueProcessing(articleId: string, opts: {refresh?:boolean; db?: Db } = {}): Promise<string | null> {
   if(!opts.db)return sql.begin(tx=>queueProcessing(articleId,{...opts,db:tx}));
   const db = opts.db;
-  if(opts.refresh)await db`UPDATE articles SET body_refresh_requested_at=clock_timestamp(),processing_attempts=0,processing_error=NULL,processing_retry_at=NULL WHERE id=${articleId}`;
+  if(opts.refresh)await db`UPDATE articles SET body_refresh_requested_at=clock_timestamp(),processing_attempts=0,processing_error=NULL,processing_retry_at=NULL WHERE id=${articleId} AND deleted_at IS NULL`;
   await publishArticleTx(db as Tx, articleId);
   return queuePublished(db, articleId);
 }
@@ -21,7 +21,7 @@ export async function queueProcessing(articleId: string, opts: {refresh?:boolean
 /** Use only inside the transaction that already published this material. */
 export async function queuePublished(db: Db, articleId: string): Promise<string | null> {
   const [a] = await db<{ body_status: string; participation_mode: string; kind: string; url: string;body_refresh_requested_at:Date|null;x_post:{tweetId?:string}|null }[]>`
-    SELECT a.body_status,a.body_refresh_requested_at,a.x_post, s.participation_mode, s.kind, a.url FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = ${articleId}`;
+    SELECT a.body_status,a.body_refresh_requested_at,a.x_post, s.participation_mode, s.kind, a.url FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = ${articleId} AND a.deleted_at IS NULL`;
   if (!a) return null;
   if (a.body_status === "ok"&&!a.body_refresh_requested_at || a.participation_mode !== "editorial" || !pageFetchable(a.url, a.kind)&&!a.x_post?.tweetId) {
     await db`UPDATE articles SET processing_state = 'skipped', processing_queued_at = NULL, processing_retry_at = NULL WHERE id = ${articleId}`;
@@ -34,7 +34,7 @@ export async function queuePublished(db: Db, articleId: string): Promise<string 
 
 export async function processArticle(articleId: string): Promise<{ state: string; retryAt?: Date }> {
   const [input] = await sql<{ revision: number; body_status: string; participation_mode: string;refreshToken:string|null }[]>`
-    SELECT a.revision, a.body_status,extract(epoch FROM a.body_refresh_requested_at)::text AS "refreshToken", s.participation_mode FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = ${articleId}`;
+    SELECT a.revision, a.body_status,extract(epoch FROM a.body_refresh_requested_at)::text AS "refreshToken", s.participation_mode FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = ${articleId} AND a.deleted_at IS NULL`;
   if (!input) return { state: "missing" };
   if (input.participation_mode !== "editorial") return { state: "skipped" };
   try {
@@ -42,14 +42,14 @@ export async function processArticle(articleId: string): Promise<{ state: string
     if (state === "unconfirmed") throw new Error("全文暂未取得可靠正文");
     if (state === "skipped") { await queueProcessing(articleId); return { state: "stale" }; }
     await sql`UPDATE articles SET processing_state = 'skipped', processing_attempts = 0, processing_error = NULL,
-      processing_retry_at = NULL, processing_queued_at = NULL,body_refresh_requested_at=NULL WHERE id = ${articleId} AND body_status = 'ok'
+      processing_retry_at = NULL, processing_queued_at = NULL,body_refresh_requested_at=NULL WHERE id = ${articleId} AND deleted_at IS NULL AND body_status = 'ok'
         AND extract(epoch FROM body_refresh_requested_at)::text IS NOT DISTINCT FROM ${input.refreshToken}`;
     await publishArticle(articleId);
     return { state: "ready" };
   } catch (error) {
     if (shutdownSignal.signal.aborted) throw error;
     const message = String(error instanceof Error ? error.message : error).slice(0, 500);
-    const [a] = await sql<{ processing_attempts: number }[]>`SELECT processing_attempts FROM articles WHERE id = ${articleId} AND revision = ${input.revision}`;
+    const [a] = await sql<{ processing_attempts: number }[]>`SELECT processing_attempts FROM articles WHERE id = ${articleId} AND deleted_at IS NULL AND revision = ${input.revision}`;
     if (!a) return { state: "stale" };
     const kind = failureKind(error);
     const waiting = kind === "budget" || kind === "busy" || kind === "unknown";
@@ -58,7 +58,7 @@ export async function processArticle(articleId: string): Promise<{ state: string
     const retryAt = failed ? null : new Date(Date.now() + (error instanceof BudgetExceededError ? error.retryAfterSeconds * 1000 : 600_000));
     await sql`UPDATE articles SET processing_state = ${failed ? "failed" : "new"}, processing_attempts = ${attempts},
       processing_error = ${message}, processing_retry_at = ${retryAt}, processing_queued_at = NULL
-      WHERE id = ${articleId} AND revision = ${input.revision} AND extract(epoch FROM body_refresh_requested_at)::text IS NOT DISTINCT FROM ${input.refreshToken}`;
+      WHERE id = ${articleId} AND deleted_at IS NULL AND revision = ${input.revision} AND extract(epoch FROM body_refresh_requested_at)::text IS NOT DISTINCT FROM ${input.refreshToken}`;
     await publishArticle(articleId);
     return retryAt ? { state: "retrying", retryAt } : { state: "failed" };
   }
@@ -70,7 +70,7 @@ export async function registerExtractionJobs(boss: PgBoss) {
 }
 
 export async function sweepUnprocessed(): Promise<{ enqueued: number }> {
-  const rows = await sql<{ id: string }[]>`SELECT id FROM articles WHERE processing_state = 'new'
+  const rows = await sql<{ id: string }[]>`SELECT id FROM articles WHERE deleted_at IS NULL AND processing_state = 'new'
     AND created_at < now() - interval '3 minutes' AND (processing_retry_at IS NULL OR processing_retry_at <= now())
     AND (processing_queued_at IS NULL OR processing_queued_at < now() - interval '30 minutes')
     ORDER BY discovered_at DESC LIMIT 500`;
@@ -83,7 +83,7 @@ export async function resumeAfterRelease(receipt: { purpose: string; subject: st
   const id = ["body_fallback", "x_article", "collection_detail"].includes(receipt.purpose) ? /^article:([^@:#]+)/.exec(receipt.subject ?? "")?.[1] : undefined;
   if (!id) return false;
   const [a] = await db`UPDATE articles SET processing_state = 'new', processing_attempts = 0, processing_error = NULL,
-    processing_retry_at = NULL WHERE id = ${id} AND processing_state = 'failed' RETURNING id`;
+    processing_retry_at = NULL WHERE id = ${id} AND deleted_at IS NULL AND processing_state = 'failed' RETURNING id`;
   return !!a && !!(await queueProcessing(id, { db }));
 }
 
@@ -96,7 +96,7 @@ function failures(withIds: boolean) {
       (array_agg(id ORDER BY discovered_at DESC, id))[1] AS example,
       encode(sha256(convert_to(jsonb_agg(jsonb_build_array(id,xmin::text) ORDER BY id)::text,'UTF8')), 'hex') AS version
       ${withIds ? sql`, array_agg(id ORDER BY id) AS ids, array_agg(xmin::text ORDER BY id) AS revisions` : sql``}
-    FROM articles WHERE processing_state='failed' AND discovered_at > now() - interval '30 days' AND discovered_at <= now()
+    FROM articles WHERE deleted_at IS NULL AND processing_state='failed' AND discovered_at > now() - interval '30 days' AND discovered_at <= now()
     GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 20`;
 }
 

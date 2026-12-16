@@ -258,7 +258,7 @@ export function pageFetchable(url: string, sourceKind: string): boolean {
 export async function extractArticleBody(articleId: string,options:{force?:boolean;paidFallback?:boolean;expected?:{revision:number;refreshToken:string|null}}={}): Promise<"ok" | "unconfirmed" | "skipped"> {
   const [a] = await sql<{ id: string; url: string; body_status: string; revision: number; refreshToken: string | null; x_post: { tweetId?: string } | null; config: SourceRow["config"] }[]>`
     SELECT a.id, a.url, a.body_status, a.revision, extract(epoch FROM a.body_refresh_requested_at)::text AS "refreshToken", a.x_post, s.config
-    FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = ${articleId}`;
+    FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = ${articleId} AND a.deleted_at IS NULL`;
   if (!a || a.body_status === "ok"&&!options.force) return "skipped";
   if (options.expected && (a.revision !== options.expected.revision || a.refreshToken !== options.expected.refreshToken)) return "skipped";
   if (a.x_post?.tweetId) return extractXArticle(a.id, a.x_post.tweetId, a.revision);
@@ -269,7 +269,7 @@ export async function extractArticleBody(articleId: string,options:{force?:boole
     });
   } catch (error) {
     if (error instanceof DirectExtractionError && await markUnconfirmed(articleId, a.revision, a.refreshToken) === "skipped") return "skipped";
-    if (error instanceof BudgetExceededError && !(await sql`SELECT 1 FROM articles WHERE id=${articleId}
+    if (error instanceof BudgetExceededError && !(await sql`SELECT 1 FROM articles WHERE id=${articleId} AND deleted_at IS NULL
       AND revision=${a.revision} AND extract(epoch FROM body_refresh_requested_at)::text IS NOT DISTINCT FROM ${a.refreshToken}`).length) return "skipped";
     throw error;
   }
@@ -280,7 +280,7 @@ export async function extractArticleBody(articleId: string,options:{force?:boole
   return sql.begin(async (tx) => {
     const [row] = await tx<{ title: string; excerpt: string | null; content_hash: string | null; media: MediaItem[] }[]>`
       SELECT title, excerpt, content_hash, media FROM articles
-      WHERE id = ${articleId} AND revision = ${a.revision} AND extract(epoch FROM body_refresh_requested_at)::text IS NOT DISTINCT FROM ${a.refreshToken}
+      WHERE id = ${articleId} AND deleted_at IS NULL AND revision = ${a.revision} AND extract(epoch FROM body_refresh_requested_at)::text IS NOT DISTINCT FROM ${a.refreshToken}
         AND (body_status <> 'ok' OR ${options.force??false}) FOR UPDATE`;
     if (!row) return "skipped";
     if(got.author)await tx`UPDATE articles SET author=coalesce(author,${got.author}) WHERE id=${articleId}`;
@@ -313,7 +313,7 @@ export async function extractArticleBody(articleId: string,options:{force?:boole
 
 async function markUnconfirmed(articleId: string, revision: number, refreshToken?: string | null): Promise<"unconfirmed" | "skipped"> {
   const rows = await sql`UPDATE articles SET body_status = CASE WHEN body_status='ok' THEN 'ok' ELSE 'unconfirmed' END, updated_at = now()
-    WHERE id = ${articleId} AND revision = ${revision} AND (${refreshToken === undefined} OR extract(epoch FROM body_refresh_requested_at)::text IS NOT DISTINCT FROM ${refreshToken ?? null}) RETURNING id`;
+    WHERE id = ${articleId} AND deleted_at IS NULL AND revision = ${revision} AND (${refreshToken === undefined} OR extract(epoch FROM body_refresh_requested_at)::text IS NOT DISTINCT FROM ${refreshToken ?? null}) RETURNING id`;
   return rows.length ? "unconfirmed" : "skipped";
 }
 
@@ -332,7 +332,7 @@ async function extractXArticle(articleId: string, tweetId: string, revision: num
   return sql.begin(async (tx) => {
     const [row] = await tx<{ title: string; excerpt: string | null; body_text: string | null;media:MediaItem[]; x_post: { text?: string } | null; x_article: { title?: string | null; text?: string } | null }[]>`
       SELECT title, excerpt, body_text,media, x_post, x_article FROM articles
-      WHERE id = ${articleId} AND revision = ${revision} AND body_status <> 'ok' FOR UPDATE`;
+      WHERE id = ${articleId} AND deleted_at IS NULL AND revision = ${revision} AND body_status <> 'ok' FOR UPDATE`;
     if (!row) return "skipped";
     const block = (a: { title?: string | null; text?: string } | null) => (a ? [a.title ? `# ${a.title}` : "", a.text ?? ""].filter(Boolean).join("\n\n") : "");
     // The post's own text, without an article appended by an earlier extraction (an admin re-run

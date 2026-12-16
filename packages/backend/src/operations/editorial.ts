@@ -7,7 +7,7 @@ import {categoryExists} from "../publication/categories.ts";
 const reason=z.string().trim().min(1).max(2000);
 const version=z.number().int().nonnegative();
 async function overrideRow(id:string,tx:Tx){
-  if(!(await tx`SELECT 1 FROM articles WHERE id=${id} FOR UPDATE`).length)throw Object.assign(new Error("内容不存在"),{statusCode:404});
+  if(!(await tx`SELECT 1 FROM articles WHERE id=${id} AND deleted_at IS NULL FOR UPDATE`).length)throw Object.assign(new Error("内容不存在"),{statusCode:404});
   const [row]=await tx`SELECT fields,visibility,version FROM editorial_overrides WHERE article_id=${id}`;
   return row??{fields:{},visibility:null,version:0};
 }
@@ -43,7 +43,7 @@ export async function overrideFieldsTx(tx:Tx,id:string,input:{fields:unknown;cle
 export async function setSeoIndexed(id:string,input:{indexed:boolean;reason:string},actor:string){
   z.object({indexed:z.boolean(),reason}).strict().parse(input);
   return sql.begin(async tx=>{
-    if (!(await tx`SELECT 1 FROM articles WHERE id=${id} FOR UPDATE`).length) return null;
+    if (!(await tx`SELECT 1 FROM articles WHERE id=${id} AND deleted_at IS NULL FOR UPDATE`).length) return null;
     const [before]=await tx`SELECT indexable FROM publications WHERE article_id=${id} FOR UPDATE`;if(!before)return null;
     const result=await setSeoDecision(tx,id,input.indexed);
     await audit(actor,"content.seo","content:"+id,input.reason,{indexed:before.indexable},{indexed:input.indexed},{db:tx});return result;

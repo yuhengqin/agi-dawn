@@ -13,7 +13,7 @@ async function leads(tx:Tx,id:string,seen:boolean){
   const items=await tx<{key:string;part:number;total:number}[]>`
     SELECT 'archive:'||i.snapshot_id AS key,i.passage AS part,count(*) OVER() AS total
     FROM reader_question_inbox i JOIN reader_snapshots r ON r.id=i.snapshot_id
-    WHERE i.question_id=${id} AND (i.seen_at IS NOT NULL)=${seen}
+    JOIN articles a ON a.id=r.article_id WHERE a.deleted_at IS NULL AND i.question_id=${id} AND (i.seen_at IS NOT NULL)=${seen}
     ORDER BY i.seen_at DESC,r.created_at DESC,i.snapshot_id LIMIT ${windowSize}`;
   return {items,more:(items[0]?.total??0)-items.length};
 }

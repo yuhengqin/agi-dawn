@@ -42,7 +42,7 @@ export async function translatePending(started=Date.now(),durationMs=240_000){
   let done=0;
   const checks:Array<{articleId:string;revision:number;total:number;items:{segment:number;kind:Finding['kind']}[]}>=[];
   const rows=await sql`SELECT t.article_id,t.body_revision,t.source_html,a.language FROM reader_translations t
-    JOIN articles a ON a.id=t.article_id WHERE t.status='pending' AND t.source_html IS NOT NULL
+    JOIN articles a ON a.id=t.article_id WHERE a.deleted_at IS NULL AND t.status='pending' AND t.source_html IS NOT NULL
     AND a.body_revision=t.body_revision AND a.body_html=t.source_html ORDER BY t.updated_at,t.article_id`;
   for(const row of rows){
     if(done>=30||Date.now()-started>durationMs||shutdownSignal.signal.aborted)break;

@@ -41,6 +41,7 @@ export default function Item(){const item=useLoaderData<typeof loader>();return 
 function ItemReading({item}:{item:ReaderItemDetail&{bodyKey:string|null}}){const [focus,setFocus]=useState(false),[outlineCollapsed,setOutlineCollapsed]=useState(false);
   const [expanded,setExpanded]=useState<Record<string,boolean>>({});
   const [actionHost,setActionHost]=useState<HTMLDivElement|null>(null);
+  const [headerActions,setHeaderActions]=useState<HTMLSpanElement|null>(null);
   const [read,setRead]=useState<string[]|null>();
   const location=useLocation(),navigate=useNavigate();
   const [clientReady,setClientReady]=useState(isHydrated);
@@ -87,6 +88,7 @@ function ItemReading({item}:{item:ReaderItemDetail&{bodyKey:string|null}}){const
           }}><IconArrowLeft size={15}/><span>返回列表</span></Link>
           {categoryName&&<span className="article-category-badge">{categoryName}</span>}
           {item.topics.length>0&&<nav aria-label="所属主题" className="article-topics">{item.topics.map(topic=><Link key={topic.slug} data-search-content to={`/?${new URLSearchParams({topic:topic.slug})}`}>{topic.name}</Link>)}</nav>}
+          <span ref={setHeaderActions} className="contents"/>
         </div>
         <h1 tabIndex={-1} className="article-title" data-search-content>{metadata?.title??item.title}</h1>
         <div className="article-meta"><div className="article-byline">
@@ -118,7 +120,7 @@ function ItemReading({item}:{item:ReaderItemDetail&{bodyKey:string|null}}){const
         {item.topics.length>0&&<nav aria-label="文末主题" className="article-topics">{item.topics.map(topic=><Link key={topic.slug} to={`/?${new URLSearchParams({topic:topic.slug})}`}>{topic.name}</Link>)}</nav>}
         <ArticleConnections item={item} listReturn={listReturn} read={read}/>
       </footer>}
-      {webModules().map(module=>module.articleTools?<module.articleTools key={module.name} articleId={item.id}
+      {webModules().map(module=>module.articleTools?<module.articleTools key={module.name} articleId={item.id} headerActions={headerActions}
         recommendations={{ids:item.related.map(row=>row.id).join(','),update:setRead}} passages={item.bodyKey?{
         body:reading.body,actionHost,bodyKey:item.bodyKey,title:metadata?.title??item.title,credit:[item.author,item.source.name].filter(Boolean).join(' · '),
       }:undefined}/>:null)}

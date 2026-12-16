@@ -11,7 +11,7 @@ import {markdownText} from './markdown.ts';
 async function readNoteFile(articleId:string,db:Db){
     const [article]=await db`SELECT a.id,coalesce(p.title,o.fields->>'title',a.title) AS title,coalesce(p.category,o.fields->>'category') AS category,a.url,a.author,a.published_at,a.discovered_at,s.name AS source
       FROM articles a JOIN sources s ON s.id=a.source_id LEFT JOIN publications p ON p.article_id=a.id
-      LEFT JOIN editorial_overrides o ON o.article_id=a.id WHERE a.id=${articleId}`;
+      LEFT JOIN editorial_overrides o ON o.article_id=a.id WHERE a.id=${articleId} AND a.deleted_at IS NULL`;
     if(!article)throw missing();
     const classification=await readArticleClassification(articleId,db),categories=await listCategories(db),catalog=await listTopics(db);
     const state=await readState(articleId,db),note=await readNote(articleId,db);

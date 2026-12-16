@@ -27,6 +27,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 }
 export default function ArticlePage() {
   const [classificationDirty, setClassificationDirty] = useState(false);
+  const [headerActions,setHeaderActions]=useState<HTMLSpanElement|null>(null);
   const back = libraryReturn(useLocation().state);
   const data = useLoaderData<typeof loader>(),
     [params] = useSearchParams(),
@@ -46,6 +47,7 @@ export default function ArticlePage() {
         </a>
         <a className="text-accent" href="#classification">分类与主题</a>
         <Link className="text-accent" to={'/admin/reader/research?article='+encodeURIComponent(data.article.id)}>查找关联文章</Link>
+        <span ref={setHeaderActions} className="contents"/>
       </div>
       <ResearchSource articleId={data.article.id}/>
       {data.currentSnapshot ? (
@@ -63,6 +65,7 @@ export default function ArticlePage() {
         <OwnerTools
           key={data.article.id}
           initial={{ state: data.state, note: data.note }}
+          headerActions={headerActions}
           classificationDirty={classificationDirty}
           articleId={data.article.id}
           libraryReturnSearch={from}

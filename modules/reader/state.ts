@@ -14,8 +14,9 @@ import type {LibraryMatch} from "./contracts.ts";
 import {isValidDate,beijingMidnight} from "@agidawn/contracts/time";
 
 export const missing = () => Object.assign(new Error("article not found"), { statusCode: 404 });
-export async function requireArticle(id: string) {
-  if (!(await sql`SELECT 1 FROM articles WHERE id = ${id}`).length) throw missing();
+export async function requireArticle(id: string, tx?: Db) {
+  const db = tx ?? sql;
+  if (!(await db`SELECT 1 FROM articles WHERE id = ${id} AND deleted_at IS NULL ${tx ? sql`FOR SHARE` : sql``}`).length) throw missing();
 }
 
 export async function readState(articleId: string, db:Db=sql): Promise<ReaderState> {
@@ -37,7 +38,7 @@ const patchSchema = z.object({ expectedVersion: z.number().int().nonnegative(), 
 
 async function lockStateArticles(db:Db,ids:string[]) {
   // A state row may not exist yet; single and bulk writes lock its article instead.
-  const rows=await db`SELECT id FROM articles WHERE id=ANY(${ids}::text[]) ORDER BY id FOR UPDATE`;
+  const rows=await db`SELECT id FROM articles WHERE deleted_at IS NULL AND id=ANY(${ids}::text[]) ORDER BY id FOR UPDATE`;
   if(rows.length!==ids.length)throw missing();
 }
 
@@ -139,7 +140,7 @@ export async function readLibrary(input: unknown):Promise<ReaderLibrary> {
     LEFT JOIN LATERAL (SELECT count(*)::integer AS count,CASE WHEN count(*)>0 THEN (${latestMarkSave}) END AS updated_at
       FROM reader_annotations m WHERE m.article_id=a.id) marks ON true`;
   const conditions=sql`
-    WHERE true
+    WHERE a.deleted_at IS NULL
       ${q.starred ? sql`AND coalesce(r.starred,false)=${q.starred==="true"}` : sql``}
       ${q.status ? sql`AND coalesce(r.status,'to-read')=${q.status}` : sql``}
       ${noteFilter}

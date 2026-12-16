@@ -3,7 +3,8 @@ import path from "node:path";
 import {randomUUID} from "node:crypto";
 import sharp from "sharp";
 import * as cheerio from "cheerio";
-import {sql} from "@agidawn/backend/db";
+import {sql,type Tx} from "@agidawn/backend/db";
+import {backupFilesLock} from "@agidawn/backend/operations/backup";
 import {config} from "@agidawn/backend/config";
 import {guardedFetch,requireOk} from "@agidawn/backend/lib/http-fetch";
 import {sha256} from "@agidawn/backend/lib/ids";
@@ -53,16 +54,38 @@ async function download(url:string) {
   return {bytes,...type};
 }
 
-async function storeBytes(bytes:Buffer,ext:string) {
+async function storeBytes(tx:Tx,{bytes,ext,mime}:{bytes:Buffer;ext:string;mime:string}) {
   const hash=sha256(bytes),relative=`${hash}.${ext}`,file=assetFile(relative);
+  // Lock before touching the file. A concurrent cleanup either keeps this reference or
+  // finishes unlinking before we check the file and recreate it.
+  await tx`INSERT INTO reader_assets (hash,mime,bytes,path) VALUES (${hash},${mime},${bytes.length},${relative})
+    ON CONFLICT (hash) DO UPDATE SET pending_removal=false`;
   await mkdir(assetRoot(),{recursive:true});
   const temp=path.join(assetRoot(),`.tmp-${randomUUID()}`);
   try {
     const exists=await stat(file).catch((e:NodeJS.ErrnoException)=>{if(e.code==="ENOENT")return null;throw e;});
     if(exists) {if(sha256(await readFile(file))!==hash) throw new Error("existing archive image is corrupt");}
     else {await writeFile(temp,bytes,{flag:"wx"});if(sha256(await readFile(temp))!==hash)throw new Error("image write checksum mismatch");await rename(temp,file);}
-    return {hash,path:relative};
+    return hash;
   } finally {await rm(temp,{force:true});}
+}
+
+export async function removeUnusedAssets() {
+  return sql.begin(async tx=>{
+    if(!(await tx`SELECT pg_try_advisory_xact_lock(${backupFilesLock}) AS available`)[0]!.available)return 0;
+    const pending=await tx`SELECT hash FROM reader_assets WHERE pending_removal ORDER BY hash LIMIT 200 FOR UPDATE SKIP LOCKED`;
+    if(!pending.length)return 0;
+    const hashes=pending.map(row=>row.hash);
+    const unused=await tx`DELETE FROM reader_assets a WHERE a.hash=ANY(${hashes}::text[])
+      AND NOT EXISTS(SELECT 1 FROM reader_snapshot_assets sa WHERE sa.asset_hash=a.hash)
+      RETURNING hash,path`;
+    for(const row of unused){
+      if(!row.path.startsWith(row.hash+"."))throw new Error("archive asset hash and path differ");
+      await rm(assetFile(row.path),{force:true});
+    }
+    await tx`UPDATE reader_assets SET pending_removal=false WHERE hash=ANY(${hashes}::text[])`;
+    return unused.length;
+  });
 }
 
 export async function archiveSnapshot(snapshotId:string):Promise<void> {
@@ -82,12 +105,11 @@ export async function archiveSnapshot(snapshotId:string):Promise<void> {
       await sql.begin(async tx=>{
         await tx`SELECT 1 FROM reader_snapshots WHERE id=${snapshotId} FOR UPDATE`;
         const [current]=await tx`SELECT status FROM reader_snapshot_assets WHERE snapshot_id=${snapshotId} AND asset_key=${row.asset_key}`;
-        if(current?.status==="ready")return;
+        if(!current||current.status==="ready")return;
         const [total]=await tx`SELECT coalesce(sum(a.bytes),0)::bigint AS bytes FROM reader_snapshot_assets sa JOIN reader_assets a ON a.hash=sa.asset_hash WHERE sa.snapshot_id=${snapshotId} AND sa.status='ready'`;
         if(Number(total!.bytes)+image.bytes.length>limits.maxSnapshotBytes) throw new Error("article exceeds total image size limit");
-        const file=await storeBytes(image.bytes,image.ext);
-        await tx`INSERT INTO reader_assets (hash,mime,bytes,path) VALUES (${file.hash},${image.mime},${image.bytes.length},${file.path}) ON CONFLICT DO NOTHING`;
-        await tx`UPDATE reader_snapshot_assets SET status='ready',asset_hash=${file.hash},error=NULL WHERE snapshot_id=${snapshotId} AND asset_key=${row.asset_key} AND status<>'ready'`;
+        const hash=await storeBytes(tx,image);
+        await tx`UPDATE reader_snapshot_assets SET status='ready',asset_hash=${hash},error=NULL WHERE snapshot_id=${snapshotId} AND asset_key=${row.asset_key} AND status<>'ready'`;
       });
     } catch(error) {
       await sql`UPDATE reader_snapshot_assets SET status='failed',error=${String(error instanceof Error?error.message:error).slice(0,300)}

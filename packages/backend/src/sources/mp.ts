@@ -1,7 +1,7 @@
 // WeChat official accounts. Dajiala (极致了, a paid service) supplies each account's latest posts and
 // article bodies; every enabled account is checked once per source interval.
 import { sql } from "../db.ts";
-import { upsertMaterial } from "../content/materials.ts";
+import { excludedEntries, tryUpsertMaterial } from "../content/materials.ts";
 import { enqueue, QUEUES } from "../jobs/queue.ts";
 import { claimSources, currentRun, storeCurrent } from "./runs.ts";
 import { queuePublished } from "../jobs/content.ts";
@@ -47,6 +47,10 @@ export async function checkMpAccount(sourceId: string, reason: "schedule" | "man
     const window = `${reason === "schedule" ? "s" : "m"}:${Math.floor(Date.now() / 600_000)}`;
     const history = await mpHistory(ghid, { subject: sourceId, window });
     const posts = [...history.posts].sort((a, b) => b.post_time - a.post_time);
+    const excluded = await excludedEntries(sourceId, posts.flatMap(p => {
+      const identityKey = p.url && identityKeyForUrl(p.url);
+      return identityKey ? [{identityKey}] : [];
+    }));
     let fetched = 0;
     for (const p of posts) {
       if (!p.url || !p.title || fetched >= MAX_NEW_PER_CHECK) continue;
@@ -55,6 +59,7 @@ export async function checkMpAccount(sourceId: string, reason: "schedule" | "man
       // Same identity rule as every entrance: the long link without tracking parameters. A known post is
       // skipped, unless its body failed for a passing reason: then it is tried again a few times.
       const key = identityKeyForUrl(p.url);
+      if (key && excluded.has(key)) continue;
       const [known] = key
         ? await sql<{ id: string; receipt_identity: string; body_status: string; discovered_at: Date; retry: { attempts: number } | null }[]>`
             SELECT id, body_status, discovered_at, raw->'dajiala'->'bodyRetry' AS retry,
@@ -71,7 +76,7 @@ export async function checkMpAccount(sourceId: string, reason: "schedule" | "man
       if (known && !body?.content) {
         const retry = passing ? sql`jsonb_set(raw, '{dajiala,bodyRetry}', ${sql.json({ attempts: known.retry!.attempts + 1, error: passing })})` : sql`raw #- '{dajiala,bodyRetry}'`;
         if (!await storeCurrent(run, async tx => {
-          await tx`UPDATE articles SET raw = ${retry} WHERE id = ${known.id} AND body_status='none'`;
+          await tx`UPDATE articles SET raw = ${retry} WHERE id = ${known.id} AND deleted_at IS NULL AND body_status='none'`;
         })) return skipped;
         continue;
       }
@@ -79,7 +84,7 @@ export async function checkMpAccount(sourceId: string, reason: "schedule" | "man
       const html = body?.content ? sanitizeBody(body.content, p.url) : null;
       const text = body?.content ? stripTags(body.content) : null;
       if (!await storeCurrent(run, async tx => {
-        const res = await upsertMaterial({
+        const res = await tryUpsertMaterial({
           sourceId,
           url: p.url,
           title: p.title,
@@ -99,6 +104,7 @@ export async function checkMpAccount(sourceId: string, reason: "schedule" | "man
             },
           },
         }, tx);
+        if (!res) return;
         // A body fetched again arrives as a new revision (analysed again); stop retrying it.
         if (known) await tx`UPDATE articles SET raw = raw #- '{dajiala,bodyRetry}' WHERE id = ${known.id}`;
         if (res.created) created += 1;

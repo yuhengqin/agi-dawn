@@ -4,7 +4,7 @@ import {createHash} from "node:crypto";
 import {sql,type Db} from "@agidawn/backend/db";
 import {config} from "@agidawn/backend/config";
 import {assetFile} from "./assets.ts";
-/** No physical GC: every ready reference, including history, must survive a paired restore. */
+/** Every ready reference, including history and recoverable articles, must survive a paired restore. */
 export async function verifyReaderArchive(dataDir=config.dataDir,db:Db=sql) {
   const rows=await db`SELECT DISTINCT a.* FROM reader_assets a JOIN reader_snapshot_assets sa ON sa.asset_hash=a.hash WHERE sa.status='ready'`;
   let bytes=0;

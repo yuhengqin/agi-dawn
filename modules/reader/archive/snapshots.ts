@@ -13,7 +13,7 @@ function snapshotFromRow(r:SnapshotRow):ArchiveSnapshot {
     createdAt:r.created_at.toISOString(),completedAt:r.completed_at?.toISOString()??null};
 }
 export async function readSnapshot(id:string,db:Db=sql):Promise<ArchiveSnapshot|null> {
-  const [row]=await db<SnapshotRow[]>`SELECT * FROM reader_snapshots WHERE id=${id}`;
+  const [row]=await db<SnapshotRow[]>`SELECT r.* FROM reader_snapshots r JOIN articles a ON a.id=r.article_id WHERE r.id=${id} AND a.deleted_at IS NULL`;
   return row ? snapshotFromRow(row) : null;
 }
 
@@ -34,7 +34,7 @@ export async function currentArchiveSummary(tx:Tx){
   const counts={complete:0,partial:0,pending:0,unmatched:0,failedImages:0,pendingImages:0};
   const missing:string[]=[];
   const articles=await tx<{id:string}[]>`SELECT id FROM articles
-    WHERE body_html IS NOT NULL AND body_revision IS NOT NULL ORDER BY id`;
+    WHERE deleted_at IS NULL AND body_html IS NOT NULL AND body_revision IS NOT NULL ORDER BY id`;
   for(let start=0;start<articles.length;start+=128){
     const ids=articles.slice(start,start+128).map(a=>a.id);
     const materials=await storedMaterials(tx,ids);

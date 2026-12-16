@@ -65,7 +65,7 @@ export function readDocuments<T extends Options>(db:Db,options:T){
     FROM (${documents}) d JOIN articles a ON a.id=d.article_id JOIN sources s ON s.id=a.source_id
     LEFT JOIN publications p ON p.article_id=d.article_id
     LEFT JOIN reader_research_index i ON i.document_key=d.document_key AND i.fingerprint=${stamp}
-    WHERE true ${keys?sql`AND d.document_key=ANY(${keys}::text[])`:sql``}
+    WHERE a.deleted_at IS NULL ${keys?sql`AND d.document_key=ANY(${keys}::text[])`:sql``}
     ${scope?sql`AND (d.snapshot IS NULL OR d.revision=a.body_revision)`:sql``}
     ${scope==='notes'?sql`AND ${personal}`:scope==='articles'?sql`AND NOT (${personal})`:sql``}
     ${pending?sql`AND (i.document_key IS NULL ${pending==='model'?sql`OR i.vectors IS NULL`:sql``})

@@ -10,6 +10,7 @@ const fields=z.object({name,definition}).strict();
 export async function listManagedTopics(db:Db=sql,slug?:string):Promise<ManagedTopic[]>{
   return db<ManagedTopic[]>`SELECT t.slug,t.name,t.definition,t.version,count(p.article_id)::int AS "articleCount"
     FROM article_topics t LEFT JOIN publications p ON p.tags && t.tags
+      AND NOT EXISTS(SELECT 1 FROM articles a WHERE a.id=p.article_id AND a.deleted_at IS NOT NULL)
     WHERE (${slug??null}::text IS NULL OR t.slug=${slug??null})
     GROUP BY t.slug ORDER BY t.position,t.created_at,t.slug`;
 }

@@ -6,7 +6,7 @@ import {cleanSummary,metadataAddsMarkup,plainMetadata} from '@agidawn/backend/co
 import {shutdownSignal} from '@agidawn/backend/lib/shutdown';
 import {completeReceipt,rejectReceivedResponse,ModelOutputError,ReceiptUnknownError,failureKind} from '@agidawn/backend/providers/receipts';
 import type {ReaderMetadataTranslation} from '@agidawn/contracts/site';
-import {requestTranslation} from './model.ts';
+import {requestTranslation,StaleTranslation} from './model.ts';
 import {inspectTranslation,type Finding} from './facts.ts';
 
 type MetadataInput={id:string;title:string;summary:string|null};
@@ -72,6 +72,7 @@ export async function translateMetadataPending(started=Date.now(),durationMs=240
       processed++;
       done++;
     }catch(error){
+      if(error instanceof StaleTranslation)continue;
       const kind=failureKind(error);
       if(shutdownSignal.signal.aborted||['off','budget','outage'].includes(kind))break;
       if(kind==='busy'||kind==='unknown'){

@@ -5,6 +5,82 @@ import {fakeApi,itemDetail,startWebServer,visit,type WebServer} from "./web-serv
 import type {DataRouter} from "react-router";
 import type {SavedReaderView,ReaderPosition} from "../../../modules/reader/contracts.ts";
 
+test("only the owner can confirm article deletion, review a conflict and restore from the trash",async()=>{
+  const browser=await chromium.launch();
+  const id="trash-flow",base="/api/admin/reader/articles/"+id,trash="/api/admin/reader/trash";
+  const title="课程限时优惠",source="Fixture";
+  const deletedAt="2026-12-01T18:30:00.000Z",expiresAt="2026-12-08T18:30:00.000Z";
+  let trashed=false,attempts=0,previews=0,signedIn=false;
+  const web=await startWebServer(fakeApi(async(url,res,req)=>{
+    if(url.pathname==="/api/site/items/"+id&&!trashed)return itemDetail({id,title,bodyHtml:null});
+    if(url.pathname==="/api/auth/session")return {authenticated:signedIn};
+    if(!url.pathname.startsWith("/api/admin/"))return;
+    if(!signedIn){res.statusCode=401;return {};}
+    if(url.pathname==="/api/admin/me")return {name:"Owner",csrf:"fixture"};
+    if(url.pathname===trash)return {items:trashed?[{id,title,source,deletedAt,expiresAt}]:[]};
+    if(url.pathname===base+"/deletion"){
+      previews++;
+      return {title,source,version:String(previews),hasNote:previews>1,starred:false,annotations:previews>1?2:0,selectionNotes:previews>1?1:0,pins:previews>1?1:0};
+    }
+    if(url.pathname===base&&req.method==="GET")return {state:{starred:false,status:"to-read",version:0},note:{text:"",version:0}};
+    if(req.method==="DELETE"||req.method==="POST"){
+      assert.equal(req.headers["x-csrf-token"],"fixture");
+      let payload="";for await(const part of req)payload+=part;
+      if(url.pathname===base){
+        assert.equal(req.method,"DELETE");attempts++;
+        assert.deepEqual(JSON.parse(payload),{version:String(previews)});
+        if(attempts===1){res.statusCode=409;return {detail:"私人记录已变化，请重新核对。"};}
+        trashed=true;return {deletedAt,expiresAt};
+      }
+      if(url.pathname===base+"/restore"){
+        assert.deepEqual(JSON.parse(payload),{deletedAt});
+        trashed=false;return {id,visible:true};
+      }
+    }
+  }));
+  try{
+    const page=await browser.newPage({viewport:{width:1280,height:800}});
+    const url=web.origin+"/items/"+id;
+    const trigger=page.getByRole("button",{name:"删除文章",exact:true});
+    const session=page.waitForResponse(r=>r.url().endsWith("/api/auth/session"));
+    await visit(page,url);await session;
+    await expect(trigger).toHaveCount(0);assert.equal(previews,0);
+    signedIn=true;await visit(page,url);
+    const dialog=page.getByRole("dialog",{name:/移入回收站/});
+    const confirm=dialog.getByRole("button",{name:"确认删除"});
+    await page.getByRole("button",{name:"打开整篇笔记",exact:true}).click();
+    const draft=page.getByRole("textbox",{name:"整篇笔记"});
+    await draft.fill("未保存的笔记");
+    await page.getByRole("dialog",{name:"整篇笔记"}).getByRole("button",{name:"关闭",exact:true}).click();
+    await trigger.click();await expect(dialog).toContainText("未保存");await expect(confirm).toBeDisabled();
+    await page.keyboard.press("Escape");assert.equal(previews,0);
+    await page.getByRole("button",{name:/打开整篇笔记/}).click();
+    await expect(draft).toHaveValue("未保存的笔记");await draft.fill("");
+    await page.getByRole("dialog",{name:"整篇笔记"}).getByRole("button",{name:"关闭",exact:true}).click();
+    await trigger.focus();await page.keyboard.press("Enter");
+    await expect(dialog).toContainText("7 天");await expect(confirm).toBeEnabled();
+    await expect(dialog.getByRole("button",{name:"取消"})).toBeFocused();
+    await page.keyboard.press("Shift+Tab");await expect(confirm).toBeFocused();
+    await page.keyboard.press("Escape");await expect(trigger).toBeFocused();assert.equal(attempts,0);
+    await trigger.click();await expect(dialog).toContainText("整篇笔记");await confirm.click();
+    await expect(dialog.getByRole("alert")).toContainText("重新核对");await expect(confirm).toBeDisabled();
+    await dialog.getByRole("button",{name:"重新核对"}).click();
+    await expect(dialog).toContainText("2 处划线");await expect(dialog).toContainText("1 条选区笔记");
+    await expect(dialog).toContainText("1 条专题摘录");
+    await confirm.click();
+    await expect(page).toHaveURL(web.origin+"/admin/reader/trash");
+    await expect(page.getByRole("heading",{name:"文章回收站"})).toBeVisible();
+    await expect(page.getByText(/2026-12-09 02:30/)).toBeVisible();
+    await page.reload();
+    await page.getByRole("button",{name:/恢复《课程/}).click();
+    await expect(page.getByText("回收站为空。")).toBeVisible();
+    await page.getByRole("link",{name:"查看文章",exact:true}).click();
+    await expect(page).toHaveURL(url);await expect(trigger).toBeVisible();
+    signedIn=false;await trigger.click();await expect(trigger).toHaveCount(0);
+    await expect(dialog).toHaveCount(0);assert.equal(attempts,2);
+  }finally{await browser.close();await web.stop();}
+});
+
 test('a selected passage can be annotated privately and shared with a reader at the same passage',async()=>{
   const browser=await chromium.launch();
   let web:WebServer|undefined;

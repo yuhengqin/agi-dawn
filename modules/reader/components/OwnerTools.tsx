@@ -12,7 +12,8 @@ import "./notes.css";
 const button="min-h-11 rounded-control border border-line px-4 text-sm hover:bg-bg-sunk disabled:opacity-50";
 const PassageTools=lazy(()=>import('./PassageTools.tsx'));
 const NoteMarkdown=lazy(()=>import('./NoteMarkdown.tsx'));
-export default function OwnerTools({articleId,initial,libraryReturnSearch="",passages,recommendations,classificationDirty=false}:{articleId:string;initial?:PersonalReading;libraryReturnSearch?:string;passages?:ArticlePassages;recommendations?:RecommendationStatus;classificationDirty?:boolean}) {
+const DeleteArticle=lazy(()=>import('./DeleteArticle.tsx'));
+export default function OwnerTools({articleId,initial,headerActions,libraryReturnSearch="",passages,recommendations,classificationDirty=false}:{articleId:string;initial?:PersonalReading;headerActions?:HTMLElement|null;libraryReturnSearch?:string;passages?:ArticlePassages;recommendations?:RecommendationStatus;classificationDirty?:boolean}) {
   const [saved,setSaved]=useState<{state:ReaderState;note:ReaderNote}|null>(null),[draft,setDraft]=useState(""),[message,setMessage]=useState(""),[error,setError]=useState("");
   const [checking,setChecking]=useState(true),[busy,setBusy]=useState(false),[serverNote,setServerNote]=useState<string|null>(null);
   const [passageDirty,setPassageDirty]=useState(false);
@@ -145,6 +146,9 @@ export default function OwnerTools({articleId,initial,libraryReturnSearch="",pas
   const windowOpen=windowMode!=="closed"&&windowMode!=="minimized";
   const hasSavedNote=saved.note.text.trim().length>0;
   return <>{selectionTools}
+    {headerActions&&createPortal(<Suspense fallback={null}>
+      <DeleteArticle articleId={articleId} unsaved={unsaved} busy={busy}/>
+    </Suspense>,headerActions)}
     {passages?.actionHost&&createPortal(
       <button type="button" className="floating-tool-button" title={dirty?"整篇笔记（未保存）":"整篇笔记"}
         aria-label={dirty?"打开整篇笔记（未保存）":"打开整篇笔记"} aria-haspopup="dialog" onClick={()=>openWindow(undefined,true)}>

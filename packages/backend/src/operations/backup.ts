@@ -10,13 +10,14 @@ import { hostname } from "node:os";
 import { promisify } from "node:util";
 import { beijingDate, beijingWeekday } from "@agidawn/contracts/time";
 import { config } from "../config.ts";
-import { sql } from "../db.ts";
+import { sql, type Tx } from "../db.ts";
 import { screenshotsForwarded } from "./feedback.ts";
 import {serverModules} from "../modules.ts";
 import {backupGroupNames,localBackupGroups,type BackupManifest} from "./backup-groups.ts";
 
 const run = promisify(execFile);
 const KEEP_LOCAL = 3;
+export const backupFilesLock = sql`hashtext('backup.archive-files')`;
 
 interface Store {
   secretId: string;
@@ -119,8 +120,9 @@ async function finishRun(dir: string, database: string, stamp: string, marker: s
   await rm(path.join(dir, marker), { force: true });
 }
 
-async function createBackup(now: Date, s: Store | null, dir: string, database: string, stamp: string) {
-  const names = backupGroupNames(database, stamp);
+async function packBackup(tx:Tx, dir:string, names:ReturnType<typeof backupGroupNames>) {
+  // A file referenced by pg_dump's snapshot must survive until tar has finished reading it.
+  await tx`SELECT pg_advisory_xact_lock_shared(${backupFilesLock})`;
   const dump = path.join(dir, names.dump);
   // execFile includes argv in failures. Give libpq credentials through its environment so neither
   // process listings nor a failed job's stored error contain them; keep other connection options.
@@ -141,7 +143,7 @@ async function createBackup(now: Date, s: Store | null, dir: string, database: s
   await run("pg_dump", ["--format=custom", "--compress=6", "--no-owner", "--file", dump, connection.href], { env, maxBuffer: 16 * 1024 * 1024 });
   // Verify before shipping: the archive must list cleanly.
   await run("pg_restore", ["--list", dump], { maxBuffer: 64 * 1024 * 1024 });
-  for(const module of serverModules())await module.backupVerify?.(config.dataDir);
+  for(const module of serverModules())await module.backupVerify?.(config.dataDir,tx);
   const files = path.join(dir, names.files);
   // An empty archive only when there is nothing to keep. A failure to read or pack existing files is
   // tried once more and otherwise reported: the database dump still ships, but the run fails.
@@ -182,6 +184,12 @@ async function createBackup(now: Date, s: Store | null, dir: string, database: s
       filesError = String(typeof stderr === "string" && stderr.trim() ? stderr.trim() : error instanceof Error ? error.message : error).slice(0, 300);
     });
   }finally{await rm(list,{force:true});}
+  return {dump,files,filesError};
+}
+
+async function createBackup(now: Date, s: Store | null, dir: string, database: string, stamp: string) {
+  const names = backupGroupNames(database, stamp);
+  const {dump,files,filesError} = await sql.begin(tx=>packBackup(tx,dir,names));
   const out: Array<{ key: string; bytes: number; sha256: string }> = [];
   const today = beijingDate(now);
   const prefixes = ["daily"];

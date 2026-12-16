@@ -15,10 +15,10 @@ async function observations(tx:Tx,now:Date,startedAt:Date){
       count(a.id) FILTER(WHERE a.body_status='ok' AND a.body_quality='partial')::int AS "bodyPartial",
       count(a.id) FILTER(WHERE a.processing_state='failed')::int AS "bodyFailed",
       count(a.id) FILTER(WHERE a.processing_state='new' AND a.processing_error IS NOT NULL)::int AS "bodyRetrying"
-    FROM sources s LEFT JOIN articles a ON a.source_id=s.id GROUP BY s.id ORDER BY s.id`;
+    FROM sources s LEFT JOIN articles a ON a.source_id=s.id AND a.deleted_at IS NULL GROUP BY s.id ORDER BY s.id`;
   const since=new Date(Math.max(startedAt.getTime(),now.getTime()-86400_000));
   const [fetches]=await tx`SELECT count(*)::int AS attempts,count(*) FILTER(WHERE status='ok')::int AS ok,count(*) FILTER(WHERE status='failed')::int AS failed,coalesce(sum(new_count),0)::int AS created FROM fetch_runs WHERE started_at>=${since} AND started_at<=${now}`;
-  const rows=await tx`SELECT id,source_id,processing_state,processing_error,processing_retry_at FROM articles WHERE processing_state='failed' OR processing_state='new' AND processing_error IS NOT NULL ORDER BY id LIMIT 200`;
+  const rows=await tx`SELECT id,source_id,processing_state,processing_error,processing_retry_at FROM articles WHERE deleted_at IS NULL AND (processing_state='failed' OR processing_state='new' AND processing_error IS NOT NULL) ORDER BY id LIMIT 200`;
   const failures=rows.map(row=>({articleId:row.id,sourceId:row.source_id,processingState:row.processing_state,retryAt:row.processing_retry_at,reason:reason(row.processing_error),diagnostic:'/admin/content/'+row.id}));
   const [assets]=await tx<{files:number;bytes:number}[]>`SELECT count(*)::int AS files,coalesce(sum(bytes),0)::float8 AS bytes FROM reader_assets`;
   const {counts:archives,missing:missingSnapshots}=await currentArchiveSummary(tx);

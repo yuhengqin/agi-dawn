@@ -72,6 +72,8 @@ export async function indexResearch(){
     let indexed=0,matched=0,offset=0;
     // Writers invalidate vectors while holding the same rows. A concurrent edit must either
     // precede this signature check or remove the vectors after this transaction commits.
+    const ids=[...new Set(batch.map(({row})=>row.article_id))];
+    await tx`SELECT id FROM articles WHERE id=ANY(${ids}::text[]) ORDER BY id FOR SHARE`;
     const notes=batch.filter(({row})=>fieldOf(row)==='note').map(({row})=>row.article_id);
     const marks=batch.filter(({row})=>fieldOf(row)==='mark').map(({row})=>row.document_key.slice('mark:'.length));
     if(notes.length)await tx`SELECT article_id FROM reader_notes WHERE article_id=ANY(${notes}::text[]) ORDER BY article_id FOR SHARE`;

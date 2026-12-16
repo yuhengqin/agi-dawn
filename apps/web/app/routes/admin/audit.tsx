@@ -18,6 +18,7 @@ export const meta: Route.MetaFunction = () => [{ title: `审计记录 · ${SITE.
 const actions: Record<string,string> = {
   "source.create":"新建信源","source.fetch":"手动采集","source.update":"修改信源","content.override":"修正内容",
   "content.visibility":"更改公开状态","content.rerun":"重新提取正文","content.seo":"更改索引设置",
+  "content.trash":"删除文章","content.restore":"恢复文章","content.purge":"永久删除文章",
   "processing.requeue":"重试失败文章","auth.login":"管理员登录","receipt.release":"放行回执","budget.update":"调整请求上限",
   "settings.contact_qr":"更新二维码","feedback.update":"处理反馈","feedback.erase":"删除反馈资料","feedback.ban":"封禁反馈来源",
   "feedback.unban":"解除封禁","category.add":"新增分类","category.rename":"重命名分类","topic.add":"新增主题","topic.update":"编辑主题",
@@ -41,11 +42,12 @@ function changes(row:AdminAuditRow) {
   }).join(" · ");
 }
 
-function subjectLink(subject: string | null) {
+function subjectLink({subject,action}: AdminAuditRow) {
   if (!subject) return null;
   const [kind, id] = [subject.slice(0, subject.indexOf(":")), subject.slice(subject.indexOf(":") + 1)];
   const label = objects[kind] ? objects[kind]+" · "+id : subject;
-  if (kind === "content") return <Link className="text-accent" to={`/admin/content/${id}`}>{label}</Link>;
+  if (kind === "content" && action !== "content.trash" && action !== "content.purge")
+    return <Link className="text-accent" to={`/admin/content/${id}`}>{label}</Link>;
   if (kind === "source") return <Link className="text-accent" to={`/admin/sources/${encodeURIComponent(id)}`}>{label}</Link>;
   return <span className="font-mono text-[12px]">{label}</span>;
 }
@@ -53,7 +55,7 @@ function subjectLink(subject: string | null) {
 export default function Audit({ loaderData }: Route.ComponentProps) {
   const { sp, formKey, filtering } = useAdminFilters();
   return (
-    <AdminPage title="审计记录" subtitle="所有人工操作：谁、何时、改了什么、为什么。">
+    <AdminPage title="审计记录" subtitle="查看人工操作和回收站自动清理的时间、对象与原因。">
       <Form key={formKey} method="get" className="mb-4 flex max-w-3xl items-center gap-2">
         <Input name="action" disabled={filtering} defaultValue={sp.get("action") ?? ""} placeholder="操作前缀，例如 content. 或 source." aria-label="按操作筛选" />
         <Input name="subject" disabled={filtering} defaultValue={sp.get("subject") ?? ""} placeholder="对象，例如 source:openai-blog" aria-label="按对象筛选" />
@@ -68,7 +70,7 @@ export default function Audit({ loaderData }: Route.ComponentProps) {
           empty="没有记录"
           columns={[
             { key: "t", label: "时间", render: (r) => <span className="num [overflow-wrap:normal]">{bj(r.created_at, true)}</span> },
-            { key: "a", label: "操作与对象", render: (r) => <><strong>{actions[r.action]??r.action}</strong><div>{subjectLink(r.subject)}</div></> },
+            { key: "a", label: "操作与对象", render: (r) => <><strong>{actions[r.action]??r.action}</strong><div>{subjectLink(r)}</div></> },
             { key: "who", label: "操作人", render: (r) => r.actor },
             { key: "r", label: "变化与原因", className:"w-1/2", render: (r) => <>
               <div>{changes(r)}</div>

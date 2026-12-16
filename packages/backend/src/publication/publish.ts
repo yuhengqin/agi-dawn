@@ -26,7 +26,7 @@ export async function publishArticleTx(tx:Tx,articleId:string,options:PublishOpt
   const rawTags=Array.isArray(fields.tags)?fields.tags:a.source_tags;
   const tags=[...new Set<string>(rawTags.filter((value:unknown):value is string=>typeof value==="string").map((value:string)=>value.trim()).filter(Boolean))].slice(0,20);
   const visibility=a.participation_mode==="editorial"?(override?.visibility??"public"):"withdrawn";
-  const eligible=a.participation_mode==="editorial"&&!!title;
+  const eligible=!a.deleted_at&&a.participation_mode==="editorial"&&!!title;
   const bodyMode=visibility==="public"&&a.site_fulltext&&a.body_status==="ok"&&a.body_html?"full":"summary";
   const searchText=collapseWhitespace([title,summary,publicSourceName(a.source_name),...displayTags(tags)].filter(Boolean).join(" ")).toLowerCase();
   const next={source_id:a.source_id,first_party:a.tier==="T1",visibility,eligible,title,summary,category,tags,body_mode:bodyMode,

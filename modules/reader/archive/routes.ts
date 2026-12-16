@@ -61,7 +61,8 @@ export const archiveRoutes: NonNullable<ServerModule["http"]> = (app, { adminHan
   const sendAsset = async (req: import("fastify").FastifyRequest, reply: import("fastify").FastifyReply) => {
     const { snapshotId, assetKey } = req.params as { snapshotId: string; assetKey: string };
     const [asset] = await sql`SELECT a.* FROM reader_snapshot_assets sa JOIN reader_assets a ON a.hash=sa.asset_hash
-      WHERE sa.snapshot_id=${snapshotId} AND sa.asset_key=${assetKey} AND sa.status='ready'`;
+      JOIN reader_snapshots r ON r.id=sa.snapshot_id JOIN articles art ON art.id=r.article_id
+      WHERE art.deleted_at IS NULL AND sa.snapshot_id=${snapshotId} AND sa.asset_key=${assetKey} AND sa.status='ready'`;
     if (!asset) return reply.code(404).header("Cache-Control", "no-store").send({ error: "not_found" });
     return sendFile(req, reply, assetFile(asset.path), { type: asset.mime, cacheControl: "no-store", cache: false });
   };

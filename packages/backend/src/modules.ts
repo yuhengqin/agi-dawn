@@ -38,7 +38,7 @@ export interface ServerModule {
   /** At most one row of translated title, summary, searchable body text and currently permitted body_html. */
   publicationSearch?:(input:PublicationSearchInput)=>SearchSql;
   backupDirectories?:readonly string[];
-  backupVerify?:(dataDir:string)=>Promise<unknown>;
+  backupVerify?:(dataDir:string,db:Db)=>Promise<unknown>;
   http?:(app:FastifyInstance,context:ModuleHttpContext)=>void;
   sitemap?:{entries?:()=>Promise<SitemapEntry[]>};
   admin?:{currentJobs?:()=>Promise<readonly string[]>;counts?:Record<string,()=>Promise<number>>;runs?:()=>Promise<unknown>};

@@ -28,8 +28,8 @@ export async function listAnnotations(articleId:string,includeLocation=false):Pr
 
 export async function createAnnotation(articleId:string,input:unknown,actor:string){
   const mark=create.parse(input);
-  await requireArticle(articleId);
   return sql.begin(async tx=>{
+    await requireArticle(articleId,tx);
     const [saved]=await tx<PassageAnnotation[]>`INSERT INTO reader_annotations(article_id,body_key,start_offset,end_offset,quote,color,note)
       VALUES(${articleId},${mark.bodyKey},${mark.start},${mark.end},${mark.quote},${mark.color},${mark.note})
       ON CONFLICT DO NOTHING RETURNING ${columns}`;
@@ -42,6 +42,7 @@ export async function createAnnotation(articleId:string,input:unknown,actor:stri
 export async function updateAnnotation(articleId:string,id:string,input:unknown,actor:string){
   const mark=edit.parse(input),key=z.uuid().parse(id);
   return sql.begin(async tx=>{
+    await requireArticle(articleId,tx);
     const [saved]=await tx<PassageAnnotation[]>`UPDATE reader_annotations SET color=${mark.color},note=${mark.note},version=version+1
       WHERE article_id=${articleId} AND id=${key} AND version=${mark.expectedVersion} RETURNING ${columns}`;
     if(!saved)throw new Conflict('划线已变更，请重新载入核对。');
@@ -54,6 +55,7 @@ export async function updateAnnotation(articleId:string,id:string,input:unknown,
 export async function deleteAnnotation(articleId:string,id:string,input:unknown,actor:string){
   const {expectedVersion}=remove.parse(input),key=z.uuid().parse(id);
   return sql.begin(async tx=>{
+    await requireArticle(articleId,tx);
     const deleted=await tx`DELETE FROM reader_annotations WHERE article_id=${articleId} AND id=${key} AND version=${expectedVersion} RETURNING id`;
     if(!deleted.length)throw new Conflict('划线已变更，请重新载入核对。');
     await tx`DELETE FROM reader_research_index WHERE document_key=${'mark:'+key}`;

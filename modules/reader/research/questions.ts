@@ -19,7 +19,7 @@ const stale=()=>new Conflict('专题已在其他窗口更新，请重新载入�
 const missing=()=>Object.assign(new Error('找不到这个研究专题。'),{statusCode:404});
 
 interface Row {id:string;question:string;memo:string;version:number;tracking:boolean;pins:ResearchRef[];created_at:Date;updated_at:Date;unread:number}
-const unread=sql`(SELECT count(*)::integer FROM reader_question_inbox i WHERE i.question_id=q.id AND i.seen_at IS NULL) AS unread`;
+const unread=sql`(SELECT count(*)::integer FROM reader_question_inbox i JOIN reader_snapshots r ON r.id=i.snapshot_id JOIN articles a ON a.id=r.article_id WHERE a.deleted_at IS NULL AND i.question_id=q.id AND i.seen_at IS NULL) AS unread`;
 const question=(row:Row):ResearchQuestion=>({
   id:row.id,question:row.question,memo:row.memo,tracking:row.tracking,pins:row.pins,
   version:row.version,createdAt:row.created_at.toISOString(),updatedAt:row.updated_at.toISOString(),unread:row.unread,
@@ -33,7 +33,7 @@ export async function researchHome(input:unknown):Promise<ResearchHome>{
   const {article}=z.object({article:z.string().regex(/^[\w-]{1,80}$/).optional()}).strict().parse(input);
   const [questions,latest]=await Promise.all([listQuestions(),sql`SELECT a.id,coalesce(p.title,a.title) AS title,s.name AS source,a.discovered_at
     FROM articles a JOIN sources s ON s.id=a.source_id LEFT JOIN publications p ON p.article_id=a.id
-    ORDER BY (a.id=${article??null}) DESC,a.discovered_at DESC,a.id DESC LIMIT 6`]);
+    WHERE a.deleted_at IS NULL ORDER BY (a.id=${article??null}) DESC,a.discovered_at DESC,a.id DESC LIMIT 6`]);
   return {questions,local:localModelAvailable(),answers:answerModelAvailable(),recent:latest.map(row=>({
     articleId:row.id,title:row.title,source:row.source,discoveredAt:row.discovered_at.toISOString(),
   }))};
@@ -45,7 +45,7 @@ async function workspace(db:Db,id:string):Promise<ResearchWorkspace>{
   const pinned=await resolveEvidence(db,row.pins);
   const incoming=await db<{snapshot_id:string;passage:number}[]>`SELECT i.snapshot_id,i.passage
     FROM reader_question_inbox i JOIN reader_snapshots r ON r.id=i.snapshot_id
-    WHERE i.question_id=${id} AND i.seen_at IS NULL ORDER BY r.created_at DESC,i.snapshot_id LIMIT 50`;
+    JOIN articles a ON a.id=r.article_id WHERE a.deleted_at IS NULL AND i.question_id=${id} AND i.seen_at IS NULL ORDER BY r.created_at DESC,i.snapshot_id LIMIT 50`;
   const inbox:ResearchHit[]=[];
   if(incoming.length){
     const keys=incoming.map(hit=>'archive:'+hit.snapshot_id);
@@ -98,7 +98,10 @@ export async function updateQuestion(id:string,input:unknown,actor:string){
       const old=new Set(before.pins.map(refKey));
       if(new Set(patch.pins.map(refKey)).size!==patch.pins.length)throw new Conflict('同一段材料只能收录一次。');
       const added=patch.pins.filter(ref=>!old.has(refKey(ref)));
-      if((await resolveEvidence(tx,added)).some(hit=>!hit))throw new Conflict('来源已更新，请重新检索并核对摘录。');
+      const hits=await resolveEvidence(tx,added);
+      const ids=[...new Set(hits.flatMap(hit=>hit?[hit.articleId]:[]))];
+      if(hits.some(hit=>!hit)||ids.length&&(await tx`SELECT id FROM articles WHERE id=ANY(${ids}::text[]) AND deleted_at IS NULL ORDER BY id FOR SHARE`).length!==ids.length)
+        throw new Conflict('来源已更新，请重新检索并核对摘录。');
     }
     if(patch.read){
       const seen=await tx`UPDATE reader_question_inbox SET seen_at=now() WHERE question_id=${id}

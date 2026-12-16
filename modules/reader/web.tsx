@@ -4,4 +4,5 @@ export default defineWebModule({name:"reader",articleTools:OwnerTools,admin:{lan
   {to:"/admin/reader",label:"私人书库"},
   {to:"/admin/reader/research",label:"书库研究"},
   {to:"/admin/reader/taxonomy",label:"分类与主题管理"},
+  {to:"/admin/reader/trash",label:"文章回收站"},
 ]}]}});

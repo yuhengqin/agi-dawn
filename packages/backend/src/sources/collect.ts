@@ -1,7 +1,7 @@
 // Collection run for one source: fetch listing → filter → store material → enqueue processing.
 // A failed fetch never advances the success cursor; the source's health reflects consecutive failures.
 import { sql, type Db } from "../db.ts";
-import { fillScheduledPublications, identityKeyFor, reuseExternalMaterialIdentities, STALE_ON_DISCOVERY_MS, upsertMaterial } from "../content/materials.ts";
+import { excludedEntries, fillScheduledPublications, identityKeyFor, reuseExternalMaterialIdentities, STALE_ON_DISCOVERY_MS, tryUpsertMaterial } from "../content/materials.ts";
 import { HttpStatusError } from "../lib/http-fetch.ts";
 import { identityKeyForUrl } from "../lib/url.ts";
 import { sha256 } from "../lib/ids.ts";
@@ -59,6 +59,7 @@ export async function storedDetails(identities: string[]): Promise<Map<string, S
 const DAY_MS = 86_400_000;
 
 export type CollectionCandidate = Candidate & { detailRules?: string };
+type ListedEntry = CollectionCandidate & {identityKey: string};
 
 /** The detail rules in force; a page read under other rules is read again. */
 const detailRulesOf = (source: SourceRow) => (source.config.detail ? sha256(JSON.stringify(source.config.detail)) : null);
@@ -70,12 +71,12 @@ const detailRulesOf = (source: SourceRow) => (source.config.detail ? sha256(JSON
  * material will store; a source whose entries are sections of one page (#september-24-2026 …) keeps
  * their fragments in it. Listing dates marked unreliable give way to the detail page's rule.
  */
-export async function listingEntries(source: SourceRow, found: Candidate[]): Promise<CollectionCandidate[]> {
+export async function listingEntries(source: SourceRow, found: Candidate[]): Promise<ListedEntry[]> {
   let candidates = admitListing(found, source);
   if (source.kind === "json_list" && source.config.externalIdPath) candidates = await reuseExternalMaterialIdentities(source.id, candidates);
   if (source.config.sortByPublishedAt) candidates.sort((a, b) => (b.publishedAt?.getTime() ?? 0) - (a.publishedAt?.getTime() ?? 0));
   const unreliableDates = source.config.detail?.publishedAtAuthoritative === true;
-  const unique = new Map<string, CollectionCandidate>();
+  const unique = new Map<string, ListedEntry>();
   for (const c of candidates) {
     const identityKey = c.identityKey
       ?? (source.config.preserveUrlFragment === true ? identityKeyForUrl(c.url, { keepFragment: true }) : null)
@@ -231,7 +232,7 @@ async function store(run: CollectionRun, candidates: CollectionCandidate[], back
   for (const c of candidates) {
     const stored = await storeCurrent(run, async tx => {
       const expected = beforeDetails ? beforeDetails.get(c.identityKey!) ?? null : undefined;
-      const res = await upsertMaterial({ ...c, sourceId, via: "fetch", backfill }, tx, expected);
+      const res = await tryUpsertMaterial({ ...c, sourceId, via: "fetch", backfill }, tx, expected);
       if (!res) { stale++; return; }
       // Mark even a successful detail read with no matching field, so it cannot starve later entries.
       if (c.detailRules) await tx`UPDATE articles SET raw = jsonb_set(
@@ -329,7 +330,9 @@ export async function collectSource(sourceId: string, opts: { force?: boolean } 
       detail = { pages: x.pages, truncated: x.truncated, backlog: x.backlog.length, backlogPages: x.backlogPages, dropped: x.dropped };
     }
     found = candidates.length;
-    candidates = await listingEntries(source, candidates);
+    const listed = await listingEntries(source, candidates);
+    const excluded = await excludedEntries(sourceId, listed);
+    candidates = listed.filter(c => !excluded.has(c.identityKey));
     // Admission of old archive entries and detail recovery both need the same stored identities.
     // A later date correction must still reach material that was already admitted without a date.
     const known = d || (!firstImport && source.kind !== "x_search")

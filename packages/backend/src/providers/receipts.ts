@@ -579,6 +579,22 @@ export async function completeReceipt(db: Db, receiptId: number): Promise<void> 
     WHERE id = ${receiptId} AND status = 'received'`;
 }
 
+/** Discard only answers bound to this article. Billing, ambiguous retries and shared listings survive. */
+export async function discardArticleResponses(db: Db, id: string, articleKey: string) {
+  const subject = "article:" + id;
+  const mpKey = logicalKeyFor({service:"dajiala", purpose:"mp_article", identity:{articleKey}});
+  await db`UPDATE receipts SET response=NULL,
+      status=CASE WHEN status='received' THEN 'completed' ELSE status END,
+      completed_at=CASE WHEN status='received' THEN now() ELSE completed_at END
+    WHERE status IN ('completed','received','failed') AND response IS NOT NULL AND (
+      (subject=${subject} AND purpose IN ('body_fallback','x_article'))
+      OR (service='llm' AND purpose IN ('translate_metadata','translate_body','review_body')
+        AND subject=ANY(ARRAY(SELECT ${subject+"@"}||revision FROM article_revisions WHERE article_id=${id}
+                              UNION ALL SELECT ${subject+"@0"})))
+      OR (logical_key=${mpKey} AND request->>'articleKey'=${articleKey})
+    )`;
+}
+
 /** Marks a received response that could not be used (e.g. unparsable) so a fresh attempt can be made. */
 export async function rejectReceivedResponse(receiptId: number, reason: string): Promise<void> {
   await sql`UPDATE receipts SET status = 'failed', error = ${reason.slice(0, 2000)}, updated_at = now() WHERE id = ${receiptId}`;

@@ -106,6 +106,8 @@ export async function requestTranslation(articleId:string,bodyRevision:number,se
   },async tx=>{
     if(!(await tx`SELECT 1 FROM budgets WHERE service='llm'`).length)throw new ModelUnavailableError('Initialize the llm translation budget before enabling model calls');
     if(context&&purpose!=='translate_metadata')await assertBodyEligible(tx,articleId,bodyRevision);
+    if(purpose==='translate_metadata'&&!(await tx`SELECT 1 ${READER_FROM}
+      WHERE a.id=${articleId} AND ${readerVisible}`).length)throw new StaleTranslation('Article is no longer visible');
     // 在付费服务锁内检查其他模型和提示词留下的未决回执。标题摘要有独立的 @0 身份。
     const purposes=purpose==='translate_metadata'?['translate_metadata']:['translate_body','review_body'];
     const [waiting]=await tx`SELECT id FROM receipts WHERE service='llm' AND subject=${subject}
