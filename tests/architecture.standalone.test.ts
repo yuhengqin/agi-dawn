@@ -1,36 +1,15 @@
-// Architecture boundaries and web rules that otherwise hold only by convention, and nothing kept that
-// nothing uses. Each rule reads the source and names what breaks it. A rule changes here and in the
-// document that states it together.
+// 架构边界和 Web 规范。每条规则指出违规位置，修改时与相应文档一起更新。
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { after, test } from "node:test";
-import { closeDb, sql } from "@agidawn/backend/db";
+import { test } from "node:test";
 import { MODULES } from "@agidawn/site/modules";
 import { sourceGraph, sourceImports } from "../scripts/source-graph.ts";
-
-after(closeDb);
+import { modules, sources } from "./architecture-sources.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const BACKEND = "packages/backend/src";
-
-/**
- * The source files under a folder, each named by its path from the repository root with "/" between the
- * parts on every system (path.relative gives backslashes on Windows): the rules compare and join these
- * names as POSIX paths.
- */
-function sources(dir: string, kind = /\.tsx?$/): Array<{ file: string; text: string }> {
-  const out: Array<{ file: string; text: string }> = [];
-  for (const entry of readdirSync(path.join(ROOT, dir), { withFileTypes: true, recursive: true })) {
-    if (!entry.isFile() || !kind.test(entry.name)) continue;
-    const full = path.join(entry.parentPath, entry.name);
-    const file = path.relative(ROOT, full).split(path.sep).join("/");
-    if (/\/(node_modules|build|\.react-router)\//.test(file)) continue;
-    out.push({ file, text: readFileSync(full, "utf8") });
-  }
-  return out;
-}
 
 /** A specifier as a path under packages/backend/src (`events/group.ts`), or null outside the backend. */
 function backendPath(file: string, spec: string): string | null {
@@ -107,13 +86,7 @@ test("runtime queries do not reintroduce retired composite publication or delaye
   assert.deepEqual(found, [], "use current source permission and editorial visibility in publication/access.ts");
 });
 
-// Nothing kept that nothing uses. Stored state and settings outlive the code that used them, and an
-// unread field still costs a query; each check names what to delete. They compare names, so a column
-// whose name its table's code also uses for something else slips through. Tests, fixtures and local
-// tools do not make anything used.
 const PRODUCTION = ["packages/backend/src", "packages/contracts/src", "apps/api/src", "apps/worker/src", "apps/web/app"];
-/** The site's modules (modules/<name>/), their tests and local tools left out. */
-const modules = (kind?: RegExp) => (existsSync(path.join(ROOT, "modules")) ? sources("modules", kind).filter(({ file }) => !/\/(tests|scripts)\//.test(file)) : []);
 // A route's source file is registered by name. Imports from that page or the web extension
 // can reach module components, stylesheets and shared client code in any directory.
 const graph = sourceGraph();
@@ -135,21 +108,6 @@ for (const file of webDependencies) {
 // Check all module styles, including sheets included through CSS @import.
 const moduleWeb = (kind?: RegExp) => modules(kind).filter(({ file }) => file.endsWith(".css") || webDependencies.has(file));
 const production = () => [...PRODUCTION.flatMap((dir) => sources(dir)), { file: "apps/web/server.ts", text: readFileSync(path.join(ROOT, "apps/web/server.ts"), "utf8") }, ...modules()];
-const words = (text: string) => new Set(text.match(/[A-Za-z_][A-Za-z0-9_]*/g));
-
-test("every table and column is used by the code that reads and writes the database", async () => {
-  const files = [...["packages/backend/src", "apps/api/src", "apps/worker/src"].flatMap((dir) => sources(dir)), ...modules()].map(({ text }) => words(text));
-  const columns = await sql<{ table_name: string; column_name: string }[]>`
-    SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name <> 'schema_migrations'`;
-  const unused = new Set<string>();
-  for (const { table_name: table, column_name: column } of columns) {
-    const users = files.filter((names) => names.has(table));
-    if (users.length === 0) unused.add(`table ${table}`);
-    // created_at is the row's own timestamp, kept on every table for operations.
-    else if (column !== "created_at" && !users.some((names) => names.has(column))) unused.add(`${table}.${column}`);
-  }
-  assert.deepEqual([...unused], [], "drop it with a migration in the same change");
-});
 
 // import.meta.env.DEV and the like are the web build's own flags, not environment variables.
 const ENV_READ = /\b(?:process\.env|(?<!import\.meta\.)env)\.([A-Za-z_][A-Za-z0-9_]*)|\b(?:process\.env|env)\[\s*["']([A-Za-z_][A-Za-z0-9_]*)["']\s*\]|\b(?:str|int|bool)\(\s*"([A-Za-z_][A-Za-z0-9_]*)"/g;

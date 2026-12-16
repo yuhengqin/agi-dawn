@@ -1,5 +1,3 @@
-# Checks on GitHub-hosted runners: install, typecheck, web build, the web and backend tests on a fresh
-# PostgreSQL, the built site's smoke check on the empty database, and the Docker image brought up with docker compose.
 # Only GitHub-owned actions, pinned to a full commit SHA.
 name: Check
 
@@ -18,7 +16,34 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - &node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          cache: npm
+      - &install
+        name: Install
+        run: npm ci --no-audit --no-fund
+      - name: Architecture and web rules
+        run: npm run test:architecture
+      - name: Online migration safety
+        # New migrations against the PR base: deployed ones unchanged, no whole-table rewrite or blocking index in a release.
+        env:
+          MIGRATION_BASE: ${{ github.event.pull_request.base.sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || github.sha }}
+        run: node scripts/check-migrations.ts --base "$MIGRATION_BASE"
+      - name: Typecheck
+        run: npm run typecheck
+
+  backend:
+    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -36,52 +61,34 @@ jobs:
       API_BASE_URL: http://127.0.0.1:3001
       SESSION_SECRET: ci-session-secret-0123456789abcdef
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 24
-          package-manager-cache: false
-
-      - name: Install
-        run: npm ci --no-audit --no-fund
+          persist-credentials: false
+      - *node
+      - *install
       - name: Browser-profile HTTP runtime
         run: |
           python3 -m venv .data/curl-cffi
           .data/curl-cffi/bin/pip install --only-binary=:all: -r deploy/curl-cffi-requirements.txt
-      - name: Online migration safety
-        # New migrations against the PR base: deployed ones unchanged, no whole-table rewrite or blocking index in a release.
-        env:
-          MIGRATION_BASE: ${{ github.event.pull_request.base.sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || github.sha }}
-        run: node scripts/check-migrations.ts --base "$MIGRATION_BASE"
       - name: PostgreSQL backup tools
-        # 恢复测试需要与 PostgreSQL 17 服务匹配的客户端，不能依赖 runner 的默认版本。
+        timeout-minutes: 5
         run: |
-          sudo install -d /usr/share/postgresql-common/pgdg
-          sudo curl --fail --silent --show-error -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
-          . /etc/os-release
-          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends postgresql-client-17
-          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
-          /usr/lib/postgresql/17/bin/pg_dump --version
-          /usr/lib/postgresql/17/bin/pg_restore --version
-      - name: Typecheck
-        run: npm run typecheck
-      - name: Build web
+          bin=/usr/lib/postgresql/17/bin
+          if [[ ! -x "$bin/pg_dump" || ! -x "$bin/pg_restore" ]]; then
+            sudo install -d /usr/share/postgresql-common/pgdg
+            sudo curl --fail --silent --show-error -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+            . /etc/os-release
+            echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends postgresql-client-17
+          fi
+          echo "$bin" >> "$GITHUB_PATH"
+          "$bin/pg_dump" --version
+          "$bin/pg_restore" --version
+      - &build
+        name: Build web
         run: npm run build -w @agidawn/web
-      - name: Browser test engines
-        run: npx playwright install --with-deps chromium webkit
-      - name: Web tests
-        env:
-          WEB_TEST_ARTIFACTS: ${{ runner.temp }}/web-test-artifacts
-        run: |
-          set -o pipefail
-          node --test apps/web/tests/*.test.ts 2>&1 | tee "$RUNNER_TEMP/web-tests.log"
-      - name: Desktop reading screenshots
-        run: npm run test:visual -w @agidawn/web -- --output "$RUNNER_TEMP/visual-regression"
-
       # Each test file runs on its own copy of agidawn_ci (tests/databases.ts), which the run migrates and
       # leaves empty; the smoke check then reads that empty database.
       - name: Backend tests
@@ -104,22 +111,97 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: check-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          name: backend-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/backend-tests.log
+            ${{ runner.temp }}/api.log
+            ${{ runner.temp }}/web.log
+
+  # 四个独立结果供 check 逐一核对。Node 按文件分片，所有分片都传入同一份完整列表。
+  web-1: &web
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - *checkout
+      - *node
+      - *install
+      - *build
+      - name: Browser cache platform
+        id: platform
+        run: |
+          . /etc/os-release
+          echo "os=$ID-$VERSION_ID" >> "$GITHUB_OUTPUT"
+          echo "image=$ImageVersion" >> "$GITHUB_OUTPUT"
+      - name: Cache browser downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ steps.platform.outputs.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/playwright-core/browsers.json') }}
+      - name: Cache browser dependency downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/playwright-debs/*.deb
+          key: playwright-debs-${{ steps.platform.outputs.os }}-${{ runner.arch }}-${{ steps.platform.outputs.image }}-${{ hashFiles('node_modules/playwright-core/package.json') }}
+      - name: Browser system dependencies
+        timeout-minutes: 5
+        # 只复用下载包。每台新机器仍通过 apt 更新索引、解析版本并安装缺失的库和字体。
+        run: |
+          mkdir -p "$RUNNER_TEMP/playwright-debs"
+          echo "Dir::Cache::archives \"$RUNNER_TEMP/playwright-debs/\";" | sudo tee /etc/apt/apt.conf.d/99playwright
+          npx playwright install-deps chromium webkit
+      - name: Browser test engines
+        timeout-minutes: 5
+        run: npx playwright install chromium webkit
+      - name: Web tests
+        env:
+          WEB_TEST_ARTIFACTS: ${{ runner.temp }}/web-test-artifacts
+        run: |
+          set -o pipefail
+          node --test --test-concurrency=2 --test-shard="${GITHUB_JOB#web-}/4" apps/web/tests/*.test.ts 2>&1 | tee "$RUNNER_TEMP/web-tests.log"
+      - name: Desktop reading screenshots
+        if: github.job == 'web-4'
+        run: npm run test:visual -w @agidawn/web -- --output "$RUNNER_TEMP/visual-regression"
+      - name: Failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ github.job }}-failure-${{ github.run_id }}-${{ github.run_attempt }}
           retention-days: 7
           if-no-files-found: warn
           path: |
             ${{ runner.temp }}/web-test-artifacts/
             ${{ runner.temp }}/visual-regression/
             ${{ runner.temp }}/web-tests.log
-            ${{ runner.temp }}/backend-tests.log
-            ${{ runner.temp }}/api.log
-            ${{ runner.temp }}/web.log
+
+  web-2: *web
+  web-3: *web
+  web-4: *web
+
+  check:
+    if: always()
+    needs: [preflight, backend, web-1, web-2, web-3, web-4]
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 2
+    steps:
+      - name: Require every job to succeed
+        run: |
+          set -e
+          test "${{ needs.preflight.result }}" = success
+          test "${{ needs.backend.result }}" = success
+          test "${{ needs.web-1.result }}" = success
+          test "${{ needs.web-2.result }}" = success
+          test "${{ needs.web-3.result }}" = success
+          test "${{ needs.web-4.result }}" = success
 
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *checkout
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 24

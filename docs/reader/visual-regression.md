@@ -1,6 +1,6 @@
 # 文章页桌面视觉回归
 
-两组检查共用[合成文章和模拟 API](../../apps/web/tests/visual/article.ts)，在回环地址启动生产版 Web 和无头 Chromium。日期、计数、译文、推荐、管理员会话和笔记均为测试数据，无需数据库、真实服务或 `.env`。[项目检查](../../.github/workflows/check.yml)在常规 Web 测试成功后运行截图对比，失败时将截图差异随测试产物保留七天。
+两组检查共用[合成文章和模拟 API](../../apps/web/tests/visual/article.ts)，在回环地址启动生产版 Web 和无头 Chromium。日期、计数、译文、推荐、管理员会话和笔记均为测试数据，无需数据库、真实服务或 `.env`。[项目检查](../../.github/workflows/check.yml)在 `web-4` 分片的常规测试通过后运行截图对比，失败时将截图差异随该片的测试产物保留七天。
 
 ## 运行
 

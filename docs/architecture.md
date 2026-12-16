@@ -85,4 +85,4 @@ ZIP 冻结文件映射，包含清洗后的 HTML、Markdown、图片和校验清
 
 后台 `/admin`，私人阅读库 `/admin/reader`，分类 `/admin/reader/categories`，主题管理 `/admin/reader/topics`。公开读取 API 为 `/api/site/`，私人 API 为 `/api/admin/reader/`；资源 `/api/reader/articles/:article/assets/:snapshot/:asset` 仍检查当前公开权限。`/sitemap.xml`、`/robots.txt` 和 `/og/` 保留。旧热点、报刊、RSS 输出、公开 v1、MCP、Agent Markdown 路由返回不存在。
 
-边界由 `tests/architecture.test.ts` 检查；自动测试使用隔离数据库和本地假源。完整命令见 README。
+`npm run test:architecture` 在无数据库环境检查[模块边界和 Web 规范](../tests/architecture.standalone.test.ts)及[运行时依赖图](../tests/source-graph.standalone.test.ts)。[表和列的使用检查](../tests/architecture-schema.test.ts)需要迁移后的隔离库，随 `npm test` 运行。完整命令见[开发检查](../Install.md#开发检查)。

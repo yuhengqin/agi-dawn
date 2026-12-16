@@ -95,6 +95,7 @@ node scripts/smoke.ts --base http://localhost:3000
 ## 开发检查
 
 ```bash
+npm run test:architecture
 npm run typecheck
 npm run test:standalone
 # 使用本机可丢弃的测试库，账号须有建库权限
@@ -105,6 +106,10 @@ npm run test:visual -w @agidawn/web
 ```
 
 数据库测试会创建并清理克隆库，测试库名必须以 `_test` 或 `_ci` 结尾。自动测试使用本地假服务，运行前清除继承的真实服务凭据和出站代理，关闭外部推送。完整 Web 测试需要 Playwright Chromium、WebKit 和系统运行库。[桌面截图基准](docs/reader/visual-regression.md)以 Linux x64 和锁文件指定的 Chromium 为准。按改动选择检查，命令与隔离约定见 [AGENTS.md](AGENTS.md#运行与验证)。
+
+[GitHub Check](.github/workflows/check.yml) 先运行无数据库的架构规范、迁移安全检查和类型检查。通过后，后端测试与空库 smoke 在同一个作业中执行，四个 Web 分片同时启动。`check` 要求前置检查、后端和每个 Web 分片全部成功，`docker` 独立验证 Compose 部署。
+
+Web 分片共用完整文件列表，按文件分配。构建后可用 `node --test --test-concurrency=2 --test-shard=1/4 apps/web/tests/*.test.ts` 复现第一片，其他片将分子改为 2、3 或 4。第四片还运行桌面截图。新增用例时，耗时较长的场景按功能拆到独立的 `*.test.ts` 文件，避免集中在同一片。
 
 ### 阅读性能基准
 

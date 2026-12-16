@@ -47,7 +47,7 @@ flowchart TD
 | API 与数据契约 | HTTP 结构在 contracts 与 reader 的 contracts，数据库查询留在服务端。公开资源另查当前快照和实时许可 | `packages/contracts/src/site.ts`、`modules/reader/contracts.ts`、`tests/publication.test.ts`、`modules/reader/tests/assets.test.ts` |
 | 状态管理与数据流 | 书库 URL 持有已提交筛选，保存视图使用同一持久化条件。私人草稿、服务端版本号与本文提到的会话代次各有不同生命周期 | `modules/reader/views.ts`、`modules/reader/client.ts`、`apps/web/tests/reader-private.test.ts` |
 | 数据访问与缓存 | 原文表示仅选择参与哈希的列，快照历史一次查询。公开页面的 no-store 与带内容哈希的静态构建资源有不同撤回要求 | `content/capture.ts`、`modules/reader/archive/snapshots.ts`、`tests/public-cache.test.ts`、`apps/web/tests/cache.test.ts` |
-| 配置与环境变量 | 部署设置由模板及各进程读取，分组凭据由后端加载。初始化模板、运行时编辑和测试覆盖各有所有者 | `.env.example`、`packages/backend/src/config.ts`、`docs/customize.md`、`tests/architecture.test.ts` |
+| 配置与环境变量 | 部署设置由模板及各进程读取，分组凭据由后端加载。初始化模板、运行时编辑和测试覆盖各有所有者 | `.env.example`、`packages/backend/src/config.ts`、`docs/customize.md`、`tests/architecture.standalone.test.ts` |
 | 错误处理与重试 | 普通排队任务由 pg-boss 恢复。付费调用的重试需要核对回执及预算；通用网络重试会重复计费。HTTP 层把领域错误转换成面向调用者的状态码 | `providers/receipts.ts`、`apps/api/src/http/site-handler.ts`、`tests/receipts.test.ts`、`tests/queue-recovery.test.ts` |
 | 日志与可观测性 | API 日志保留请求故障位置，数据库诊断经脱敏。worker 心跳、审计记录和运维状态报告各回答不同问题。状态报告现按同库完整组识别最近备份 | `lib/log-error.ts`、`operations/heartbeat.ts`、`scripts/reader-status.ts`、`tests/api-error-logging.test.ts` |
 | 权限与身份认证 | API 的 adminHandler 在加载私人资料前校验会话，写入另验 CSRF。公开页面只需要匿名可调用的会话探测，来源全文授权由公开读取负责 | `apps/api/src/routes/admin-auth.ts`、`publication/access.ts`、`modules/reader/tests/privacy.test.ts` |
