@@ -259,6 +259,8 @@ test("library restores consecutive pages, deep article focus, filter focus and q
     }
     await visit(page,web.origin+"/admin/reader?sourceId=demo&status=reading");
     await link("更早的文章").click();
+    // 两页的测试文章同名，等第二页的分页控件出现后再定位文章。
+    await expect(link("上一页")).toBeVisible();
     const article=link("List item 27");
     await article.evaluate(el=>el.scrollIntoView({block:"center"}));
     await article.focus();const top=await page.evaluate(()=>scrollY);
