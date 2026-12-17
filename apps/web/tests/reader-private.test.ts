@@ -613,6 +613,7 @@ test('an earlier annotation locates a unique quote without replacing it or guess
     };
     await find();await expect(page.getByRole('region',{name:'文章正文'}).getByText('版本保留',{exact:true})).toBeInViewport();
     await expect(page.getByRole('dialog',{name:'本文划线与笔记'})).toBeVisible();
+    await expect(page.getByRole('dialog',{name:'本文划线与笔记'}).getByText('原文已更新',{exact:true})).toBeVisible();
     html+='<p>版本保留</p>';await find();await expect(page.getByRole('dialog')).toContainText('未找到唯一');
     assert.deepEqual(writes,[]);
   }finally{await browser.close();await web.stop();}
@@ -2282,12 +2283,22 @@ test("unified note workspace avoids floating tools across viewports, switches ta
     await expect(articleWinDlg.getByRole("button", { name: "完成编辑", exact: true })).toHaveCount(0);
     await expect(articleWinDlg.getByRole("link", { name: "笔记回顾" })).toHaveCount(0);
     await expect(articleWinDlg.locator('.note-tip-wrap[data-tip="导出整篇笔记 Markdown"]')).toBeVisible();
-    await expect(page.getByRole("tab", { name: "划线与笔记", exact: true })).toHaveText("划线与笔记");
+    await expect(page.getByRole("tab", { name: /^划线与笔记/ })).toHaveText("划线与笔记 3");
     const articleField = articleWinDlg.getByLabel("整篇笔记");
     await articleField.fill("总览开头：");
-    await page.getByRole("tab", { name: "划线与笔记", exact: true }).click();
+    await page.getByRole("tab", { name: /^划线与笔记/ }).click();
     await expect(page.getByRole("status").filter({ hasText: "已为您自动保存" })).toBeVisible();
-    await listWin.getByRole("button", { name: "引用到整篇", exact: true }).first().click();
+    await expect(listWin.getByRole("button", { name: "全部", exact: true })).toBeEnabled();
+    await expect(listWin.getByRole("button", { name: "有笔记", exact: true })).toBeEnabled();
+    await expect(listWin.getByRole("button", { name: "仅划线", exact: true })).toBeDisabled();
+    const expandBtn = listWin.getByRole("button", { name: "展开全文", exact: true }).first();
+    await expect(expandBtn).toBeVisible();
+    await expandBtn.click();
+    await expect(listWin.getByRole("button", { name: "收起", exact: true }).first()).toBeVisible();
+    await listWin.getByRole("button", { name: "收起", exact: true }).first().click();
+    await expect(listWin.getByRole("button", { name: "展开全文", exact: true }).first()).toBeVisible();
+    await listWin.getByRole("button", { name: "更多操作", exact: true }).first().click();
+    await page.getByRole("menuitem", { name: "引用到整篇笔记", exact: true }).click();
 
     await expect(articleField).toBeFocused();
     await expect(articleField).toHaveValue(/总览开头：/);
@@ -2557,6 +2568,37 @@ test("passage editor preserves drafts on re-entry, serializes switches and color
     const beforeToolbarColor = marks.size;
     await toolbar.getByRole("button", { name: "粉色下划线", exact: true }).click();
     await expect.poll(() => marks.size).toBe(beforeToolbarColor + 1);
+
+    // Card list UX: highlight-only filter, card menu keyboard/Escape layering, and delete-cancel stays on list.
+    await win.getByRole("button", { name: "返回划线列表", exact: true }).click();
+    const listDlg = page.getByRole("dialog", { name: "本文划线与笔记", exact: true });
+    await expect(listDlg).toBeVisible();
+    const highlightFilter = listDlg.getByRole("button", { name: "仅划线", exact: true });
+    await expect(highlightFilter).toBeEnabled();
+    await highlightFilter.click();
+    const addNoteBtn = listDlg.getByRole("button", { name: "添加笔记", exact: true });
+    await expect(addNoteBtn).toBeVisible();
+    const cardMore = listDlg.getByRole("button", { name: "更多操作", exact: true });
+    await cardMore.focus();
+    await page.keyboard.press("ArrowDown");
+    const cardMenu = page.getByRole("menu");
+    await expect(cardMenu).toBeVisible();
+    const menuBox = (await cardMenu.boundingBox())!;
+    assert.ok(menuBox.y >= 0 && menuBox.y + menuBox.height <= 800 && menuBox.x + menuBox.width <= 1280, "card menu must not clip outside viewport");
+    await page.keyboard.press("Escape");
+    await expect(cardMenu).toHaveCount(0);
+    await expect(listDlg).toBeVisible();
+    await expect(cardMore).toBeFocused();
+    await cardMore.click();
+    await page.getByRole("menuitem", { name: "删除划线", exact: true }).click();
+    const delHighlightDlg = page.getByRole("dialog", { name: "删除划线", exact: true });
+    await delHighlightDlg.getByRole("button", { name: "取消", exact: true }).click();
+    await expect(listDlg).toBeVisible();
+    await cardMore.click();
+    await page.getByRole("menuitem", { name: "删除划线", exact: true }).click();
+    await page.getByRole("dialog", { name: "删除划线", exact: true }).getByRole("button", { name: "确认删除", exact: true }).click();
+    await expect(listDlg.getByRole("button", { name: "全部", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(highlightFilter).toBeDisabled();
   } finally {
     holdNextWrite?.resolve();
     await browser.close();
@@ -2667,7 +2709,9 @@ test("workspace covers search isolation, tooltip/focus Escape, resize clamping, 
     await expect(passagesTab).toBeFocused();
     await expect(passagesTab).toHaveAttribute("aria-selected", "true");
     // P0-3 + P1-9b: Quote into article without replacing hidden selection; fence stays closed.
-    await page.getByRole("button", { name: "引用到整篇", exact: true }).click();
+    const listDialog = page.getByRole("dialog", { name: "本文划线与笔记", exact: true });
+    await listDialog.getByRole("button", { name: "更多操作", exact: true }).click();
+    await page.getByRole("menuitem", { name: "引用到整篇笔记", exact: true }).click();
     await expect(articleField).toBeFocused();
     await expect(articleField).toHaveValue(/^KEEP_SEL/);
     await expect(articleField).toHaveValue(/\[定位原文\]\(#passage-/);
@@ -2695,7 +2739,8 @@ test("workspace covers search isolation, tooltip/focus Escape, resize clamping, 
     const bigText = "a".repeat(19950);
     await articleField.fill(bigText);
     await passagesTab.click();
-    await page.getByRole("button", { name: "引用到整篇", exact: true }).click();
+    await page.getByRole("dialog", { name: "本文划线与笔记", exact: true }).getByRole("button", { name: "更多操作", exact: true }).click();
+    await page.getByRole("menuitem", { name: "引用到整篇笔记", exact: true }).click();
     await expect(articleWin.getByText(/20,000 字上限/)).toBeVisible();
     await expect(articleField).toHaveValue(bigText);
 

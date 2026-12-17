@@ -11,7 +11,7 @@ import {colors,deleteLabel,writeMark,type Selection} from './passage-note.ts';
 import PassageNote,{type PassageEditorBridge} from './PassageNote.tsx';
 import PassageDialog from './PassageDialog.tsx';
 import PassageShare from './PassageShare.tsx';
-import PassageEntries from './PassageEntries.tsx';
+import PassageList from './PassageList.tsx';
 import {passageUrl} from './passage-text.ts';
 import {anchorPosition,usePassageSelection,usePassageToolbar} from './usePassageSelection.ts';
 import './passages.css';
@@ -353,7 +353,7 @@ export default function PassageTools({
     const wasDeleteOnly=!!editing?.startDeleting&&inDeleteDialog;
     setEditing(null);
     setInDeleteDialog(false);
-    if(reason==='back'){onOpenPassages();restoreListFocus();return;}
+    if(reason==='back'||(reason==='close'&&wasFromList&&wasDeleteOnly)){onOpenPassages();restoreListFocus();return;}
     if(!workspaceOpenRef.current)return;
     if(reason==='close'||(reason==='done'&&!wasFromList&&!wasDeleteOnly)){onCloseWorkspace();return;}
     if(reason==='done'&&wasFromList){onOpenPassages();restoreListFocus();return;}
@@ -397,6 +397,11 @@ export default function PassageTools({
   const highlightOnlyCount=visible.length-notedCount;
   const filteredMarks=listFilter==='noted'?visible.filter(m=>m.note.trim())
     :listFilter==='highlight'?visible.filter(m=>!m.note.trim()):visible;
+  useEffect(()=>{
+    if((listFilter==='noted'&&notedCount===0)||(listFilter==='highlight'&&highlightOnlyCount===0)){
+      setListFilter('all');
+    }
+  },[listFilter,notedCount,highlightOnlyCount]);
   const currentEditing=!!editing&&!inDeleteDialog;
 
   return <>
@@ -518,9 +523,9 @@ export default function PassageTools({
     {owner&&!checking&&workspaceOpen&&portalHost&&!currentEditing&&createPortal(<div className="passage-list-pane">
       <div className="note-window-subbar">
         <div className="passage-filter-pills" role="group" aria-label="筛选划线">
-          <button type="button" aria-pressed={listFilter==='all'} onClick={()=>setListFilter('all')}>全部 ({visible.length})</button>
-          <button type="button" aria-pressed={listFilter==='noted'} onClick={()=>setListFilter('noted')}>有笔记 ({notedCount})</button>
-          <button type="button" aria-pressed={listFilter==='highlight'} onClick={()=>setListFilter('highlight')}>仅划线 ({highlightOnlyCount})</button>
+          <button type="button" aria-pressed={listFilter==='all'} onClick={()=>setListFilter('all')}>全部</button>
+          <button type="button" aria-pressed={listFilter==='noted'} disabled={notedCount===0} onClick={()=>setListFilter('noted')}>有笔记</button>
+          <button type="button" aria-pressed={listFilter==='highlight'} disabled={highlightOnlyCount===0} onClick={()=>setListFilter('highlight')}>仅划线</button>
         </div>
       </div>
       <div className="note-window-scroll">
@@ -529,20 +534,23 @@ export default function PassageTools({
           <ul className="passage-entries">{drafts.filter((draft,index)=>drafts.findIndex(item=>samePassage(item.target,draft.target))===index)
             .map(({target})=><li key={target.bodyKey+':'+target.start+':'+target.end} data-color={target.color}>
               <blockquote>{target.quote}</blockquote>
-              <div className="passage-entry-actions">{target.bodyKey!==bodyKey&&<span className="passage-entry-badge">早前版本</span>}
+              <div className="passage-entry-actions">{target.bodyKey!==bodyKey&&<span className="passage-entry-badge">原文已更新</span>}
                 <button type="button" data-passage-draft={target.bodyKey+':'+target.start+':'+target.end} onClick={()=>openNote(target,marks.find(item=>samePassage(item,target)),true)}>查看草稿</button>
               </div>
             </li>)}</ul>
         </section>}
         {loading?<p role="status">正在载入划线…</p>:loadError?<p role="alert" className="passage-alert">{loadError} <button type="button" className="passage-reload" disabled={busy} onClick={()=>void reload()}>重新载入</button></p>
-          :filteredMarks.length?<PassageEntries marks={filteredMarks} bodyKey={bodyKey} actions={mark=><>
-            <button type="button" onClick={()=>{
+          :filteredMarks.length?<PassageList
+            marks={filteredMarks}
+            bodyKey={bodyKey}
+            onLocate={mark=>{
               if(locateMark(mark,false))setListIssue('');
               else setListIssue(mark.bodyKey===bodyKey?'这段文字目前无法定位，可展开正文中的代码块后重试。':'新版正文中未找到唯一可见的相同选段，已保留早前摘录。');
-            }}>{mark.bodyKey===bodyKey?'定位原文':'在新版中查找'}</button>
-            <button type="button" data-passage-edit={mark.id} onClick={()=>openNote(mark,mark,true)}>{mark.note.trim()?'编辑笔记':'添加笔记'}</button>
-            <button type="button" onClick={()=>onQuoteToArticle(mark,mark.bodyKey)}>引用到整篇</button>
-          </>}/>:<p className="note-window-hint">{visible.length?'当前筛选下没有内容。':'本文还没有划线。选中正文即可高亮、写笔记或引用到整篇笔记。'}</p>}
+            }}
+            onEdit={mark=>openNote(mark,mark,true)}
+            onQuoteToArticle={mark=>onQuoteToArticle(mark,mark.bodyKey)}
+            onDelete={mark=>openNote(mark,mark,true,true)}
+          />:<p className="note-window-hint">{visible.length?'当前筛选下没有内容。':'本文还没有划线。选中正文即可高亮、写笔记或引用到整篇笔记。'}</p>}
         {listIssue&&<p role="status" className="passage-hint">{listIssue}</p>}
       </div>
     </div>,portalHost)}

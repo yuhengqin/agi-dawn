@@ -431,7 +431,7 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
           aria-controls={articlePanelId} tabIndex={activeTab==="article"?0:-1} onClick={()=>switchTab("article")}>整篇笔记</button>
         <button ref={passagesTabRef} type="button" role="tab" aria-selected={activeTab==="passages"}
           aria-controls={passagesPanelId} tabIndex={activeTab==="passages"?0:-1} onClick={()=>switchTab("passages")}>
-          划线与笔记
+          划线与笔记{passageState.count>0&&<span className="note-tab-count"> {passageState.count}</span>}
         </button>
       </div>:undefined}
       headerActions={unified&&activeTab==="passages"&&passageState.view==="edit"?<div className="note-window-header-actions" ref={setPassageHeaderHost}/>:undefined}
