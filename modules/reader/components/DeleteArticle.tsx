@@ -1,3 +1,4 @@
+import {toast} from "../../../apps/web/app/components/ui/Toast.tsx";
 import {useEffect,useState} from "react";
 import {useNavigate} from "react-router";
 import {ReasonDialog} from "../../../apps/web/app/features/admin/ui.tsx";
@@ -24,6 +25,7 @@ export default function DeleteArticle({articleId,articleListUrl,unsaved,busy}:{a
     setSaving(true);
     try {
       await ownerRequest(base,"DELETE",{version:preview.version});
+      toast("文章已移入回收站，7 天内可恢复","ok",{duration:4000});
       await navigate(articleListUrl,{replace:true});
       return true;
     } catch(error) {

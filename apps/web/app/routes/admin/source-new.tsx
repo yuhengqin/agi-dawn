@@ -1,3 +1,4 @@
+import { toast } from "../../components/ui/Toast";
 import { SITE, SOURCE_DEFAULTS } from "@agidawn/site";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
@@ -128,7 +129,7 @@ export default function NewSource() {
                   { label: "create", revalidate: false },
                 );
                 if (!r) return false;
-                if (r.created) { markSaved(); void navigate(`/admin/sources/${encodeURIComponent(r.source.id)}`); }
+                if (r.created) { markSaved(); toast("信源已创建","ok",{key:"/api/admin/sources"}); void navigate(`/admin/sources/${encodeURIComponent(r.source.id)}`); }
                 else setDuplicate({ ...key, result: r.duplicate });
                 return true;
               }}>

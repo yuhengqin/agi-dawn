@@ -10,7 +10,7 @@ import { useAdminAction } from "../../features/admin/action";
 import { HEALTH_LABEL, RECEIPT_LABEL, RUN_LABEL } from "../../features/admin/labels";
 import { ago, bj, duration, num } from "../../features/admin/format";
 import { AdminPage, Badge, Button, Card, DataTable, Dot, Empty, Field, Json, ReasonDialog, Select, Stat, Time } from "../../features/admin/ui";
-import { toast } from "../../features/admin/toast";
+import { toast } from "../../components/ui/Toast";
 import { loadParts } from "../../site-modules";
 
 
@@ -273,7 +273,7 @@ function Overview({r}:{r:AdminRuns}) {
           if (!requeue || !unchanged || retryFailed) return false;
           const result = await run<AdminRetryResult>("POST", CONFIRMED_RETRY_PATH,
             { ...requeue, reason }, { label: "requeue" });
-          if (result) toast(`已重置 ${result.requeued} 篇，其中 ${result.queued} 篇已新建队列任务`, "ok");
+          if (result) toast(`已重置 ${result.requeued} 篇，其中 ${result.queued} 篇已新建队列任务`, "ok", { key: CONFIRMED_RETRY_PATH, duration: 4000 });
           else setRetryFailed(true);
           return result !== null;
         }}

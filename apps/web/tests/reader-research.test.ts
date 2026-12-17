@@ -190,7 +190,7 @@ test('private research keeps citations across tabs, resolves stale drafts and cl
     await expect(button('保存专题笔记')).toBeDisabled();
     await button('重新载入核对').click();await expect(page.getByText('另一窗口的记录')).toBeVisible();
     await expect(memo).toHaveValue('草稿');await memo.fill('**核对后保存**');
-    await button('保存专题笔记').click();await expect(page.getByText('专题笔记已保存。')).toBeVisible();
+    await button('保存专题笔记').click();await expect(page.getByRole('status',{name:'操作提示'}).getByText('专题笔记已保存')).toBeVisible();
     const download=page.waitForEvent('download');await button('导出已存内容').click();
     assert.equal((await download).suggestedFilename(),'research-topic.md');
     await button('预览').click();await expect(page.locator('strong').filter({hasText:'核对后保存'})).toBeVisible();
@@ -233,7 +233,9 @@ test('only the owner can continue from an article title or selection into scoped
     await expect.poll(()=>queries).toEqual([{question:source.title,scope:'notes'}]);
     await visit(page,article);await expect(notes).toBeVisible();
     await page.getByRole('region',{name:'文章正文'}).locator('p').evaluate(p=>getSelection()!.selectAllChildren(p));
-    await page.getByRole('link',{name:'相似段落',exact:true}).click();
+    const toolbar=page.getByRole('group',{name:'选中文字操作'});
+    await toolbar.getByRole('button',{name:'更多操作',exact:true}).click();
+    await toolbar.getByRole('menuitem',{name:'相似段落',exact:true}).click();
     await expect.poll(()=>queries[1]).toEqual({question:'Check the original observation.',scope:'articles',excludeArticle:'study'});
     assert.equal(page.url(),web.origin+'/admin/reader/research?article=study');
     await expect(page.getByRole('article')).toContainText(hit.text);

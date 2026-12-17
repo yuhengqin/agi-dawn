@@ -1,5 +1,6 @@
 import {useId,useLayoutEffect,useRef,type ReactNode,type RefObject} from 'react';
 import {IconClose} from '../../../apps/web/app/components/icons.tsx';
+import {ToastTarget} from '../../../apps/web/app/components/ui/Toast.tsx';
 
 export default function PassageDialog({title,onClose,onSave,returnTo,children}:{title:string;onClose:()=>void;onSave?:()=>void;returnTo:RefObject<HTMLElement|null>;children:ReactNode}){
   const dialog=useRef<HTMLDialogElement>(null),backdropDown=useRef(false),id=useId();
@@ -32,6 +33,7 @@ export default function PassageDialog({title,onClose,onSave,returnTo,children}:{
       backdropDown.current=false;
       if(wasBackdrop&&outside(event))onClose();
     }}>
+    <ToastTarget/>
     <header><h2 id={id}>{title}</h2><button type="button" className="passage-close" aria-label="关闭" onClick={onClose}><IconClose/></button></header>
     {children}
   </dialog>;

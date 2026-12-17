@@ -1,3 +1,4 @@
+import {toast} from "../../../apps/web/app/components/ui/Toast.tsx";
 import {useEffect,useRef,useState} from 'react';
 import {Link,useLocation} from 'react-router';
 import {fullDateTime} from '../../../apps/web/app/lib/format.ts';
@@ -39,7 +40,7 @@ export default function SnapshotReading({snapshot,libraryReturnSearch}:{snapshot
     <div className="my-3 flex flex-wrap gap-4 text-sm">
       <a className="text-accent underline" href={'/api/admin/reader/snapshots/'+snapshot.id+'/export.zip'}>下载离线 ZIP</a>
       <a className="text-accent underline" href={snapshot.originalUrl} target="_blank" rel="noreferrer">对照原文</a>
-      {missing.length>0&&<button className="text-accent underline" onClick={async()=>{try{await ownerRequest('/api/admin/reader/snapshots/'+snapshot.id+'/retry','POST',{});setMessage('正在重新获取图片，请稍后刷新。');}catch(error){setMessage(error instanceof Error?error.message:'重试失败');}}}>重试缺失图片</button>}
+      {missing.length>0&&<button className="text-accent underline" onClick={async()=>{try{await ownerRequest('/api/admin/reader/snapshots/'+snapshot.id+'/retry','POST',{});setMessage('');toast('已提交图片重试任务，请稍后刷新','ok',{duration:4000});}catch(error){setMessage(error instanceof Error?error.message:'重试失败');}}}>重试缺失图片</button>}
     </div>
     {message&&<p role="status">{message}</p>}{snapshot.issues.map((issue,index)=><p className="my-2 text-sm text-ink-3" key={index}>{issue.message}</p>)}
     {snapshot.quality==='partial'&&!snapshot.issues.length&&<p className="my-3 text-sm text-ink-3">正文可能缺少部分内容，请对照原文。</p>}
@@ -50,7 +51,6 @@ export default function SnapshotReading({snapshot,libraryReturnSearch}:{snapshot
       {reading.offer?.position&&<button className="min-h-11 rounded-control border border-line px-4 text-accent" onClick={reading.resume}>继续阅读（{Math.round(reading.offer.position.progress*100)}%）</button>}
       {reading.offer?.previous&&<p className="text-ink-3">上次阅读的位置与这篇正文不匹配。<Link state={libraryReturn(state)} className="text-accent underline" to={withLibrarySearch('/admin/reader/snapshots/'+reading.offer.previous.snapshotId,libraryReturnSearch)}>打开上次阅读的原文</Link></p>}
       {reading.error&&<p role="alert" className="text-hot">{reading.error} <button className="min-h-11 text-accent underline" disabled={reading.loading} onClick={reading.reload}>载入阅读位置</button></p>}
-      {reading.message&&<p role="status" className="mt-2 text-ink-3">{reading.message}</p>}
     </div>
     <div className="relative grid gap-8 lg:grid-cols-[minmax(0,1fr)_200px]">
       <div className="min-w-0">

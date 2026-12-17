@@ -348,7 +348,7 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
           const p = patch();
           if (!p) return false;
           const body: AdminSourceUpdate = { patch: p, version: new Date(s.updated_at).toISOString(), reason };
-          const r = await run("PATCH", base, body, { label: "save", success: "已保存" });
+          const r = await run("PATCH", base, body, { label: "save", success: "信源已保存" });
           if (r !== null) discard();
           else failed();
           return r !== null;
@@ -363,7 +363,7 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
         busy={pending === "toggle"}
         onClose={() => setDialog(null)}
         onSubmit={async (reason) => {
-          const r = await run("PATCH", base, { patch: { enabled: !s.enabled }, version: new Date(s.updated_at).toISOString(), reason }, { label: "toggle", success: s.enabled ? "已暂停" : "已恢复" });
+          const r = await run("PATCH", base, { patch: { enabled: !s.enabled }, version: new Date(s.updated_at).toISOString(), reason }, { label: "toggle", success: s.enabled ? "已暂停采集" : "已恢复采集" });
           if (r === null) failed();
           return r !== null;
         }}

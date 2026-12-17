@@ -10,7 +10,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { Route } from "./+types/root";
 import "./app.css";
 import { Sidebar } from "./components/shell/Sidebar";
-import { Toaster } from "./features/admin/toast";
+import { ToastProvider } from "./components/ui/Toast";
 import { InfoDialogs } from "./components/shell/InfoDialogs";
 import { TabBar } from "./components/shell/TabBar";
 import { PullToRefresh } from "./components/shell/PullToRefresh";
@@ -70,7 +70,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <Links />
       </head>
       <body>
-        {children}
+        <ToastProvider>{children}</ToastProvider>
         <ScrollRestoration getKey={(location) => location.key} />
         <Scripts />
       </body>
@@ -144,14 +144,13 @@ export default function App() {
     return () => document.removeEventListener("touchstart", noop);
   }, []);
   // The admin has its own chrome.
-  if (pathname === "/admin" || pathname.startsWith("/admin/")) return <><Outlet /><Toaster /></>;
+  if (pathname === "/admin" || pathname.startsWith("/admin/")) return <Outlet />;
   return (
     <>
       <ReaderQueryProvider><SiteShell changelogVersion={meta.changelogVersion}>
         <Outlet />
       </SiteShell></ReaderQueryProvider>
       {webModules().map((m) => m.root?.Bottom && <m.root.Bottom key={m.name} />)}
-      <Toaster />
     </>
   );
 }

@@ -8,10 +8,11 @@ export type NoteSession = {csrf: string; storage: NoteDrafts; signal: AbortSigna
 export function createArticleNote(
   base: string, csrf: string, initial: ReaderNote, storage: NoteDrafts,
   render: (view: NoteView<ReaderNote>) => void,
+  onManualSave: () => void,
 ) {
   const lifetime = new AbortController();
   const editor = createNoteEditor({
-    kind: "article", initial, storage: storage?.article, render,
+    kind: "article", initial, storage: storage?.article, render, onManualSave,
     async write(saved, text) {
       const patch = {expectedVersion: saved.version, text};
       const note = await ownerRequest<ReaderNote>(base + "/note", "PUT", patch, writeOptions(csrf, patch));

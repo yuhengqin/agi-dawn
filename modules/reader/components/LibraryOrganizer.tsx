@@ -1,3 +1,4 @@
+import {toast} from "../../../apps/web/app/components/ui/Toast.tsx";
 import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {Link,useLocation,useOutletContext,useRevalidator} from "react-router";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -28,9 +29,9 @@ export default function LibraryOrganizer({items,filters,navigating,returnSearch,
   const visibleTopics=filters.topics.filter(t=>(t.name+" "+t.definition).toLowerCase().includes(topicSearch.trim().toLowerCase()));
   const [actions,setActions]=useState<Record<string,"add"|"remove"|"">>({}),[review,setReview]=useState(false),[editing,setEditing]=useState(false);
   const [kind,setKind]=useState<"classification"|"state">("classification"),[starred,setStarred]=useState(""),[status,setStatus]=useState<ReaderState["status"]|"">("");
-  const [saving,setSaving]=useState(false),[exporting,setExporting]=useState(false),[message,setMessage]=useState(""),[error,setError]=useState("");
+  const [saving,setSaving]=useState(false),[exporting,setExporting]=useState(false),[error,setError]=useState("");
   const savingRef=useRef(false),selectAll=useRef<HTMLInputElement>(null),trigger=useRef<HTMLButtonElement>(null);
-  const results=useRef<HTMLDivElement>(null),feedback=useRef<HTMLParagraphElement>(null);
+  const results=useRef<HTMLDivElement>(null);
   const dialog=useRef<HTMLDivElement>(null),heading=useRef<HTMLHeadingElement>(null),check=useRef<HTMLButtonElement>(null);
   useLayoutEffect(()=>{
     if(!editing)return;
@@ -65,7 +66,7 @@ export default function LibraryOrganizer({items,filters,navigating,returnSearch,
   // A refreshed result page must never retain hidden selections or old versions.
   useEffect(()=>{reset();},[items]);
   useEffect(()=>{if(selectAll.current)selectAll.current.indeterminate=chosen.length>0&&chosen.length<items.length;},[chosen.length,items.length]);
-  const select=(ids:string[])=>{setSelected(ids);setReview(false);setError("");setMessage("");};
+  const select=(ids:string[])=>{setSelected(ids);setReview(false);setError("");};
   const starFocus=useRef<{id:string;index:number}|null>(null);
   const [starError,setStarError]=useState("");
   useLayoutEffect(()=>{
@@ -83,14 +84,17 @@ export default function LibraryOrganizer({items,filters,navigating,returnSearch,
     if(savingRef.current || busy || chosen.length)return;
     if(document.activeElement===button)starFocus.current={id:item.id,index:items.indexOf(item)};
     setStarError("");
-    savingRef.current=true;setSaving(true);setMessage("");setError("");
+    savingRef.current=true;setSaving(true);setError("");
     try{
-      await ownerRequest("/api/admin/reader/articles/"+item.id+"/state","PATCH",{expectedVersion:item.state.version,starred:!item.state.starred});
-      setMessage(item.state.starred?"已取消收藏":"已收藏文章");
+      const next=await ownerRequest<ReaderState>("/api/admin/reader/articles/"+item.id+"/state","PATCH",{expectedVersion:item.state.version,starred:!item.state.starred});
+      toast(next.starred?"已收藏文章":"已取消收藏","ok",{key:"star-"+item.id,duration:2000});
       await revalidator.revalidate();
     }catch(error){
       if(error instanceof OwnerRequestError&&error.status===401)expireSession();
-      else setStarError(item.id);
+      else {
+        setStarError(item.id);
+        toast("未能确认收藏状态，请重新载入列表核对","error",{key:"star-"+item.id});
+      }
     }finally{savingRef.current=false;setSaving(false);}
   };
   const toolbar=useRef<HTMLFieldSetElement>(null);
@@ -102,10 +106,10 @@ export default function LibraryOrganizer({items,filters,navigating,returnSearch,
     const payload:BulkClassificationPatch|BulkReaderStatePatch=kind==="state"
       ?{articles:chosen.map(item=>({id:item.id,expectedVersion:item.state.version})),...(starred?{starred:starred==="true"}:{}),...(status?{status}:{})}
       :{articles:chosen.map(item=>({id:item.id,expectedVersion:item.classificationVersion})),...(category?{category:category==="uncategorized"?null:category}:{}),addTopicSlugs:additions.map(t=>t.slug),removeTopicSlugs:removals.map(t=>t.slug)};
-    savingRef.current=true;setSaving(true);setMessage("");setError("");
+    savingRef.current=true;setSaving(true);setError("");
     try{
       const result=await ownerRequest<BulkClassificationResult|BulkReaderStateResult>("/api/admin/reader/"+kind,"PATCH",payload);
-      reset();setMessage(`已整理${result.selected}篇，其中${result.changed}篇有变更。列表已按原条件刷新。`);
+      reset();toast(`已整理 ${result.selected} 篇文章，其中 ${result.changed} 篇有变更`,"ok",{duration:4000});
       await revalidator.revalidate();
     }catch(error){
       if(error instanceof OwnerRequestError&&error.status===401)expireSession();
@@ -132,7 +136,7 @@ export default function LibraryOrganizer({items,filters,navigating,returnSearch,
           onCloseAutoFocus={event=>{
             event.preventDefault();
             if (trigger.current&&!trigger.current.matches(":disabled")) trigger.current.focus({preventScroll:true});
-            else (feedback.current??results.current)?.focus();
+            else results.current?.focus();
           }}>
           <div className="flex items-center justify-between gap-4">
             <Dialog.Title className="text-lg font-semibold">批量整理</Dialog.Title>
@@ -183,12 +187,11 @@ export default function LibraryOrganizer({items,filters,navigating,returnSearch,
         </div>
       </fieldset>
     </form>
-    {error&&<div className="mt-4"><p role="alert" className="text-hot">{error}</p><button type="button" disabled={busy} className={button+" mt-3"} onClick={()=>{reset();setMessage("");void revalidator.revalidate();}}>重新载入列表并清除选择</button></div>}
+    {error&&<div className="mt-4"><p role="alert" className="text-hot">{error}</p><button type="button" disabled={busy} className={button+" mt-3"} onClick={()=>{reset();void revalidator.revalidate();}}>重新载入列表并清除选择</button></div>}
         </Dialog.Content>
       </Dialog.Overlay>
     </Dialog.Portal>
     </Dialog.Root>
-    {message&&<p ref={feedback} tabIndex={-1} role="status" className="my-3 scroll-mt-24 text-sm">{message}</p>}
     {!editing&&error&&<p role="alert" className="my-2 text-sm text-hot">{error} <button type="button" className="underline" onClick={()=>void revalidator.revalidate()}>重新载入列表</button></p>}
     <fieldset disabled={busy} className="min-w-0" onFocusCapture={event=>{
       const bottom=toolbar.current?.getBoundingClientRect().bottom;

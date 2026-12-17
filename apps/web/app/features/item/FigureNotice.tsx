@@ -1,3 +1,4 @@
+import { toast } from "../../components/ui/Toast";
 import {lazy,Suspense,useEffect,useId,useRef,useState} from 'react';
 import type {BodyIssue} from '@agidawn/contracts/site';
 import {IconClose,IconInfo} from '../../components/icons';
@@ -32,6 +33,7 @@ export function FigureNotice({issues,onDismiss}:{issues:BodyIssue[];onDismiss:()
   const hide=(all:boolean)=>{
     const saved=all?hideFigureNotices():true;
     if(!all)setDismissed(true);
+    else if(saved)toast('已隐藏图表提示','ok',{key:'figures',public:true});
     setExpanded(false);setMessage(saved?'':'已在当前标签页隐藏，浏览器未能记住设置。');onDismiss();
   };
   if(!issues.length||(hidden&&!message))return null;

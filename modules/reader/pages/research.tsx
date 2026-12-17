@@ -1,3 +1,4 @@
+import {toast} from "../../../apps/web/app/components/ui/Toast.tsx";
 import {useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {Link,useLoaderData,type LoaderFunctionArgs} from 'react-router';
 import {SITE} from '@agidawn/site';
@@ -84,6 +85,7 @@ function ExportTopic({id,disabled}:{id:string;disabled:boolean}){
       url.current=URL.createObjectURL(file);
       const link=document.createElement('a');
       link.href=url.current;link.download='research-'+id+'.md';link.click();
+      toast('专题已生成，开始下载');
     }catch{if(!abort.signal.aborted)setFailed(true);}
     finally{if(!abort.signal.aborted){active.current=null;setPending(false);}}
   };

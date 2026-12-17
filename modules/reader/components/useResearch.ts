@@ -1,3 +1,4 @@
+import {toast} from "../../../apps/web/app/components/ui/Toast.tsx";
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {useBlocker,useLocation,useNavigationType,useOutletContext} from 'react-router';
 import {ownerRequest,OwnerRequestError} from '../client.ts';
@@ -114,8 +115,13 @@ export function useResearch(home:ResearchHome,article:string|null){
         setTab(restoreTab??(!reopening?tabs.current.get(saved.id):undefined)??(saved.unread?'inbox':'pins'));
       }
       if(creating)setTab(result||searching?'results':'pins');
-      if(creating)setNotice('已保存问题。后续发现的相关段落将出现在“新线索”中。');
-      else if(saving)setNotice(edit?.memo!==undefined?'专题笔记已保存。':edit?.pins?'专题材料已更新。':edit?.read?'已标记为已阅。':saved.tracking?'已恢复跟踪。':'已暂停跟踪。');
+      if(creating)toast('问题已保存');
+      else if(saving){
+        if(edit?.memo!==undefined)toast('专题笔记已保存');
+        else if(edit?.pins)toast(saved.pins.length>(active?.pins.length??0)?'已收录到专题':'已移出专题','ok',{key:'research-pins'});
+        else if(edit?.read)toast(`已标记 ${edit.read.length} 条线索为已阅`);
+        else toast(saved.tracking?'已恢复跟踪':'已暂停跟踪','ok',{key:'tracking'});
+      }
       else if(action==='reload')setNotice('已载入保存的版本。');
     }catch(err){
       if(abort.signal.aborted)return;
@@ -141,7 +147,7 @@ export function useResearch(home:ResearchHome,article:string|null){
     setPending(true);
     try{
       const data=await ownerRequest<{items:ResearchHome['questions']}>(base,'GET',undefined,{signal:abort.signal});
-      if(!abort.signal.aborted){setQuestions(data.items);setProblem('');setNotice('专题列表已更新。');}
+      if(!abort.signal.aborted){setQuestions(data.items);setProblem('');toast('专题列表已更新');}
     }catch{if(!abort.signal.aborted)setProblem('未能更新专题列表，请重试。');}
     finally{if(!abort.signal.aborted){writing.current=null;setPending(false);}}
   };

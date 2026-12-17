@@ -1,3 +1,4 @@
+import {toast} from "../../../apps/web/app/components/ui/Toast.tsx";
 import {useEffect,useRef,useState} from "react";
 import {Link,useOutletContext} from "react-router";
 import {OwnerRequestError,ownerRequest} from "../client.ts";
@@ -13,14 +14,14 @@ function href(filters:ReaderViewQuery){const query=new URLSearchParams();for(con
 export function describeLibraryQuery(q:ReaderViewQuery,catalog:LibraryFilters){return [q.q&&"关键词："+q.q,q.sourceId&&"来源："+(catalog.sources.find(s=>s.id===q.sourceId)?.name??q.sourceId),q.category&&"类别："+(catalog.categories.find(c=>c.id===q.category)?.name??q.category),q.topic&&"主题："+(catalog.topics.find(t=>t.slug===q.topic)?.name??q.topic),q.starred&&"收藏："+(q.starred==="true"?"已收藏":"未收藏"),q.status&&"阅读状态："+statuses[q.status],q.hasNote&&"笔记："+noteFilterLabels[q.hasNote as keyof typeof noteFilterLabels],q.sort==='note-updated'&&"排序：笔记最近更新",(q.dateFrom||q.dateTo)&&`${q.dateField==='note-updated'?'笔记更新':'收录'}日期（北京时间）：${q.dateFrom??'不限'} 至 ${q.dateTo??'不限'}`].filter(Boolean).join("；")||"全部文章";}
 function missingReference(q:ReaderViewQuery,catalog:LibraryFilters){return [q.sourceId&&!catalog.sources.some(s=>s.id===q.sourceId)&&"来源已不存在",q.category&&!catalog.categories.some(c=>c.id===q.category)&&"类别已不存在",q.topic&&!catalog.topics.some(t=>t.slug===q.topic)&&"主题已不存在"].filter(Boolean).join("、");}
 function useCommand(){
-  const [busy,setBusy]=useState(false),[error,setError]=useState(""),[message,setMessage]=useState(""),running=useRef(false);
+  const [busy,setBusy]=useState(false),[error,setError]=useState(""),running=useRef(false);
   const {expireSession}=useOutletContext<{expireSession:()=>void}>();
   const run=async(work:()=>Promise<string>)=>{
-    if(running.current)return;running.current=true;setBusy(true);setError("");setMessage("");
-    try{setMessage(await work());}catch(error){if(error instanceof OwnerRequestError&&error.status===401)expireSession();else setError(error instanceof OwnerRequestError?`${error.message}。输入已保留。`:"未能确认保存结果，输入已保留，请刷新视图列表核对后再操作。");}
+    if(running.current)return;running.current=true;setBusy(true);setError("");
+    try{toast(await work());}catch(error){if(error instanceof OwnerRequestError&&error.status===401)expireSession();else setError(error instanceof OwnerRequestError?`${error.message}。输入已保留。`:"未能确认保存结果，输入已保留，请刷新视图列表核对后再操作。");}
     finally{running.current=false;setBusy(false);}
   };
-  return {busy,error,message,run,clear:()=>{setError("");setMessage("");}};
+  return {busy,error,run,clear:()=>setError("")};
 }
 
 function ViewEditor({item,applied,catalog,onChanged,onDeleted}:{item:SavedReaderView;applied:ReaderViewQuery;catalog:LibraryFilters;onChanged:(item:SavedReaderView)=>void;onDeleted:(id:string)=>void}){
@@ -33,16 +34,16 @@ function ViewEditor({item,applied,catalog,onChanged,onDeleted}:{item:SavedReader
     {missing?<><h3 className="font-semibold">{item.name}</h3><p className="mt-2 text-sm text-hot">{missing}，请先用当前条件更新视图。</p></>:<h3><Link className="inline-flex min-h-12 items-center text-accent underline" aria-label={"打开视图："+item.name} to={href(item.filters)}>{item.name}</Link></h3>}
     <p className="mt-1 break-words text-sm leading-relaxed text-ink-3">{describeLibraryQuery(item.filters,catalog)}</p>
     <details className="mt-2"><summary className="min-h-12 cursor-pointer py-3 text-accent">管理视图</summary>
-      <form method="post" action="/admin/reader" aria-label={"管理视图："+item.name} aria-busy={command.busy} onSubmit={event=>{event.preventDefault();void command.run(async()=>{const value=await ownerRequest<SavedReaderView>(base+"/"+current.id,"PATCH",{expectedVersion:current.version,name});accept(value);return "名称已保存";});}}>
+      <form method="post" action="/admin/reader" aria-label={"管理视图："+item.name} aria-busy={command.busy} onSubmit={event=>{event.preventDefault();void command.run(async()=>{const value=await ownerRequest<SavedReaderView>(base+"/"+current.id,"PATCH",{expectedVersion:current.version,name});accept(value);return "视图名称已更新";});}}>
         <fieldset disabled={command.busy} className="min-w-0 space-y-3"><legend className="sr-only">编辑常用视图</legend>
           <label className="block text-sm">视图名称<input name="name" required maxLength={60} autoComplete="off" value={name} onChange={event=>{setName(event.target.value);command.clear();}} className={control}/></label>
           {dirty&&<p className="text-sm text-ink-3">名称修改尚未保存</p>}
           <div className="flex flex-wrap gap-3"><button type="submit" disabled={!dirty} className={primary}>{command.busy?"保存中…":"保存名称"}</button><button type="button" className={button} onClick={()=>void command.run(async()=>{const value=await ownerRequest<SavedReaderView>(base+"/"+current.id);accept(value);setConfirmation(null);return "已载入已保存版本";})}>载入已保存版本</button></div>
           <div className="flex flex-wrap gap-3"><button type="button" className={button} onClick={()=>{setConfirmation("update");command.clear();}}>用当前条件更新</button><button type="button" className={button} onClick={()=>{setConfirmation("delete");command.clear();}}>删除视图</button></div>
-          {confirmation==="update"&&<section aria-label="确认更新视图条件" className="space-y-3 border-y border-line py-4"><p>已保存条件：{describeLibraryQuery(current.filters,catalog)}</p><p>将替换为当前已应用条件：{describeLibraryQuery(applied,catalog)}</p><div className="flex flex-wrap gap-3"><button type="button" className={primary} onClick={()=>void command.run(async()=>{const value=await ownerRequest<SavedReaderView>(base+"/"+current.id,"PATCH",{expectedVersion:current.version,filters:applied});accept(value,!dirty);setConfirmation(null);return "条件已更新";})}>确认更新条件</button><button type="button" className={button} onClick={()=>setConfirmation(null)}>取消更新</button></div></section>}
-          {confirmation==="delete"&&<section aria-label="确认删除视图" className="space-y-3 border-y border-line py-4"><p>删除“{current.name}”视图？文章、私人笔记、收藏和阅读状态均保留。</p><div className="flex flex-wrap gap-3"><button type="button" className={primary} onClick={()=>void command.run(async()=>{await ownerRequest(base+"/"+current.id,"DELETE",{expectedVersion:current.version});onDeleted(current.id);return "视图已删除";})}>确认删除</button><button type="button" className={button} onClick={()=>setConfirmation(null)}>取消删除</button></div></section>}
+          {confirmation==="update"&&<section aria-label="确认更新视图条件" className="space-y-3 border-y border-line py-4"><p>已保存条件：{describeLibraryQuery(current.filters,catalog)}</p><p>将替换为当前已应用条件：{describeLibraryQuery(applied,catalog)}</p><div className="flex flex-wrap gap-3"><button type="button" className={primary} onClick={()=>void command.run(async()=>{const value=await ownerRequest<SavedReaderView>(base+"/"+current.id,"PATCH",{expectedVersion:current.version,filters:applied});accept(value,!dirty);setConfirmation(null);return "筛选条件已更新";})}>确认更新条件</button><button type="button" className={button} onClick={()=>setConfirmation(null)}>取消更新</button></div></section>}
+          {confirmation==="delete"&&<section aria-label="确认删除视图" className="space-y-3 border-y border-line py-4"><p>删除“{current.name}”视图？文章、私人笔记、收藏和阅读状态均保留。</p><div className="flex flex-wrap gap-3"><button type="button" className={primary} onClick={()=>void command.run(async()=>{await ownerRequest(base+"/"+current.id,"DELETE",{expectedVersion:current.version});onDeleted(current.id);return "常用视图已删除";})}>确认删除</button><button type="button" className={button} onClick={()=>setConfirmation(null)}>取消删除</button></div></section>}
         </fieldset>
-        {command.error&&<p role="alert" className="mt-3 text-hot">{command.error}</p>}{command.message&&<p role="status" className="mt-3">{command.message}</p>}
+        {command.error&&<p role="alert" className="mt-3 text-hot">{command.error}</p>}
       </form>
     </details>
   </section>;
@@ -50,7 +51,7 @@ function ViewEditor({item,applied,catalog,onChanged,onDeleted}:{item:SavedReader
 
 export default function SavedViews({query,catalog}:{query:Record<string,string>;catalog:LibraryFilters}){
   const applied=savedViewFilters(query);
-  const [items,setItems]=useState<SavedReaderView[]>([]),[refreshing,setRefreshing]=useState(true),[loadError,setLoadError]=useState(""),[name,setName]=useState(""),[message,setMessage]=useState("");
+  const [items,setItems]=useState<SavedReaderView[]>([]),[refreshing,setRefreshing]=useState(true),[loadError,setLoadError]=useState(""),[name,setName]=useState("");
   const requestId=useRef(0),pendingChanges=useRef(new Map<string,SavedReaderView|null>()),{expireSession}=useOutletContext<{expireSession:()=>void}>(),command=useCommand();
   const refresh=async()=>{
     const id=++requestId.current;pendingChanges.current.clear();setRefreshing(true);
@@ -64,17 +65,17 @@ export default function SavedViews({query,catalog}:{query:Record<string,string>;
     finally{if(id===requestId.current)setRefreshing(false);}
   };
   useEffect(()=>{void refresh();return()=>{requestId.current++;};},[]);
-  const changed=(value:SavedReaderView)=>{pendingChanges.current.set(value.id,value);setMessage("");setItems(rows=>rows.some(row=>row.id===value.id)?rows.map(row=>row.id===value.id?value:row):[...rows,value]);};
-  const deleted=(id:string)=>{pendingChanges.current.set(id,null);setItems(rows=>rows.filter(row=>row.id!==id));setMessage("视图已删除，文章及私人资料保留。");};
+  const changed=(value:SavedReaderView)=>{pendingChanges.current.set(value.id,value);setItems(rows=>rows.some(row=>row.id===value.id)?rows.map(row=>row.id===value.id?value:row):[...rows,value]);};
+  const deleted=(id:string)=>{pendingChanges.current.set(id,null);setItems(rows=>rows.filter(row=>row.id!==id));};
   return <section aria-label="常用视图" className="mt-1 min-w-0 break-words border-y border-line py-4">
     <button type="button" disabled={refreshing} className={button} onClick={()=>void refresh()}>{refreshing?"刷新中…":"刷新视图列表"}</button>
     <p className="mt-3 text-sm leading-relaxed text-ink-3">只保存当前已应用的条件，未提交的输入和分页会省略。日期保存为固定起止值，不随每天移动。打开视图从第一页查询当前结果。</p>
     {loadError&&<p role="alert" className="mt-3 text-hot">{loadError}</p>}
-    <form method="post" action="/admin/reader" aria-label="保存常用视图" aria-busy={command.busy} className="my-4" onSubmit={event=>{event.preventDefault();void command.run(async()=>{const value=await ownerRequest<SavedReaderView>(base,"POST",{name,filters:applied});changed(value);setName("");return "视图已保存";});}}>
+    <form method="post" action="/admin/reader" aria-label="保存常用视图" aria-busy={command.busy} className="my-4" onSubmit={event=>{event.preventDefault();void command.run(async()=>{const value=await ownerRequest<SavedReaderView>(base,"POST",{name,filters:applied});changed(value);setName("");return "常用视图已保存";});}}>
       <fieldset disabled={command.busy} className="min-w-0 space-y-3"><legend className="sr-only">保存当前已应用条件</legend><label className="block text-sm">视图名称<input name="name" required maxLength={60} autoComplete="off" value={name} onChange={event=>{setName(event.target.value);command.clear();}} className={control}/></label><button type="submit" className={primary}>{command.busy?"保存中…":"保存当前条件为视图"}</button></fieldset>
-      {command.error&&<p role="alert" className="mt-3 text-hot">{command.error}</p>}{command.message&&!name&&<p role="status" className="mt-3">{command.message}</p>}
+      {command.error&&<p role="alert" className="mt-3 text-hot">{command.error}</p>}
     </form>
     <div className="divide-y divide-line">{items.map(item=><ViewEditor key={item.id} item={item} applied={applied} catalog={catalog} onChanged={changed} onDeleted={deleted}/>)}</div>
-    {!items.length&&!refreshing&&!loadError&&<p className="mt-3 text-sm text-ink-3">尚无常用视图，可以保存当前条件。</p>}{message&&<p role="status" className="mt-3">{message}</p>}
+    {!items.length&&!refreshing&&!loadError&&<p className="mt-3 text-sm text-ink-3">尚无常用视图，可以保存当前条件。</p>}
   </section>;
 }

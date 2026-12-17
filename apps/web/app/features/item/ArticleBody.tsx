@@ -4,7 +4,8 @@
 import { Suspense, lazy, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { LightboxImage } from "../../components/ui/Lightbox";
-import { IconCheck, IconChevronDown, IconCopy } from "../../components/icons";
+import { IconChevronDown, IconCopy } from "../../components/icons";
+import { toast } from "../../components/ui/Toast";
 import { copyText } from "../../lib/clipboard";
 import { declaredLanguage, isPlainLanguage, languageLabel } from "./code-language";
 import katexCssUrl from "katex/dist/katex.min.css?url";
@@ -31,28 +32,24 @@ interface CodeControls {
 function CodeBlockTools({ source, body }: CodeControls) {
   const [collapsed, setCollapsed] = useState(body.hidden);
   const [wrapped,setWrapped]=useState(body.dataset.wrap==='true');
-  const [status, setStatus] = useState<"" | "copied" | "error">("");
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const active = useRef(true);
   useEffect(() => {
     active.current = true;
-    return () => { active.current = false; clearTimeout(timer.current); };
+    return () => { active.current = false; };
   }, []);
   const copy = async () => {
     let ok = true;
     try { await copyText(source); } catch { ok = false; }
     if (!active.current) return;
-    clearTimeout(timer.current);
-    setStatus(ok ? "copied" : "error");
-    timer.current = setTimeout(() => setStatus(""), ok ? 1800 : 2400);
+    toast(ok ? "代码已复制" : "复制失败，请手动复制", ok ? "ok" : "error",
+      { key: "copy", public: true, duration: ok ? 2000 : 4000 });
   };
   return <>
     <button type="button" className="code-block-wrap" aria-label="代码自动换行" aria-pressed={wrapped} onClick={()=>{body.dataset.wrap=String(!wrapped);setWrapped(!wrapped);}}>换行</button>
     <button type="button" className="code-block-toggle" aria-label={collapsed ? "展开代码" : "折叠代码"} aria-expanded={!collapsed} aria-controls={body.id}
       onClick={() => { body.hidden = !collapsed; setCollapsed(!collapsed); }}><IconChevronDown size={16}/></button>
-    <button type="button" className="code-block-copy" aria-label="复制代码" data-status={status || undefined} onClick={() => void copy()}>
-      {status === "copied" ? <IconCheck size={16}/> : <IconCopy size={16}/>}
-      <span className="code-block-status" role="status">{status === "copied" ? "已复制" : status === "error" ? "请手动复制" : ""}</span>
+    <button type="button" className="code-block-copy" aria-label="复制代码" onClick={() => void copy()}>
+      <IconCopy size={16}/>
     </button>
   </>;
 }
