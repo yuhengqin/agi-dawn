@@ -121,6 +121,7 @@ function ItemReading({item}:{item:ReaderItemDetail&{bodyKey:string|null}}){const
         <ArticleConnections item={item} listReturn={listReturn} read={read}/>
       </footer>}
       {webModules().map(module=>module.articleTools?<module.articleTools key={module.name} articleId={item.id} headerActions={headerActions}
+        articleListUrl={listReturn?.to.startsWith('/?')?listReturn.to:'/'}
         recommendations={{ids:item.related.map(row=>row.id).join(','),update:setRead}} passages={item.bodyKey?{
         body:reading.body,actionHost,bodyKey:item.bodyKey,title:metadata?.title??item.title,credit:[item.author,item.source.name].filter(Boolean).join(' · '),
       }:undefined}/>:null)}

@@ -16,7 +16,7 @@ const button="min-h-11 rounded-control border border-line px-4 text-sm hover:bg-
 const PassageTools=lazy(()=>import('./PassageTools.tsx'));
 const NoteMarkdown=lazy(()=>import('./NoteMarkdown.tsx'));
 const DeleteArticle=lazy(()=>import('./DeleteArticle.tsx'));
-export default function OwnerTools({articleId,initial,headerActions,libraryReturnSearch="",passages,recommendations,classificationDirty=false}:{articleId:string;initial?:PersonalReading;headerActions?:HTMLElement|null;libraryReturnSearch?:string;passages?:ArticlePassages;recommendations?:RecommendationStatus;classificationDirty?:boolean}) {
+export default function OwnerTools({articleId,initial,headerActions,articleListUrl="/",libraryReturnSearch="",passages,recommendations,classificationDirty=false}:{articleId:string;initial?:PersonalReading;headerActions?:HTMLElement|null;articleListUrl?:string;libraryReturnSearch?:string;passages?:ArticlePassages;recommendations?:RecommendationStatus;classificationDirty?:boolean}) {
   const [state,setState]=useState<ReaderState|null>(null),[note,setNote]=useState<NoteView|null>(null);
   const [message,setMessage]=useState(""),[error,setError]=useState("");
   const [checking,setChecking]=useState(true),[busy,setBusy]=useState(false);
@@ -197,7 +197,7 @@ export default function OwnerTools({articleId,initial,headerActions,libraryRetur
     review?"请对照已保存的笔记，选择保留哪份内容。":"保存冲突，另一窗口已修改笔记。请核对后再保存。";
   return <>{selectionTools}
     {headerActions&&createPortal(<Suspense fallback={null}>
-      <DeleteArticle articleId={articleId} unsaved={unsaved||!!recovery} busy={busy}/>
+      <DeleteArticle articleId={articleId} articleListUrl={articleListUrl} unsaved={unsaved||!!recovery} busy={busy}/>
     </Suspense>,headerActions)}
     {passages?.actionHost&&createPortal(
       <button type="button" className="floating-tool-button" title={triggerLabel} data-note-alert={problem||recovery?true:undefined}

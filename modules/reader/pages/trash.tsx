@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from "react";
-import {Link,useLoaderData,useLocation,useRevalidator,type LoaderFunctionArgs} from "react-router";
+import {Link,useLoaderData,useRevalidator,type LoaderFunctionArgs} from "react-router";
 import {SITE} from "@agidawn/site";
 import {adminRead} from "../../../apps/web/app/lib/admin.server.ts";
 import {AdminPage,Button,ButtonLink,Card,Empty} from "../../../apps/web/app/features/admin/ui.tsx";
@@ -18,14 +18,11 @@ export async function loader({request}:LoaderFunctionArgs){
 
 export default function Trash(){
   const {trash}=useLoaderData<typeof loader>();
-  const state=useLocation().state as {articleId?:string;deletedAt?:string;list?:string}|null;
-  const list=typeof state?.list==="string"&&/^\/(?:\?|$)/.test(state.list)?state.list:"/";
-  const latest=trash?.items.find(item=>item.id===state?.articleId&&item.deletedAt===state?.deletedAt);
   const [restored,setRestored]=useState<{item:TrashedArticle;visible:boolean}|null>(null);
   const [busy,setBusy]=useState(""),[error,setError]=useState("");
   const notice=useRef<HTMLDivElement>(null);
   const {revalidate}=useRevalidator();
-  useEffect(()=>{if(restored||latest||error)notice.current?.focus();},[restored,latest?.id,error]);
+  useEffect(()=>{if(restored||error)notice.current?.focus();},[restored,error]);
   async function restore(item:TrashedArticle){
     if(busy)return;
     setBusy(item.id);setError("");setRestored(null);
@@ -39,14 +36,13 @@ export default function Trash(){
     } finally {setBusy("");}
   }
   return <AdminPage title="文章回收站" subtitle="删除后保留 7 天。到期后，文章、译文、归档和相关私人记录将永久删除。时间均为北京时间。"
-    actions={<ButtonLink to={list}>返回文章列表</ButtonLink>}>
-    {(error||restored||latest)&&<div ref={notice} tabIndex={-1} role={error?"alert":"status"}
+    actions={<ButtonLink to="/">返回文章列表</ButtonLink>}>
+    {(error||restored)&&<div ref={notice} tabIndex={-1} role={error?"alert":"status"}
       className="mb-4 rounded-control bg-bg-sunk px-4 py-3 text-sm leading-relaxed focus-visible:outline-2 focus-visible:outline-accent">
       {error?<><span className="text-hot">{error}</span>
         <button type="button" className="ml-3 text-accent underline" onClick={()=>{setError("");void revalidate();}}>刷新回收站</button></>
-        :restored?<>已恢复《{restored.item.title}》。{!restored.visible&&"文章仍未公开。"}
-          <Link className="ml-2 text-accent underline" to={(restored.visible?"/items/":"/admin/reader/articles/")+restored.item.id}>查看文章</Link></>
-        :<>已将《{latest!.title}》移入回收站。</>}
+        :restored&&<>已恢复《{restored.item.title}》。{!restored.visible&&"文章仍未公开。"}
+          <Link className="ml-2 text-accent underline" to={(restored.visible?"/items/":"/admin/reader/articles/")+restored.item.id}>查看文章</Link></>}
     </div>}
     {!trash?<LoadFailure/>:!trash.items.length?<Card><Empty>回收站为空。</Empty></Card>:
       <Card pad={false} title="可恢复的文章" right={trash.items.length+" 篇"}>

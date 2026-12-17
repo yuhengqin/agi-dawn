@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {chromium,webkit,expect} from "./browser.ts";
-import {fakeApi,itemDetail,startWebServer,visit,type WebServer} from "./web-server.ts";
+import {fakeApi,feedItem,itemDetail,readerPage,startWebServer,visit,type WebServer} from "./web-server.ts";
 import type {DataRouter} from "react-router";
 import type {SavedReaderView,ReaderPosition} from "../../../modules/reader/contracts.ts";
 
@@ -9,9 +9,13 @@ test("only the owner can confirm article deletion, review a conflict and restore
   const browser=await chromium.launch();
   const id="trash-flow",base="/api/admin/reader/articles/"+id,trash="/api/admin/reader/trash";
   const title="课程限时优惠",source="Fixture";
+  const others=Array.from({length:26},(_,i)=>feedItem({id:"course-"+i,title:"课程 "+i}));
   const deletedAt="2026-12-01T18:30:00.000Z",expiresAt="2026-12-08T18:30:00.000Z";
   let trashed=false,attempts=0,previews=0,signedIn=false;
   const web=await startWebServer(fakeApi(async(url,res,req)=>{
+    if(url.pathname==="/api/site/articles")return readerPage(trashed?others:[...others,feedItem({id,title})],url);
+    if(url.pathname==="/api/site/sources"||url.pathname==="/api/site/categories")return {items:[]};
+    if(url.pathname==="/api/site/topics")return {topics:[]};
     if(url.pathname==="/api/site/items/"+id&&!trashed)return itemDetail({id,title,bodyHtml:null});
     if(url.pathname==="/api/auth/session")return {authenticated:signedIn};
     if(!url.pathname.startsWith("/api/admin/"))return;
@@ -79,7 +83,9 @@ test("only the owner can confirm article deletion, review a conflict and restore
     await expect(dialog).toContainText("独立的专题笔记会保留");
     await expect(dialog).not.toContainText(title);await expect(dialog).not.toContainText(source);
     await confirm.click();
-    await expect(page).toHaveURL(web.origin+"/admin/reader/trash");
+    await expect(page).toHaveURL(web.origin+"/");
+    await expect(page.getByRole("status",{name:"文章分页信息"})).toContainText("共 26 篇");
+    await visit(page,web.origin+"/admin/reader/trash");
     await expect(page.getByRole("heading",{name:"文章回收站"})).toBeVisible();
     await expect(page.getByText(/2026-12-09 02:30/)).toBeVisible();
     await page.reload();
@@ -89,6 +95,19 @@ test("only the owner can confirm article deletion, review a conflict and restore
     await expect(page).toHaveURL(url);await expect(trigger).toBeVisible();
     signedIn=false;await trigger.click();await expect(trigger).toHaveCount(0);
     await expect(dialog).toHaveCount(0);assert.equal(attempts,2);
+
+    signedIn=true;
+    const list=web.origin+"/?"+new URLSearchParams({q:"课程",page:"2"});
+    await visit(page,list);
+    const entry=page.getByRole("link",{name:title,exact:true});
+    await entry.click();
+    await expect(trigger).toBeVisible();
+    await page.getByRole("link",{name:"跳到正文",exact:true}).press("Enter");
+    await expect(page).toHaveURL(/#main$/);
+    await trigger.click();await confirm.click();
+    await expect(page).toHaveURL(list);
+    await expect(page.getByRole("link",{name:"课程 25",exact:true})).toBeVisible();
+    await expect(entry).toHaveCount(0);
   }finally{await browser.close();await web.stop();}
 });
 

@@ -1,14 +1,14 @@
 import {useEffect,useState} from "react";
-import {useLocation,useNavigate} from "react-router";
+import {useNavigate} from "react-router";
 import {ReasonDialog} from "../../../apps/web/app/features/admin/ui.tsx";
 import {OwnerRequestError,ownerRequest} from "../client.ts";
 import type {DeletionPreview} from "../contracts.ts";
 
-export default function DeleteArticle({articleId,unsaved,busy}:{articleId:string;unsaved:boolean;busy:boolean}) {
+export default function DeleteArticle({articleId,articleListUrl,unsaved,busy}:{articleId:string;articleListUrl:string;unsaved:boolean;busy:boolean}) {
   const [open,setOpen]=useState(false),[saving,setSaving]=useState(false);
   const [preview,setPreview]=useState<DeletionPreview|null>(null),[error,setError]=useState("");
   const [attempt,setAttempt]=useState(0);
-  const navigate=useNavigate(),location=useLocation();
+  const navigate=useNavigate();
   const base="/api/admin/reader/articles/"+encodeURIComponent(articleId);
   useEffect(()=>{
     if(!open||unsaved)return;
@@ -23,9 +23,8 @@ export default function DeleteArticle({articleId,unsaved,busy}:{articleId:string
     if(!preview||saving||busy||unsaved)return false;
     setSaving(true);
     try {
-      const {deletedAt}=await ownerRequest<{deletedAt:string}>(base,"DELETE",{version:preview.version});
-      const list=(location.state as {returnToList?:{to?:string}}|null)?.returnToList?.to;
-      await navigate("/admin/reader/trash",{replace:true,state:{articleId,deletedAt,list}});
+      await ownerRequest(base,"DELETE",{version:preview.version});
+      await navigate(articleListUrl,{replace:true});
       return true;
     } catch(error) {
       setSaving(false);
