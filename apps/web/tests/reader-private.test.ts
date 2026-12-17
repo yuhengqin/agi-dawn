@@ -3,7 +3,7 @@ import {test} from "node:test";
 import {chromium,webkit,expect} from "./browser.ts";
 import {fakeApi,feedItem,itemDetail,readerPage,startWebServer,visit,type WebServer} from "./web-server.ts";
 import type {DataRouter} from "react-router";
-import type {SavedReaderView,ReaderPosition} from "../../../modules/reader/contracts.ts";
+import type {SavedReaderView,ReaderPosition,PassageAnnotation} from "../../../modules/reader/contracts.ts";
 
 test("only the owner can confirm article deletion, review a conflict and restore from the trash",async()=>{
   const browser=await chromium.launch();
@@ -165,9 +165,10 @@ test('a selected passage can be annotated privately and shared with a reader at 
     await expect.poll(()=>marks.get('one')?.color).toBe('blue');
     await paragraph.locator('strong').click();await menu.getByRole('button',{name:'笔记',exact:true}).click();
     const note=page.getByRole('dialog',{name:'选区笔记'});
-    await note.getByLabel('笔记内容').fill('只有站主可见的想法');await note.getByRole('button',{name:'保存笔记'}).click();
+    await note.getByLabel('笔记内容').fill('只有站主可见的想法');await note.getByRole('button',{name:'立即保存'}).click();
     await expect.poll(()=>marks.get('one')?.note).toBe('只有站主可见的想法');
-    await expect(page.getByRole('status').filter({hasText:'选区笔记已保存'})).toBeInViewport();
+    await expect(note.getByRole('status')).toHaveText('已保存');
+    await note.getByRole('button',{name:'完成'}).click();
     await page.reload();await page.evaluate(()=>scrollTo(0,0));
     const shortcut=page.getByRole('button',{name:'本文划线与笔记（1）',exact:true});
     await expect(shortcut).toBeInViewport();await shortcut.focus();await page.keyboard.press('Enter');
@@ -181,17 +182,18 @@ test('a selected passage can be annotated privately and shared with a reader at 
     const confirm=page.getByRole('dialog',{name:'删除划线及笔记'});
     await confirm.getByRole('button',{name:'取消'}).click();
     await expect(note.getByLabel('笔记内容')).toHaveValue('只有站主可见的想法');
+    const original=marks.get('one')!;marks.set('one',{...original,color:'pink',note:'另一窗口修改',version:original.version+1});
     await note.getByLabel('笔记内容').fill('保留当前草稿');
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('button',{name:'继续编辑'})).toBeFocused();
-    await page.keyboard.press('Enter');
-    await expect(note.getByLabel('笔记内容')).toHaveValue('保留当前草稿');
+    await expect(note.getByRole('alert')).toBeVisible();
     await expect.poll(()=>page.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true})))).toBe(true);
-    const original=marks.get('one')!;marks.set('one',{...original,color:'pink',note:'另一窗口修改',version:original.version+1});
-    await note.getByRole('button',{name:'保存笔记'}).click();await expect(note.getByRole('alert')).toBeVisible();
     await note.getByRole('button',{name:'重新载入'}).click();await expect(note.getByText('另一窗口修改',{exact:true})).toBeVisible();
     await expect(note.getByLabel('笔记内容')).toHaveValue('保留当前草稿');
-    await note.getByRole('button',{name:'保存笔记'}).click();await expect(note).toHaveCount(0);
+    await note.getByLabel('笔记内容').press('Control+s');
+    assert.equal(marks.get('one')?.note,'另一窗口修改');
+    await note.getByRole('button',{name:'用当前草稿覆盖'}).click();
+    await expect(note.getByRole('status')).toHaveText('已保存');
+    await note.getByRole('button',{name:'完成'}).click();await expect(note).toHaveCount(0);
     assert.equal(marks.get('one')?.color,'pink');
     await shortcut.click();await list.getByRole('link',{name:'笔记回顾'}).click();
     await expect(page.getByRole('heading',{name:'私人笔记回顾'})).toBeVisible();
@@ -218,21 +220,26 @@ test('a selected passage can be annotated privately and shared with a reader at 
     await note.getByRole('button',{name:'清空笔记',exact:true}).click();
     assert.equal(marks.get('one')?.note,'保留当前草稿');
     await note.getByRole('button',{name:'清除笔记并保留划线'}).click();
-    await expect(page.getByRole('status').filter({hasText:'笔记已清除，划线已保留'})).toBeInViewport();
+    await expect(note.getByRole('button',{name:'删除划线',exact:true})).toBeEnabled();
+    await page.keyboard.press('Escape');
     assert.equal(marks.size,1);assert.equal(marks.get('one')?.note,'');
     await paragraph.locator('strong').click();await menu.getByRole('button',{name:'删除划线',exact:true}).click();
     await page.getByRole('dialog',{name:'删除划线',exact:true}).getByRole('button',{name:'确认删除'}).click();
     await expect(page.getByRole('status').filter({hasText:'划线已删除'})).toBeInViewport();assert.equal(marks.size,0);
     await select();await menu.getByRole('button',{name:'笔记',exact:true}).click();
-    await note.getByLabel('笔记内容').fill('随划线一起删除');await note.getByRole('button',{name:'保存笔记'}).click();
+    await note.getByLabel('笔记内容').fill('随划线一起删除');await note.getByRole('button',{name:'完成'}).click();
     await expect(note).toHaveCount(0);await paragraph.locator('strong').click();await menu.getByRole('button',{name:'笔记',exact:true}).click();
     await note.getByLabel('笔记内容').fill('另一窗口删除时保留的草稿');
-    await note.getByRole('button',{name:'删除划线及笔记'}).click();marks.delete('one');
+    await note.getByRole('button',{name:'删除划线及笔记'}).click();
+    await page.waitForTimeout(1100);assert.equal(marks.get('one')?.note,'随划线一起删除');
+    marks.delete('one');
     await confirm.getByRole('button',{name:'确认删除'}).click();await expect(confirm.getByRole('alert')).toBeVisible();
     await confirm.getByRole('button',{name:'重新载入'}).click();
     await expect(note.getByLabel('笔记内容')).toHaveValue('另一窗口删除时保留的草稿');
     await expect(note.getByText('这段选文目前没有划线。')).toBeVisible();
-    await note.getByRole('button',{name:'保存笔记'}).click();
+    await note.getByRole('button',{name:'重新创建划线并保存'}).click();
+    await expect(note.getByRole('status')).toHaveText('已保存');
+    await note.getByRole('button',{name:'完成'}).click();
     await expect(note).toHaveCount(0);await paragraph.locator('strong').click();
     await menu.getByRole('button',{name:'删除划线及笔记',exact:true}).click();await confirm.getByRole('button',{name:'确认删除'}).click();
     await expect(page.getByRole('status').filter({hasText:'划线及笔记已删除'})).toBeInViewport();assert.equal(marks.size,0);
@@ -243,6 +250,222 @@ test('a selected passage can be annotated privately and shared with a reader at 
     await expect(guest.getByRole('region',{name:'文章正文'})).toHaveText('换版后的正文。');
     assert(!(await guest.content()).includes('重复文字的后半'));
   }finally{await browser.close();await web?.stop();}
+});
+
+async function passageNoteFixture(){
+  const id="passage-autosave",base="/api/admin/reader/articles/"+id;
+  const session={active:true,csrf:"fixture-selection-secret"};
+  const request={wait:Promise.resolve(),fail:false,wrongQuote:false,html:"<p>同一段引文。</p><p>同一段引文。</p>"};
+  const writes:{method:string;path:string;note:string;expectedVersion?:number}[]=[];
+  const marks:PassageAnnotation[]=[];
+  const web=await startWebServer(fakeApi(async(url,res,req)=>{
+    const path=url.pathname;
+    if(path==="/api/site/items/"+id)return itemDetail({id,title:"选区自动保存",bodyHtml:request.html});
+    if(path==="/api/auth/session")return {authenticated:session.active};
+    if(!path.startsWith("/api/admin/"))return;
+    if(!session.active){res.statusCode=401;return {};}
+    if(path==="/api/admin/me")return {name:"Owner",csrf:session.csrf};
+    if(path===base)return {state:{starred:false,status:"reading",version:0},note:{text:"独立整篇笔记",version:1}};
+    if(!path.startsWith(base+"/annotations"))return;
+    if(req.method==="GET")return {items:marks};
+    assert.equal(req.headers["x-csrf-token"],session.csrf);
+    let raw="";for await(const chunk of req)raw+=chunk;
+    const data=JSON.parse(raw),{note,expectedVersion}=data;
+    writes.push({method:req.method!,path:path.slice(base.length),note,expectedVersion});
+    await request.wait;
+    if(request.fail){res.statusCode=503;return {};}
+    if(req.method==="POST"){
+      if(marks.some(m=>m.bodyKey===data.bodyKey&&m.start===data.start&&m.end===data.end)){res.statusCode=409;return {};}
+      const mark={...data,id:"mark-"+writes.length,version:1};
+      marks.push(mark);
+      return request.wrongQuote?{...mark,quote:"其他位置"}:mark;
+    }
+    const previous=marks.find(m=>path===base+"/annotations/"+m.id);
+    if(!previous||previous.version!==expectedVersion){res.statusCode=409;return {};}
+    assert.equal(req.method,"PATCH");
+    previous.note=note;previous.color=data.color;previous.version++;
+    return previous;
+  }));
+  const browser=await chromium.launch(),context=await browser.newContext({viewport:{width:1024,height:720}});
+  const open=async()=>{
+    const page=await context.newPage();
+    await visit(page,web.origin+"/items/"+id);
+    const trigger=page.getByRole("button",{name:/本文划线与笔记/});
+    await expect(trigger).toBeVisible();
+    const dialog=page.getByRole("dialog",{name:"选区笔记"});
+    const button=(name:string)=>dialog.getByRole("button",{name,exact:true});
+    const field=dialog.getByLabel("笔记内容");
+    const select=async(index=0)=>{
+      await page.getByRole("region",{name:"文章正文"}).locator("p").nth(index).evaluate(el=>{
+        const range=new Range();range.selectNodeContents(el.firstChild!);
+        const selection=getSelection()!;selection.removeAllRanges();selection.addRange(range);
+      });
+      await page.getByRole("group",{name:"选中文字操作"}).getByRole("button",{name:"笔记",exact:true}).click();
+      await expect(field).toBeFocused();
+    };
+    return {page,trigger,dialog,button,field,select};
+  };
+  return {open,writes,session,request,marks,async stop(){await browser.close();await web.stop();}};
+}
+
+test("passage notes wait for IME, serialize the first POST and subsequent PATCH, and never autosave an empty field",async()=>{
+  const fixture=await passageNoteFixture(),delayed=Promise.withResolvers<void>();
+  const {open,request,writes,marks}=fixture;
+  try{
+    const {page,dialog,button,field,select}=await open();
+    await page.clock.install();
+    await select();
+    await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+2000)));
+    const status=dialog.getByRole("status");
+    await field.dispatchEvent("compositionstart");await field.fill("拼音");
+    await page.clock.runFor(15001);
+    assert.equal(writes.length,0);
+    request.wait=delayed.promise;
+    await field.dispatchEvent("compositionend");await field.fill("第一段");
+    await page.clock.runFor(5);
+    await expect.poll(()=>writes.length).toBe(1);
+    await field.fill("补充");await field.press("Control+s");await field.press("Meta+s");
+    await expect(status).toHaveText("保存中…");
+    assert.equal(writes.length,1);
+    delayed.resolve();
+    await expect(status).toHaveText("已保存");
+    await expect(field).toBeFocused();
+    assert.deepEqual(writes,[
+      {method:"POST",path:"/annotations",note:"第一段",expectedVersion:undefined},
+      {method:"PATCH",path:"/annotations/mark-1",note:"补充",expectedVersion:1},
+    ]);
+    await field.fill("再次输入");await page.clock.runFor(999);
+    assert.equal(writes.length,2);
+    await page.clock.runFor(1);await expect(status).toHaveText("已保存");
+    assert.equal(marks[0].note,"再次输入");
+    for(let n=0;n<20;n++){await field.fill("连续输入"+n);await page.clock.runFor(750);}
+    await expect(status).toHaveText("已保存");
+    assert.equal(marks[0].note,"连续输入19");
+    await field.fill("  ");await field.press("Control+s");await page.clock.runFor(16000);
+    await expect(button("清除笔记并保留划线")).toBeVisible();
+    await page.keyboard.press("Escape");await expect(dialog).toHaveCount(0);
+    assert.equal(writes.length,4);assert.equal(marks[0].note,"连续输入19");
+    await page.getByRole("button",{name:/查看选区笔记/}).click();
+    await field.fill("关闭前保存");await button("关闭").click();
+    await expect(dialog).toHaveCount(0);
+    assert.equal(marks[0].note,"关闭前保存");
+    assert.equal(marks[0].version,5);
+  }finally{delayed.resolve();await fixture.stop();}
+});
+
+test("a new passage draft is encrypted, scoped to its exact passage and session, and recoverable from the list without a mark",async()=>{
+  const fixture=await passageNoteFixture();
+  const {open,request,writes,marks,session}=fixture;
+  try{
+    const {page,trigger,dialog,select,field,button}=await open();
+    request.fail=true;
+    await select(1);await field.fill("本机独立草稿");await button("完成").click();
+    await expect(dialog.getByRole("alert")).toContainText("保存结果未确认");
+    await field.press("Control+s");
+    await page.waitForTimeout(1100);
+    assert.equal(writes.length,1);
+    const stored=await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]));
+    for(const secret of ["本机独立草稿","同一段引文",session.csrf])assert(!stored.includes(secret));
+    const original=request.html;
+    request.html+="<p>另一个版本</p>";
+    const other=await open();
+    await other.select(1);await expect(other.button("恢复草稿")).toHaveCount(0);
+    await other.page.close();
+    request.html=original;
+    const secret=session.csrf;session.csrf="another-login";
+    const next=await open();
+    await next.select(1);await expect(next.button("恢复草稿")).toHaveCount(0);
+    await next.page.close();session.csrf=secret;
+    page.once("dialog",d=>d.accept());await page.reload();
+    await expect(trigger).toHaveAccessibleName(/有草稿/);
+    await select(0);await expect(button("恢复草稿")).toHaveCount(0);await button("完成").click();
+    await trigger.click();await page.getByRole("button",{name:"查看草稿"}).click();
+    await expect(dialog.getByText("本机独立草稿",{exact:true})).toBeVisible();
+    await expect(field).toHaveValue("");
+    assert.equal(marks.length,0);assert.equal(writes.length,1);
+    request.fail=false;request.wrongQuote=true;
+    await button("恢复草稿").click();await expect(field).toHaveValue("本机独立草稿");
+    await field.press("Meta+s");
+    await expect(dialog.getByRole("alert")).toContainText("保存结果未确认");
+    assert(marks[0].start>0);
+    await button("重新载入").click();await expect(dialog.getByRole("status")).toHaveText("已保存");
+    await button("完成").click();
+    await expect(page.getByRole("dialog",{name:"本文划线与笔记"})).toBeVisible();
+    await expect(page.getByRole("button",{name:"查看草稿"})).toHaveCount(0);
+    assert.equal(writes.length,2);
+    await page.keyboard.press("Escape");await page.reload();
+    await expect(trigger).toHaveAccessibleName("本文划线与笔记（1）");
+    await page.getByRole("button",{name:"编辑笔记",exact:true}).click();
+    await expect(page.getByRole("dialog",{name:"整篇笔记"}).getByRole("textbox",{name:"整篇笔记"})).toHaveValue("独立整篇笔记");
+  }finally{await fixture.stop();}
+});
+
+test("recreating a mark at the same version requires explicit review, and expired passage saves cannot queue more writes",async()=>{
+  const fixture=await passageNoteFixture(),delayed=Promise.withResolvers<void>();
+  const {open,request,writes,marks,session}=fixture;
+  try{
+    const {page,dialog,select,field,button}=await open();
+    await select();await field.fill("初次保存");await field.press("Control+s");
+    await expect(dialog.getByRole("status")).toHaveText("已保存");
+    request.fail=true;await field.fill("旧划线草稿");await field.press("Meta+s");
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    marks[0]={...marks[0],id:"replacement",note:"另一窗口重建",color:"blue"};
+    request.fail=false;
+    page.once("dialog",d=>d.accept());await page.reload();
+    await page.getByRole("button",{name:/查看选区笔记/}).click();
+    await button("恢复草稿").click();
+    await expect(field).toHaveValue("旧划线草稿");
+    await expect(dialog.getByText("另一窗口重建",{exact:true})).toBeVisible();
+    await field.press("Control+s");await page.waitForTimeout(1100);
+    assert.equal(writes.length,2);
+    await button("用当前草稿覆盖").click();await expect(dialog.getByRole("status")).toHaveText("已保存");
+    assert.equal(marks[0].note,"旧划线草稿");assert.equal(marks[0].color,"blue");
+    assert.equal(writes[2].path,"/annotations/replacement");
+    request.wait=delayed.promise;
+    await field.fill("迟到的保存");await field.press("Control+s");
+    await expect.poll(()=>writes.length).toBe(4);
+    await field.fill("不能补交");await field.press("Control+s");
+    session.active=false;await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+    await expect(dialog).toHaveCount(0);
+    delayed.resolve();await page.waitForTimeout(1200);
+    assert.equal(writes.length,4);
+    assert(!(await page.content()).includes("不能补交"));
+  }finally{delayed.resolve();await fixture.stop();}
+});
+
+test("a second passage editor cannot recover a stale draft or overwrite a newer edit from another window",async()=>{
+  const fixture=await passageNoteFixture();
+  const {open,request,writes,marks}=fixture;
+  try{
+    const first=await open();
+    request.fail=true;
+    await first.select();await first.field.fill("未同步内容");await first.field.press("Control+s");
+    await expect(first.dialog.getByRole("alert")).toBeVisible();
+    const second=await open();
+    await second.select();await expect(second.button("恢复草稿")).toBeVisible();
+    await first.field.fill("继续修改");
+    const check=first.page.waitForResponse(response=>response.url().endsWith("/api/admin/me"));
+    await first.field.evaluate((el:HTMLTextAreaElement)=>{
+      el.setSelectionRange(1,2);window.dispatchEvent(new Event("focus"));
+    });
+    await check;
+    await expect(first.field).toHaveValue("继续修改");
+    await expect(first.field).toBeFocused();
+    await expect.poll(()=>first.field.evaluate((el:HTMLTextAreaElement)=>[el.selectionStart,el.selectionEnd])).toEqual([1,2]);
+    await second.button("恢复草稿").click();
+    await expect(second.field).toHaveValue("");
+    await expect(second.button("恢复草稿")).toHaveCount(0);
+    request.fail=false;
+    await second.field.fill("新窗口已保存");await second.button("完成").click();
+    await expect(second.dialog).toHaveCount(0);
+    await first.button("重新载入").click();
+    await expect(first.field).toHaveValue("继续修改");
+    await expect(first.dialog.getByText("新窗口已保存",{exact:true})).toBeVisible();
+    await first.field.press("Meta+s");await first.page.waitForTimeout(1100);
+    assert.equal(writes.length,2);assert.equal(marks[0].note,"新窗口已保存");
+    first.page.once("dialog",d=>d.accept());await first.button("采用已保存的笔记").click();
+    await expect(first.field).toHaveValue("新窗口已保存");
+  }finally{await fixture.stop();}
 });
 
 test("library restores consecutive pages, deep article focus, filter focus and quick favorite failures",async()=>{

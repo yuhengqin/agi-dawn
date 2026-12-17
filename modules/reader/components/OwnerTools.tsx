@@ -5,9 +5,10 @@ import {Link,useBlocker,useLocation} from "react-router";
 import {IconDoc} from "../../../apps/web/app/components/icons.tsx";
 import {onDownloadDeparture} from "./download-departure.ts";
 import {OwnerRequestError,hasOwnerSession,OWNER_SESSION_ENDED,ownerMe,ownerRequest,ownerDownload} from "../client.ts";
-import type {ReaderState,PersonalReading,ReadArticles} from "../contracts.ts";
+import type {ReaderState,PersonalReading,ReadArticles,ReaderNote} from "../contracts.ts";
 import {beijingTime} from "@agidawn/contracts/time";
-import {createArticleNote,type NoteView} from "./article-note.ts";
+import {createArticleNote} from "./article-note.ts";
+import type {NoteView} from "./note-editor.ts";
 import {openNoteDrafts} from "./note-drafts.ts";
 import {libraryReturn,withLibrarySearch} from "../library-navigation.ts";
 import NoteWindow,{type NoteWindowMode} from "./NoteWindow.tsx";
@@ -17,11 +18,12 @@ const PassageTools=lazy(()=>import('./PassageTools.tsx'));
 const NoteMarkdown=lazy(()=>import('./NoteMarkdown.tsx'));
 const DeleteArticle=lazy(()=>import('./DeleteArticle.tsx'));
 export default function OwnerTools({articleId,initial,headerActions,articleListUrl="/",libraryReturnSearch="",passages,recommendations,classificationDirty=false}:{articleId:string;initial?:PersonalReading;headerActions?:HTMLElement|null;articleListUrl?:string;libraryReturnSearch?:string;passages?:ArticlePassages;recommendations?:RecommendationStatus;classificationDirty?:boolean}) {
-  const [state,setState]=useState<ReaderState|null>(null),[note,setNote]=useState<NoteView|null>(null);
+  const [state,setState]=useState<ReaderState|null>(null),[note,setNote]=useState<NoteView<ReaderNote>|null>(null);
   const [message,setMessage]=useState(""),[error,setError]=useState("");
   const [checking,setChecking]=useState(true),[busy,setBusy]=useState(false);
   const editor=useRef<ReturnType<typeof createArticleNote>|null>(null);
   const [passageDirty,setPassageDirty]=useState(false);
+  const [passageRecovery,setPassageRecovery]=useState(false);
   const [windowMode,setWindowMode]=useState<NoteWindowMode|"closed">("closed");
   const [view,setView]=useState<"read"|"edit">("read");
   const articleNote=useRef<HTMLTextAreaElement>(null);
@@ -39,7 +41,7 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
   const dirty=!!note?.dirty;
   const unsaved=dirty||passageDirty||classificationDirty;
   const departing = useRef(false), hasDraft = useRef(unsaved);
-  hasDraft.current = unsaved||!!note?.recovery;
+  hasDraft.current = unsaved||!!note?.recovery||passageRecovery;
   useEffect(() => {
     const unsubscribe = onDownloadDeparture(invalidateDownload, () => {
       // Decide before submitting so cancelling the logout leaves future downloads available.
@@ -73,7 +75,7 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
         const {csrf,dev}=await ownerMe(abort.signal);
         if(!active||started!==generation.current)return;
         if(editor.current){
-          if(editor.current.csrf===csrf)return;
+          if(editor.current.session.csrf===csrf)return;
           clear();
           started=generation.current;
         }
@@ -166,8 +168,8 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
     openerRef.current=null;
     if(target&&target!==document.body&&target.isConnected)target.focus({preventScroll:true});
   };
-  const selectionTools=passages&&<Suspense fallback={null}><PassageTools key={passages.bodyKey+authenticated} articleId={articleId} {...passages}
-    base={base+'/annotations'} owner={authenticated} checking={checking} onDirtyChange={setPassageDirty}
+  const selectionTools=passages&&<Suspense fallback={null}><PassageTools key={articleId+passages.bodyKey+authenticated} articleId={articleId} {...passages}
+    base={base+'/annotations'} session={editor.current?.session} checking={checking} onDirtyChange={setPassageDirty} onRecoveryChange={setPassageRecovery}
     onArticleNote={()=>openWindow(undefined,true)}/></Suspense>;
   const control=editor.current;
   if(!state||!note||!control||checking)return <>{selectionTools}</>;
@@ -197,7 +199,7 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
     review?"请对照已保存的笔记，选择保留哪份内容。":"保存冲突，另一窗口已修改笔记。请核对后再保存。";
   return <>{selectionTools}
     {headerActions&&createPortal(<Suspense fallback={null}>
-      <DeleteArticle articleId={articleId} articleListUrl={articleListUrl} unsaved={unsaved||!!recovery} busy={busy}/>
+      <DeleteArticle articleId={articleId} articleListUrl={articleListUrl} unsaved={hasDraft.current} busy={busy}/>
     </Suspense>,headerActions)}
     {passages?.actionHost&&createPortal(
       <button type="button" className="floating-tool-button" title={triggerLabel} data-note-alert={problem||recovery?true:undefined}
