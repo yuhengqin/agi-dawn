@@ -186,7 +186,7 @@ export default function NoteWindow({
 
   const startHeaderDrag = (event: ReactPointerEvent<HTMLElement>) => {
     if (mode !== "normal" || event.button !== 0) return;
-    if ((event.target as HTMLElement | null)?.closest("button, a, input, select, textarea")) return;
+    if ((event.target as HTMLElement | null)?.closest("button, a, input, select, textarea, [role='menu']")) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     interaction.current = {
@@ -264,7 +264,7 @@ export default function NoteWindow({
   };
 
   const handleHeaderDoubleClick = (event: ReactMouseEvent<HTMLElement>) => {
-    if ((event.target as HTMLElement | null)?.closest("button, a, input, select, textarea")) return;
+    if ((event.target as HTMLElement | null)?.closest("button, a, input, select, textarea, [role='menu']")) return;
     if (mode === "normal") onModeChange("maximized");
     else if (mode === "maximized") onModeChange("normal");
   };

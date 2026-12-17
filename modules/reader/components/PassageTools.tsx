@@ -12,7 +12,6 @@ import PassageNote,{type PassageEditorBridge} from './PassageNote.tsx';
 import PassageDialog from './PassageDialog.tsx';
 import PassageShare from './PassageShare.tsx';
 import PassageEntries from './PassageEntries.tsx';
-import {noteReviewHref} from '../library-navigation.ts';
 import {passageUrl} from './passage-text.ts';
 import {anchorPosition,usePassageSelection,usePassageToolbar} from './usePassageSelection.ts';
 import './passages.css';
@@ -30,6 +29,7 @@ export interface PassageWorkspaceState {
 
 export interface PassageWorkspaceActions {
   flush:()=>void;
+  flushAndNotify:()=>void;
   saveNow:()=>void;
   done:()=>void;
   backToList:()=>void;
@@ -44,7 +44,7 @@ type PendingSwitch={passage:Passage;mark?:PassageAnnotation;fromList:boolean;del
 const passageKey=(target:Passage&{bodyKey:string})=>`${target.bodyKey}:${target.start}:${target.end}:${target.quote}`;
 type Props=ArticlePassages&{
   articleId:string;base:string;session?:NoteSession;checking:boolean;
-  workspaceOpen:boolean;portalHost:HTMLElement|null;
+  workspaceOpen:boolean;portalHost:HTMLElement|null;headerActionsHost:HTMLElement|null;
   onDirtyChange:(dirty:boolean)=>void;onRecoveryChange:(pending:boolean)=>void;
   onOpenPassages:()=>void;onCloseWorkspace:()=>void;
   onQuoteToArticle:(passage:Passage,bodyKey:string)=>void;
@@ -56,7 +56,7 @@ const expired=(err:unknown)=>err instanceof OwnerRequestError&&err.status===401;
 
 export default function PassageTools({
   articleId,body,bodyKey,title,credit,base,session,checking,
-  workspaceOpen,portalHost,onDirtyChange,onRecoveryChange,
+  workspaceOpen,portalHost,headerActionsHost,onDirtyChange,onRecoveryChange,
   onOpenPassages,onCloseWorkspace,onQuoteToArticle,onRegisterLocateHash,onRegisterActions,onStateChange,
 }:Props){
   const owner=!!session;
@@ -362,6 +362,7 @@ export default function PassageTools({
   useLayoutEffect(()=>{
     onRegisterActions({
       flush:()=>bridgeRef.current?.flush(),
+      flushAndNotify:()=>bridgeRef.current?.flushAndNotify(),
       saveNow:()=>bridgeRef.current?.saveNow(),
       done:()=>bridgeRef.current?.finish('done'),
       backToList:()=>bridgeRef.current?.finish('back'),
@@ -377,7 +378,7 @@ export default function PassageTools({
 
   useLayoutEffect(()=>{
     const isEdit=!!editing&&!inDeleteDialog;
-    const status=isEdit&&bridge?bridge.status:loading?'载入中…':loadError?'载入失败':pending?'有草稿':`${visible.length} 条`;
+    const status=isEdit&&bridge?bridge.status:loading?'载入中…':loadError?'载入失败':pending?'有草稿':'';
     const attention=isEdit&&bridge?bridge.attention:!!loadError||pending;
     onStateChange({
       count:visible.length,
@@ -521,7 +522,6 @@ export default function PassageTools({
           <button type="button" aria-pressed={listFilter==='noted'} onClick={()=>setListFilter('noted')}>有笔记 ({notedCount})</button>
           <button type="button" aria-pressed={listFilter==='highlight'} onClick={()=>setListFilter('highlight')}>仅划线 ({highlightOnlyCount})</button>
         </div>
-        <span className="note-window-subbar-end"><Link to={noteReviewHref()} className="note-window-link">笔记回顾</Link></span>
       </div>
       <div className="note-window-scroll">
         {!loading&&!loadError&&drafts.length>0&&<section className="passage-drafts-box">
@@ -550,7 +550,7 @@ export default function PassageTools({
       <PassageShare quote={modal.passage.quote} title={title} credit={credit} url={passageUrl(bodyKey,modal.passage)}/>
     </PassageDialog>}
     {editing&&session&&<PassageNote key={editing.key} base={base} session={session} selection={editing} body={body}
-      portalHost={portalHost} visible={workspaceOpen&&currentEditing}
+      portalHost={portalHost} headerActionsHost={headerActionsHost} visible={workspaceOpen&&currentEditing}
       canLocate={editing.target.bodyKey===bodyKey} checking={checking} reload={read} onSaved={saved}
       onDirtyChange={onDirtyChange} onDeletingChange={setInDeleteDialog} onEnsureVisible={onOpenPassages}
       onCancelPendingSwitch={()=>{pendingSwitchRef.current=null;}}

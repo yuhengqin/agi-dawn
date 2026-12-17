@@ -7,7 +7,6 @@ import { RingMark } from "@agidawn/site/brand/Logo.tsx";
 import { NavigationProgress } from "../../components/shell/Chrome";
 import {ReaderPopover} from "../../components/ui/Popover";
 import { ADMIN_SESSION_ENDED, type AdminMe, type AdminNavCounts } from "@agidawn/contracts/admin";
-import { Toaster } from "../../features/admin/toast";
 import { AdminRecord } from "../../features/admin/draft";
 import { adminGet, adminRead } from "../../lib/admin.server";
 import type { AdminNavEntry } from "../../modules";
@@ -160,7 +159,6 @@ function Authenticated({me,counts,countsKey,unavailable}:Counts & {me:AdminMe;un
           <Outlet context={{sessionViews,expireSession:()=>setExpired(true)}} />
         </main>
       </div>
-      <Toaster />
     </div></MotionConfig>
   );
 }

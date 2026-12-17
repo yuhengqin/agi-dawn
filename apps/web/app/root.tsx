@@ -10,6 +10,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { Route } from "./+types/root";
 import "./app.css";
 import { Sidebar } from "./components/shell/Sidebar";
+import { Toaster } from "./features/admin/toast";
 import { InfoDialogs } from "./components/shell/InfoDialogs";
 import { TabBar } from "./components/shell/TabBar";
 import { PullToRefresh } from "./components/shell/PullToRefresh";
@@ -143,13 +144,14 @@ export default function App() {
     return () => document.removeEventListener("touchstart", noop);
   }, []);
   // The admin has its own chrome.
-  if (pathname === "/admin" || pathname.startsWith("/admin/")) return <Outlet />;
+  if (pathname === "/admin" || pathname.startsWith("/admin/")) return <><Outlet /><Toaster /></>;
   return (
     <>
       <ReaderQueryProvider><SiteShell changelogVersion={meta.changelogVersion}>
         <Outlet />
       </SiteShell></ReaderQueryProvider>
       {webModules().map((m) => m.root?.Bottom && <m.root.Bottom key={m.name} />)}
+      <Toaster />
     </>
   );
 }

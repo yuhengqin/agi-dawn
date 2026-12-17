@@ -194,17 +194,19 @@
 .passage-quote-card[data-expanded="true"] blockquote {
   display: block; max-height: min(140px, 22dvh); overflow-y: auto; mask-image: none;
 }
+.passage-quote-footer {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 6px 10px; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line);
+}
 .passage-quote-actions {
-  display: flex; align-items: center; gap: 12px; margin-top: 4px;
+  display: flex; align-items: center; gap: 12px; margin-inline-start: auto;
 }
 .passage-inline-link {
   color: var(--accent); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
 }
-.passage-editor-bar {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  flex-shrink: 0; min-height: 34px;
+.passage-editor-foot {
+  display: flex; justify-content: flex-end; align-items: center; flex-shrink: 0;
 }
-.passage-editor-bar-end { display: inline-flex; align-items: center; gap: 8px; }
 .passage-inline-hint {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0;
   padding: 6px 10px; border-radius: var(--radius-control); background: var(--bg-sunk);
