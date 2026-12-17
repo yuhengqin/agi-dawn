@@ -255,7 +255,7 @@ test('a selected passage can be annotated privately and shared with a reader at 
 async function passageNoteFixture(){
   const id="passage-autosave",base="/api/admin/reader/articles/"+id;
   const session={active:true,csrf:"fixture-selection-secret"};
-  const request={wait:Promise.resolve(),fail:false,wrongQuote:false,html:"<p>同一段引文。</p><p>同一段引文。</p>"};
+  const request={wait:Promise.resolve(),read:Promise.resolve(),fail:false,wrongQuote:false,html:"<p>同一段引文。</p><p>同一段引文。</p>"};
   const writes:{method:string;path:string;note:string;expectedVersion?:number}[]=[];
   const marks:PassageAnnotation[]=[];
   const web=await startWebServer(fakeApi(async(url,res,req)=>{
@@ -267,7 +267,7 @@ async function passageNoteFixture(){
     if(path==="/api/admin/me")return {name:"Owner",csrf:session.csrf};
     if(path===base)return {state:{starred:false,status:"reading",version:0},note:{text:"独立整篇笔记",version:1}};
     if(!path.startsWith(base+"/annotations"))return;
-    if(req.method==="GET")return {items:marks};
+    if(req.method==="GET"){await request.read;return {items:marks};}
     assert.equal(req.headers["x-csrf-token"],session.csrf);
     let raw="";for await(const chunk of req)raw+=chunk;
     const data=JSON.parse(raw),{note,expectedVersion}=data;
@@ -351,6 +351,35 @@ test("passage notes wait for IME, serialize the first POST and subsequent PATCH,
     assert.equal(marks[0].note,"关闭前保存");
     assert.equal(marks[0].version,5);
   }finally{delayed.resolve();await fixture.stop();}
+});
+
+test("a delayed reload after an unconfirmed deletion keeps edits typed during the check",async()=>{
+  const fixture=await passageNoteFixture(),read=Promise.withResolvers<void>();
+  const {open,request,writes,marks}=fixture;
+  try{
+    const {page,dialog,button,field,select}=await open();
+    await select();
+    await field.fill("原笔记");await button("立即保存").click();
+    await expect(dialog.getByRole("status")).toHaveText("已保存");
+    request.fail=true;
+    await button("删除划线及笔记").click();
+    const remove=page.getByRole("dialog",{name:"删除划线及笔记"});
+    await remove.getByRole("button",{name:"确认删除"}).click();
+    await expect(remove.getByRole("alert")).toBeVisible();
+    request.fail=false;
+    request.read=read.promise;
+    await remove.getByRole("button",{name:"重新载入"}).click();
+    await field.fill("核对时继续写的内容");
+    await page.evaluate(()=>window.dispatchEvent(new Event("pagehide")));
+    read.resolve();
+    await expect(button("用当前草稿覆盖")).toBeVisible();
+    await expect(field).toHaveValue("核对时继续写的内容");
+    assert.deepEqual(writes.map(entry=>entry.method),["POST","DELETE"]);
+    assert.equal(marks[0].note,"原笔记");
+    await button("用当前草稿覆盖").click();
+    await expect(dialog.getByRole("status")).toHaveText("已保存");
+    assert.equal(marks[0].note,"核对时继续写的内容");
+  }finally{read.resolve();await fixture.stop();}
 });
 
 test("a new passage draft is encrypted, scoped to its exact passage and session, and recoverable from the list without a mark",async()=>{
