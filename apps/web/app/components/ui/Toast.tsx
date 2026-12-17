@@ -3,10 +3,15 @@ import { createContext, useContext, useLayoutEffect, useState, type CSSPropertie
 import { createPortal } from "react-dom";
 
 type Tone = "ok" | "error" | "info";
+interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
 interface Options {
   key?: string;
   duration?: number;
   public?: boolean;
+  action?: ToastAction;
 }
 interface Item extends Options {
   id: number;
@@ -70,7 +75,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, [list]);
   const stack = <div role="status" aria-label="操作提示" aria-live="polite" aria-atomic="false" className="toast-stack">
     {list.map(item => <div key={item.id} className="toast" data-tone={item.tone}
-      style={{ "--toast-duration": item.duration + "ms" } as CSSProperties}>{item.text}</div>)}
+      data-interactive={item.action ? "true" : undefined}
+      style={{ "--toast-duration": item.duration + "ms" } as CSSProperties}>
+      {item.action ? <>
+        <span>{item.text}</span>
+        <button type="button" className="toast-action" onClick={() => {
+          setList(previous => previous.filter(entry => entry.id !== item.id));
+          item.action?.onClick();
+        }}>{item.action.label}</button>
+      </> : item.text}
+    </div>)}
   </div>;
   return <ModalTarget.Provider value={setTarget}>
     {children}

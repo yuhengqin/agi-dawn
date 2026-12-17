@@ -37,7 +37,7 @@ export default function DeleteArticle({articleId,articleListUrl,unsaved,busy}:{a
     }
   }
   const records=preview?[
-    preview.hasNote&&"1 份整篇笔记",preview.annotations>0&&preview.annotations+" 处划线",
+    preview.hasNote&&"1 份文章笔记",preview.annotations>0&&preview.annotations+" 处划线",
     preview.selectionNotes>0&&preview.selectionNotes+" 条选区笔记",
     preview.pins>0&&preview.pins+" 条专题摘录",preview.starred&&"已收藏",
   ].filter(Boolean).join(" · "):"";

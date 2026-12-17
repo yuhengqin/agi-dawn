@@ -344,6 +344,7 @@
   padding: 1px 6px; border-radius: var(--radius-mark); background: var(--amber-soft); color: var(--amber-ink);
   font-size: 11px; font-weight: 500;
 }
+.passage-entry-badge.is-added { background: var(--accent-soft); color: var(--accent-ink); }
 .passage-entry-actions :is(a,button) { padding-block: 3px; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .passage-entry-card-menu { position: fixed; right: auto; top: auto; z-index: 65; }
 @media (prefers-reduced-motion: reduce) {

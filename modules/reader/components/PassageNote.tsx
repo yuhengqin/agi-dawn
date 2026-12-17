@@ -308,7 +308,7 @@ export default function PassageNote({
           aria-haspopup="menu" aria-expanded={menuOpen} onClick={()=>setMenuOpen(v=>!v)}><IconMore size={16}/></button>
       </span>
       {menuOpen&&<div ref={menuPanelRef} role="menu" className="passage-menu" data-placement={menuAbove?'top':undefined}>
-        <button type="button" role="menuitem" onClick={()=>{setMenuOpen(false);onQuoteToArticle({...initialSelection.current.target},initialSelection.current.target.bodyKey);}}>引用到整篇笔记</button>
+        <button type="button" role="menuitem" onClick={()=>{setMenuOpen(false);onQuoteToArticle({...initialSelection.current.target},initialSelection.current.target.bodyKey);}}>添加到文章笔记</button>
         {mark&&!problem&&<>
           <div className="passage-menu-sep" role="separator"/>
           {saved.text.trim()&&<button type="button" role="menuitem" disabled={saving||comparing} onClick={()=>{

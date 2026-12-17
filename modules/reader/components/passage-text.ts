@@ -54,11 +54,19 @@ export function passageHash(bodyKey:string,{start,end}:Passage){
   return `#passage-${bodyKey}-${start}-${end}`;
 }
 
+const PASSAGE_HASH_RE = /#passage-[A-Za-z0-9_-]+-\d+-\d+(?![\w-])/g;
+
+export function extractQuotedPassageHashes(noteText:string):Set<string>{
+  const hashes=new Set<string>();
+  for(const match of noteText.matchAll(PASSAGE_HASH_RE))hashes.add(match[0]);
+  return hashes;
+}
+
 export function formatPassageQuote(bodyKey:string,passage:Passage){
   const lines=passage.quote.trim().split(/\r?\n/)
     .map(line=>`> ${line.replace(/^(\s*(?:>\s*)*)\[(?=[^\]]+\]:)/,'$1\\[')}`)
     .join('\n');
-  return `${lines}\n\n—— [定位原文](${passageHash(bodyKey,passage)})`;
+  return `${lines}\n\n[定位原文](${passageHash(bodyKey,passage)})`;
 }
 
 export function passageUrl(bodyKey:string,passage:Passage){

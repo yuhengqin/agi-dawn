@@ -1,9 +1,9 @@
-import {lazy,Suspense,useCallback,useEffect,useId,useLayoutEffect,useRef,useState} from "react";
+import {lazy,Suspense,useCallback,useEffect,useId,useLayoutEffect,useMemo,useRef,useState} from "react";
 import {createPortal} from "react-dom";
 import type {ArticlePassages,RecommendationStatus} from '@agidawn/web/modules';
 import {Link,useBlocker,useLocation} from "react-router";
 import {IconArrowLeft,IconCheck,IconDoc,IconDownload,IconSave} from "../../../apps/web/app/components/icons.tsx";
-import {toast} from "../../../apps/web/app/components/ui/Toast.tsx";
+import {dismissToast,toast} from "../../../apps/web/app/components/ui/Toast.tsx";
 import {onDownloadDeparture} from "./download-departure.ts";
 import {OwnerRequestError,hasOwnerSession,OWNER_SESSION_ENDED,ownerMe,ownerRequest,ownerDownload} from "../client.ts";
 import type {ReaderState,PersonalReading,ReadArticles,ReaderNote,Passage} from "../contracts.ts";
@@ -11,7 +11,7 @@ import {createArticleNote} from "./article-note.ts";
 import type {NoteView} from "./note-editor.ts";
 import {articleNoteLimit,openNoteDrafts} from "./note-drafts.ts";
 import {libraryReturn,noteReviewHref,withLibrarySearch} from "../library-navigation.ts";
-import {formatPassageQuote} from "./passage-text.ts";
+import {extractQuotedPassageHashes,formatPassageQuote,passageHash} from "./passage-text.ts";
 import type {PassageWorkspaceActions,PassageWorkspaceState} from "./PassageTools.tsx";
 import NoteWindow,{type NoteWindowMode} from "./NoteWindow.tsx";
 import "./notes.css";
@@ -33,16 +33,22 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
   const [windowMode,setWindowMode]=useState<NoteWindowMode|"closed">("closed");
   const [activeTab,setActiveTab]=useState<"article"|"passages">("article");
   const [view,setView]=useState<"read"|"edit">("read");
+  const [split,setSplit]=useState(false);
+  const [highlightQuote,setHighlightQuote]=useState<{hash:string;tick:number}|null>(null);
   const [focusTick,setFocusTick]=useState(0);
   const [passageHost,setPassageHost]=useState<HTMLDivElement|null>(null);
   const [passageHeaderHost,setPassageHeaderHost]=useState<HTMLDivElement|null>(null);
   const [articleJustSaved,setArticleJustSaved]=useState(false);
   const articleNote=useRef<HTMLTextAreaElement>(null);
+  const readPreviewRef=useRef<HTMLDivElement>(null);
+  const splitPreviewRef=useRef<HTMLDivElement>(null);
+  const syncScrollLock=useRef<{source:"editor"|"preview";until:number}|null>(null);
   const caret=useRef<{start:number;end:number;scroll:number}|null>(null);
-  const focusEditor=useRef(false),openerRef=useRef<HTMLElement|null>(null),hashHandled=useRef("");
-  const hasOpenedTab=useRef(false);
+  const focusEditor=useRef(false),focusPreview=useRef(false),openerRef=useRef<HTMLElement|null>(null),hashHandled=useRef("");
+  const hasOpenedTab=useRef(false),hasVisitedArticleTab=useRef(false);
   const passageActions=useRef<PassageWorkspaceActions|null>(null);
   const locateHashRef=useRef<((hash:string)=>boolean)|null>(null);
+  const openAddedQuoteRef=useRef<(hash:string)=>void>(()=>{});
   const articlePanelId=useId(),passagesPanelId=useId();
   const articleTabRef=useRef<HTMLButtonElement>(null),passagesTabRef=useRef<HTMLButtonElement>(null);
   const location=useLocation();
@@ -52,9 +58,9 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
   const clear=(expired=true)=>{
     invalidateDownload();editor.current?.dispose(expired);editor.current=null;
     setState(null);setNote(null);setMessage('');setError('');
-    setWindowMode("closed");setActiveTab("article");setView("read");setPassageState(initialPassageState);
+    setWindowMode("closed");setActiveTab("article");setView("read");setSplit(false);setHighlightQuote(null);setPassageState(initialPassageState);
     setArticleJustSaved(false);
-    focusEditor.current=false;caret.current=null;openerRef.current=null;hashHandled.current="";hasOpenedTab.current=false;
+    focusEditor.current=false;focusPreview.current=false;caret.current=null;openerRef.current=null;hashHandled.current="";hasOpenedTab.current=false;hasVisitedArticleTab.current=false;
   };
   const handleRegisterLocateHash=useCallback((fn:((hash:string)=>boolean)|null)=>{locateHashRef.current=fn;},[]);
   const handleRegisterActions=useCallback((actions:PassageWorkspaceActions|null)=>{passageActions.current=actions;},[]);
@@ -89,7 +95,7 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
       if(!note?.saving)editor.current?.flush();
       return;
     }
-    const warning=dirty?"整篇笔记尚未保存，其他未保存的修改也可能丢失。确定离开？":
+    const warning=dirty?"文章笔记尚未保存，其他未保存的修改也可能丢失。确定离开？":
       classificationDirty?"当前修改尚未保存，确定放弃并离开？":"笔记尚未保存，确定放弃草稿并离开？";
     if(!unsaved||window.confirm(warning))blocker.proceed();
     else blocker.reset();
@@ -157,25 +163,36 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
     if(location.hash==="#note-editor"&&hashHandled.current!==articleId+":"+location.key){
       hashHandled.current=articleId+":"+location.key;
       hasOpenedTab.current=true;
+      hasVisitedArticleTab.current=true;
       setActiveTab("article");
+      setSplit(false);
       setView("edit");
       setWindowMode(prev=>(prev==="closed"||prev==="minimized"?"normal":prev));
       focusEditor.current=true;
     }
   },[state,checking,location.hash,location.key,articleId]);
+  const isSplit=windowMode==="maximized"&&split;
   // Focus before paint so a new selection in the article survives opening the editor.
   useLayoutEffect(()=>{
+    if(checking||windowMode==="closed"||windowMode==="minimized")return;
+    if(passages&&activeTab!=="article")return;
     const field=articleNote.current;
-    if(!checking&&field&&focusEditor.current&&(!passages||activeTab==="article")&&windowMode!=="closed"&&windowMode!=="minimized"){
+    if(focusEditor.current&&field&&(view==="edit"||isSplit)){
       focusEditor.current=false;
+      focusPreview.current=false;
       field.focus({preventScroll:true});
       if(caret.current){
         field.setSelectionRange(caret.current.start,caret.current.end);
         field.scrollTop=caret.current.scroll;
         caret.current=null;
       }
+      return;
     }
-  },[windowMode,view,activeTab,checking,!!passages,focusTick]);
+    if(focusPreview.current&&!isSplit&&view==="read"&&readPreviewRef.current){
+      focusPreview.current=false;
+      readPreviewRef.current.focus({preventScroll:true});
+    }
+  },[windowMode,view,split,isSplit,activeTab,checking,!!passages,focusTick]);
   const command=async(key:string,work:()=>Promise<void>)=>{
     const started=generation.current;
     setBusy(true);setError("");setMessage("");
@@ -195,8 +212,10 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
     }
     const chosenTab=passages?(targetTab??(hasOpenedTab.current?activeTab:(!note?.saved.text.trim()&&!dirty&&!note?.recovery&&(passageState.count>0||passageState.hasRecovery)?"passages":"article"))):"article";
     hasOpenedTab.current=true;
+    if(chosenTab==="article")hasVisitedArticleTab.current=true;
+    if(targetView!==undefined)setSplit(false);
     const nextView=targetView??(note?.saved.text.trim()&&!dirty&&!note.recovery?"read":"edit");
-    if(chosenTab==="article"&&nextView==="edit"&&(focus||targetView===undefined||targetView==="edit")){
+    if(chosenTab==="article"&&(nextView==="edit"||(targetView===undefined&&isSplit))&&(focus||targetView===undefined||targetView==="edit")){
       focusEditor.current=true;
     }
     setActiveTab(chosenTab);
@@ -206,6 +225,7 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
   const forceCloseWindow=()=>{
     setWindowMode("closed");
     focusEditor.current=false;
+    focusPreview.current=false;
     const target=openerRef.current;
     openerRef.current=null;
     if(target&&target!==document.body&&target.isConnected)target.focus({preventScroll:true});
@@ -234,7 +254,7 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
     hasOpenedTab.current=true;
     if(activeTab==="article"){
       const field=articleNote.current;
-      if(field&&view==="edit"){
+      if(field&&(view==="edit"||isSplit)){
         caret.current={start:field.selectionStart,end:field.selectionEnd,scroll:field.scrollTop};
       }
       editor.current?.flush();
@@ -242,13 +262,23 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
       passageActions.current?.flush();
     }
     setActiveTab(nextTab);
-    if(nextTab==="article"&&view==="edit")focusEditor.current=true;
+    if(nextTab==="article"){
+      dismissToast("quote-to-article");
+      if(!hasVisitedArticleTab.current){
+        hasVisitedArticleTab.current=true;
+        if(note?.text.trim()&&!note.problem&&!note.recovery){
+          setView("read");
+          return;
+        }
+      }
+      if(view==="edit"||isSplit)focusEditor.current=true;
+    }
   };
   const toggleFloatingWorkspace=()=>{
     if(windowMode==="closed"){
       openWindow(undefined,true);
     }else if(windowMode==="minimized"){
-      if((!passages||activeTab==="article")&&view==="edit"){
+      if((!passages||activeTab==="article")&&(view==="edit"||isSplit)){
         focusEditor.current=true;
         setFocusTick(t=>t+1);
       }
@@ -257,15 +287,32 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
       closeWindow();
     }
   };
+  const windowOpen=windowMode!=="closed"&&windowMode!=="minimized";
+  openAddedQuoteRef.current=(hash:string)=>{
+    if(passages&&activeTab==="passages")passageActions.current?.flush();
+    hasOpenedTab.current=true;
+    hasVisitedArticleTab.current=true;
+    setActiveTab("article");
+    setWindowMode(prev=>(prev==="closed"||prev==="minimized"?"normal":prev));
+    if(!isSplit){
+      setSplit(false);
+      setView("read");
+      focusPreview.current=true;
+      setFocusTick(t=>t+1);
+    }
+    setHighlightQuote(prev=>({hash,tick:(prev?.tick??0)+1}));
+  };
   const quoteToArticle=useCallback((passage:Passage,targetBodyKey:string)=>{
     const control=editor.current;
     if(!control)return;
+    const hash=passageHash(targetBodyKey,passage);
     const snippet=formatPassageQuote(targetBodyKey,passage);
     const current=note?.text??"";
     const field=articleNote.current;
-    const canInsertAtCaret=!!field&&(!passages||activeTab==="article")&&windowMode!=="closed"&&windowMode!=="minimized"&&view==="edit";
+    const inArticlePane=windowOpen&&(!passages||activeTab==="article");
+    const inArticleEdit=inArticlePane&&(view==="edit"||isSplit)&&!!field;
     let start=current.length,end=current.length;
-    if(canInsertAtCaret&&field){
+    if(inArticleEdit&&field){
       if(field.selectionStart!==field.selectionEnd&&document.activeElement!==field){
         const endPos=Math.max(field.selectionStart,field.selectionEnd);
         start=endPos;end=endPos;
@@ -279,35 +326,47 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
     const suffix=after.length===0?"\n":after.startsWith("\n\n")?"":after.startsWith("\n")?"\n":"\n\n";
     const next=before+prefix+snippet+suffix+after;
     if(next.length>articleNoteLimit){
-      setError(`引用后将超出整篇笔记 ${articleNoteLimit.toLocaleString()} 字上限，请先精简内容或缩短摘录。`);
+      setError(`添加后将超出文章笔记 ${articleNoteLimit.toLocaleString()} 字上限，请先精简内容或缩短摘录。`);
       hasOpenedTab.current=true;
+      hasVisitedArticleTab.current=true;
       setActiveTab("article");
       setWindowMode(prev=>(prev==="closed"||prev==="minimized"?"normal":prev));
       return;
     }
     setError("");
     const pos=(before+prefix+snippet).length;
-    caret.current={start:pos,end:pos,scroll:field?.scrollTop??0};
+    if(inArticleEdit&&field){
+      caret.current={start:pos,end:pos,scroll:field.scrollTop};
+    }
     control.edit(next);
-    hasOpenedTab.current=true;
-    setActiveTab("article");
-    setView("edit");
-    focusEditor.current=true;
-    setFocusTick(t=>t+1);
-    setWindowMode(prev=>(prev==="closed"||prev==="minimized"?"normal":prev));
-    toast("已引用到整篇笔记");
-  },[note?.text,windowMode,view,activeTab,!!passages]);
+    if(inArticleEdit){
+      focusEditor.current=true;
+      setFocusTick(t=>t+1);
+      if(isSplit)setHighlightQuote(prev=>({hash,tick:(prev?.tick??0)+1}));
+      toast("已添加到文章笔记","ok",{key:"quote-to-article"});
+    }else if(inArticlePane){
+      setHighlightQuote(prev=>({hash,tick:(prev?.tick??0)+1}));
+      toast("已添加到文章笔记","ok",{key:"quote-to-article"});
+    }else{
+      toast("已添加到文章笔记","ok",{
+        key:"quote-to-article",
+        duration:4500,
+        action:{label:"查看",onClick:()=>openAddedQuoteRef.current(hash)},
+      });
+    }
+  },[note?.text,windowOpen,view,isSplit,activeTab,!!passages]);
   const locatePassageInNote=useCallback((hash:string)=>{
     if(!locateHashRef.current)return;
     const ok=locateHashRef.current(hash);
     if(!ok)setMessage("正文已更新或选段已折叠，暂时无法定位这段摘录。");
   },[]);
+  const quotedHashes=useMemo(()=>extractQuotedPassageHashes(note?.text??""),[note?.text]);
 
-  const windowOpen=windowMode!=="closed"&&windowMode!=="minimized";
   const unified=!!passages;
   const selectionTools=passages&&<Suspense fallback={null}><PassageTools key={articleId+passages.bodyKey+authenticated} articleId={articleId} {...passages}
     base={base+'/annotations'} session={editor.current?.session} checking={checking}
     workspaceOpen={windowOpen&&activeTab==="passages"} portalHost={passageHost} headerActionsHost={passageHeaderHost}
+    quotedHashes={quotedHashes}
     onDirtyChange={setPassageDirty} onRecoveryChange={setPassageRecovery}
     onOpenPassages={openPassages} onCloseWorkspace={forceCloseWindow}
     onQuoteToArticle={quoteToArticle} onRegisterLocateHash={handleRegisterLocateHash}
@@ -342,8 +401,51 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
   const articleStatus=problem?(problem==="failed"?"保存失败":"待核对"):saving?"保存中…":dirty?"未保存":
     recovery?"有草稿":"";
   const articleHeaderStatus=problem?(problem==="failed"?"保存失败":"待核对"):saving?"保存中…":recovery?"有草稿":"";
-  const finish=()=>{if(view==="edit")editor.current?.flush();setView("read");};
-  const edit=()=>{setArticleJustSaved(false);focusEditor.current=true;setView("edit");};
+  const finish=(keepFocusInPreview=false)=>{
+    if(view==="edit"||isSplit)editor.current?.flush();
+    setSplit(false);
+    setView("read");
+    if(keepFocusInPreview){
+      focusPreview.current=true;
+      setFocusTick(t=>t+1);
+    }
+  };
+  const edit=()=>{
+    setArticleJustSaved(false);
+    setSplit(false);
+    focusEditor.current=true;
+    setFocusTick(t=>t+1);
+    setView("edit");
+  };
+  const toggleSplit=()=>{
+    if(windowMode!=="maximized")return;
+    if(split){
+      setSplit(false);
+      if(view==="edit"){focusEditor.current=true;setFocusTick(t=>t+1);}
+    }else{
+      setArticleJustSaved(false);
+      setSplit(true);
+      focusEditor.current=true;
+      setFocusTick(t=>t+1);
+    }
+  };
+  const toggleArticleMode=()=>{
+    if(!isSplit&&view==="read")edit();
+    else finish(true);
+  };
+  const syncSplitScroll=(source:"editor"|"preview")=>{
+    const from=source==="editor"?articleNote.current:splitPreviewRef.current;
+    const to=source==="editor"?splitPreviewRef.current:articleNote.current;
+    if(!from||!to)return;
+    const now=performance.now();
+    if(syncScrollLock.current&&syncScrollLock.current.source!==source&&now<syncScrollLock.current.until)return;
+    const fromMax=from.scrollHeight-from.clientHeight;
+    const toMax=to.scrollHeight-to.clientHeight;
+    if(fromMax<=0||toMax<=0)return;
+    const ratio=Math.min(1,Math.max(0,from.scrollTop/fromMax));
+    syncScrollLock.current={source,until:now+80};
+    to.scrollTop=Math.round(ratio*toMax);
+  };
   const statusMessage=problem==="failed"?"保存失败，草稿已保留。请重试或核对已保存的笔记。":
     problem==="compare"?"暂时无法载入笔记。草稿已保留，请稍后再试。":
     review?"请对照已保存的笔记，选择保留哪份内容。":"保存冲突，另一窗口已修改笔记。请核对后再保存。";
@@ -355,14 +457,14 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
     problem?(problem==="failed"?"保存失败":"待核对"):passageState.hasProblem?"待核对":(recovery||passageState.hasRecovery)?"有草稿":anyDirty?"未保存":"",
   ].filter(Boolean);
   const triggerLabel=unified?(triggerParts.length?`笔记（${triggerParts.join("，")}）`:"笔记")
-    :(dirty||recovery?`整篇笔记（${articleStatus}）`:"整篇笔记");
+    :(dirty||recovery?`文章笔记（${articleStatus}）`:"文章笔记");
 
   const windowStatus=unified&&activeTab==="passages"?passageState.status:articleHeaderStatus;
   const windowAttention=unified&&activeTab==="passages"?passageState.attention:(!!problem||!!recovery);
-  const accessibleTitle=unified?(activeTab==="article"?"整篇笔记":passageState.view==="edit"?"选区笔记":"本文划线与笔记"):undefined;
+  const accessibleTitle=unified?(activeTab==="article"?"文章笔记":passageState.view==="edit"?"选区笔记":"本文划线与笔记"):undefined;
   const canArticleSave=dirty&&!problem&&!saving;
   const articleSaveTip=saving?"保存中…":articleJustSaved?"已保存":canArticleSave?"立即保存 (Ctrl+S)":"已同步 (Ctrl+S)";
-  const articleExportTip=dirty||recovery?"导出已保存笔记 Markdown（不含当前草稿）":"导出整篇笔记 Markdown";
+  const articleExportTip=dirty||recovery?"导出已保存笔记 Markdown（不含当前草稿）":"导出文章笔记 Markdown";
 
   return <>{selectionTools}
     {headerActions&&createPortal(<Suspense fallback={null}>
@@ -384,7 +486,7 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
     )}
     {windowMode!=="closed"&&<NoteWindow
       mode={windowMode}
-      title={unified?"笔记":"整篇笔记"}
+      title={unified?"笔记":"文章笔记"}
       accessibleTitle={accessibleTitle}
       status={windowStatus}
       attention={windowAttention}
@@ -400,7 +502,7 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
           (next==="article"?articleTabRef:passagesTabRef).current?.focus();
         }}>
         <button ref={articleTabRef} type="button" role="tab" aria-selected={activeTab==="article"}
-          aria-controls={articlePanelId} tabIndex={activeTab==="article"?0:-1} onClick={()=>switchTab("article")}>整篇笔记</button>
+          aria-controls={articlePanelId} tabIndex={activeTab==="article"?0:-1} onClick={()=>switchTab("article")}>文章笔记</button>
         <button ref={passagesTabRef} type="button" role="tab" aria-selected={activeTab==="passages"}
           aria-controls={passagesPanelId} tabIndex={activeTab==="passages"?0:-1} onClick={()=>switchTab("passages")}>
           划线与笔记{passageState.count>0&&<span className="note-tab-count"> {passageState.count}</span>}
@@ -408,14 +510,25 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
       </div>:undefined}
       headerActions={unified&&activeTab==="passages"&&passageState.view==="edit"?<div className="note-window-header-actions" ref={setPassageHeaderHost}/>:undefined}
       onModeChange={mode=>{
+        if(mode!=="maximized"&&isSplit){
+          const field=articleNote.current;
+          if(field&&(!unified||activeTab==="article")){
+            caret.current={start:field.selectionStart,end:field.selectionEnd,scroll:field.scrollTop};
+          }
+          setSplit(false);
+          if(dirty||view==="edit"){
+            setView("edit");
+            if(mode!=="minimized"){focusEditor.current=true;setFocusTick(t=>t+1);}
+          }
+        }
         if(mode==="minimized"){
           const field=articleNote.current;
-          if((!unified||activeTab==="article")&&view==="edit"&&field){
+          if((!unified||activeTab==="article")&&(view==="edit"||isSplit)&&field){
             caret.current={start:field.selectionStart,end:field.selectionEnd,scroll:field.scrollTop};
           }
           if(!unified||activeTab==="article")editor.current?.flush();
           else passageActions.current?.flush();
-        }else if(windowMode==="minimized"&&(!unified||activeTab==="article")&&view==="edit"){
+        }else if(windowMode==="minimized"&&(!unified||activeTab==="article")&&(view==="edit"||isSplit)){
           focusEditor.current=true;
           setFocusTick(t=>t+1);
         }
@@ -430,19 +543,21 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
         if(unified&&activeTab==="passages"){
           if(passageState.view==="edit")passageActions.current?.done();
         }else{
-          finish();
+          finish(true);
         }
       }}
+      onToggleMode={!unified||activeTab==="article"?toggleArticleMode:undefined}
     >
       <div className="note-window-pane" id={unified?articlePanelId:undefined} role={unified?"tabpanel":undefined}
-        aria-label={unified?"全文批注面板":undefined} hidden={unified&&activeTab!=="article"}>
+        aria-label={unified?"文章批注面板":undefined} hidden={unified&&activeTab!=="article"}>
         <div className="note-window-subbar">
           <div className="note-window-tabs" role="group" aria-label="笔记模式">
-            <button type="button" aria-pressed={view==="read"} onClick={finish}>阅读</button>
-            <button type="button" aria-pressed={view==="edit"} onClick={edit}>编辑</button>
+            <button type="button" aria-pressed={!isSplit&&view==="read"} aria-keyshortcuts="Control+e Meta+e" title="阅读 (Ctrl+E)" onClick={()=>finish()}>阅读</button>
+            <button type="button" aria-pressed={!isSplit&&view==="edit"} aria-keyshortcuts="Control+e Meta+e" title="编辑 (Ctrl+E)" onClick={edit}>编辑</button>
+            {windowMode==="maximized"&&<button type="button" aria-pressed={isSplit} onClick={toggleSplit}>双栏</button>}
           </div>
           <div className="note-window-subbar-end">
-            {view==="edit"&&<span className="note-tip-wrap" data-tip={articleSaveTip}>
+            {(view==="edit"||isSplit)&&<span className="note-tip-wrap" data-tip={articleSaveTip}>
               <button type="button" className="note-icon-btn" aria-label="立即保存" aria-keyshortcuts="Control+s Meta+s"
                 disabled={!canArticleSave} data-dirty={canArticleSave?"true":undefined} data-saved={articleJustSaved?"true":undefined}
                 onClick={manualSaveArticle}>{articleJustSaved?<IconCheck size={16}/>:<IconSave size={16}/>}</button>
@@ -472,14 +587,47 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
             <button type="button" className="note-window-btn" disabled={note.comparing} onClick={control.compare}>{note.comparing?"载入中…":"查看差异"}</button>
           </>}
         </div>}
-        {view==="read"?<div className="note-window-scroll">
+        {isSplit?<div className="note-window-split">
+          <div className="note-window-split-editor">
+            <label className="note-window-field"><span className="sr-only">文章笔记</span>
+              <textarea ref={articleNote} className="note-window-textarea" maxLength={articleNoteLimit} value={draft}
+                placeholder="写下文章笔记…（支持 Markdown，停笔 1 秒自动保存）"
+                onCompositionStart={()=>control.composition(true)} onCompositionEnd={()=>control.composition(false)}
+                onScroll={()=>syncSplitScroll("editor")}
+                onKeyDown={event=>{
+                  if(event.key==="Escape"&&!event.nativeEvent.isComposing&&!event.repeat){
+                    event.preventDefault();
+                    event.stopPropagation();
+                    finish(true);
+                  }
+                }}
+                onChange={event=>{setMessage("");setArticleJustSaved(false);control.edit(event.target.value);}}/>
+            </label>
+            <div className="note-window-editor-foot"><span className="passage-counter">{draft.length} / {articleNoteLimit}</span></div>
+          </div>
+          <div ref={splitPreviewRef} className="note-window-scroll note-window-split-preview" onScroll={()=>syncSplitScroll("preview")}>
+            {dirty&&<p className="text-sm text-amber-ink">正在预览未保存的草稿</p>}
+            {draft.trim()?<Suspense fallback={<p className="text-sm text-ink-3">正在加载排版…</p>}><NoteMarkdown text={draft} articleHref={"/items/"+articleId} onLocatePassage={unified?locatePassageInNote:undefined} highlightPassage={highlightQuote}/></Suspense>:<p className="text-sm text-ink-3">还没有文章笔记。</p>}
+          </div>
+        </div>:view==="read"?<div ref={readPreviewRef} tabIndex={-1} className="note-window-scroll"
+          onDoubleClick={event=>{
+            if((event.target as Element|null)?.closest("a, button, [role='button'], input, summary"))return;
+            edit();
+          }}>
           {dirty&&<p className="text-sm text-amber-ink">正在预览未保存的草稿</p>}
-          {draft.trim()?<Suspense fallback={<p className="text-sm text-ink-3">正在加载排版…</p>}><NoteMarkdown text={draft} articleHref={"/items/"+articleId} onLocatePassage={unified?locatePassageInNote:undefined}/></Suspense>:<p className="text-sm text-ink-3">还没有整篇笔记。</p>}
+          {draft.trim()?<Suspense fallback={<p className="text-sm text-ink-3">正在加载排版…</p>}><NoteMarkdown text={draft} articleHref={"/items/"+articleId} onLocatePassage={unified?locatePassageInNote:undefined} highlightPassage={highlightQuote}/></Suspense>:<p className="text-sm text-ink-3">还没有文章笔记。</p>}
         </div>:<>
-          <label className="note-window-field"><span className="sr-only">整篇笔记</span>
+          <label className="note-window-field"><span className="sr-only">文章笔记</span>
             <textarea ref={articleNote} className="note-window-textarea" maxLength={articleNoteLimit} value={draft}
-              placeholder="写下整篇笔记…（支持 Markdown，停笔 1 秒自动保存）"
+              placeholder="写下文章笔记…（支持 Markdown，停笔 1 秒自动保存）"
               onCompositionStart={()=>control.composition(true)} onCompositionEnd={()=>control.composition(false)}
+              onKeyDown={event=>{
+                if(event.key==="Escape"&&!event.nativeEvent.isComposing&&!event.repeat){
+                  event.preventDefault();
+                  event.stopPropagation();
+                  finish(true);
+                }
+              }}
               onChange={event=>{setMessage("");setArticleJustSaved(false);control.edit(event.target.value);}}/>
           </label>
           <div className="note-window-editor-foot"><span className="passage-counter">{draft.length} / {articleNoteLimit}</span></div>
@@ -506,16 +654,16 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
       </div>
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-3">
-          <h3 className="text-sm font-medium">整篇笔记</h3>
+          <h3 className="text-sm font-medium">文章笔记</h3>
           {(dirty||recovery)&&<span className="text-sm text-amber-ink">{articleStatus}</span>}
         </div>
-        {hasSavedNote?<Suspense fallback={<p className="text-sm text-ink-3">正在加载排版…</p>}><NoteMarkdown text={saved.text} articleHref={"/items/"+articleId} onLocatePassage={unified?locatePassageInNote:undefined}/></Suspense>:<p className="text-sm text-ink-3">还没有整篇笔记。</p>}
+        {hasSavedNote?<Suspense fallback={<p className="text-sm text-ink-3">正在加载排版…</p>}><NoteMarkdown text={saved.text} articleHref={"/items/"+articleId} onLocatePassage={unified?locatePassageInNote:undefined}/></Suspense>:<p className="text-sm text-ink-3">还没有文章笔记。</p>}
         <div className="flex flex-wrap gap-3">
           {hasSavedNote&&<button type="button" className={button} disabled={busy} onClick={()=>openWindow(dirty?"edit":"read",dirty,"article")}>打开笔记窗口</button>}
           <button type="button" className={button} disabled={busy} onClick={()=>openWindow("edit",true,"article")}>编辑笔记</button>
-          <button type="button" className={button} disabled={busy} onClick={exportNote}>导出整篇笔记 Markdown</button>
+          <button type="button" className={button} disabled={busy} onClick={exportNote}>导出文章笔记 Markdown</button>
         </div>
-        {!windowOpen&&problem&&<p role="alert" className="text-sm text-amber-ink">整篇笔记尚未保存，请打开笔记窗口处理。</p>}
+        {!windowOpen&&problem&&<p role="alert" className="text-sm text-amber-ink">文章笔记尚未保存，请打开笔记窗口处理。</p>}
         {!windowOpen&&recovery&&<button type="button" className="text-accent underline" onClick={()=>openWindow("edit",true,"article")}>查看未同步的草稿</button>}
         {!windowOpen&&error&&<p role="alert" className="text-sm text-hot">{error}</p>}
         {!windowOpen&&message&&<p role="status" className="text-sm text-ink-3">{message}</p>}
