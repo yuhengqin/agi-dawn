@@ -184,7 +184,10 @@ test('private research keeps citations across tabs, resolves stale drafts and cl
     await page.getByRole('button',{name:/怎么记录检查点.*1 条新线索/}).click();
     await expect(button('将这 1 条标为已阅')).toBeVisible();
     await expect(memo).toHaveValue('草稿');
+    await button('已收录 1').click();await button('移出专题').click();
+    await expect(button('已收录 0')).toBeVisible();
     await button('暂停跟踪').click();
+    await button('撤销').click();await expect(button('已收录 1')).toBeVisible();
     await expect(button('恢复跟踪')).toBeVisible();await expect(memo).toHaveValue('草稿');
     await button('保存专题笔记').click();await expect(page.getByRole('alert')).toContainText('其他窗口');
     await expect(button('保存专题笔记')).toBeDisabled();

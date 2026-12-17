@@ -1,6 +1,6 @@
 import {toast} from "../../../apps/web/app/components/ui/Toast.tsx";
 import {useEffect,useState} from "react";
-import {useNavigate} from "react-router";
+import {useNavigate,useRevalidator} from "react-router";
 import {ReasonDialog} from "../../../apps/web/app/features/admin/ui.tsx";
 import {OwnerRequestError,ownerRequest} from "../client.ts";
 import type {DeletionPreview} from "../contracts.ts";
@@ -9,7 +9,7 @@ export default function DeleteArticle({articleId,articleListUrl,unsaved,busy}:{a
   const [open,setOpen]=useState(false),[saving,setSaving]=useState(false);
   const [preview,setPreview]=useState<DeletionPreview|null>(null),[error,setError]=useState("");
   const [attempt,setAttempt]=useState(0);
-  const navigate=useNavigate();
+  const navigate=useNavigate(),{revalidate}=useRevalidator();
   const base="/api/admin/reader/articles/"+encodeURIComponent(articleId);
   useEffect(()=>{
     if(!open||unsaved)return;
@@ -24,8 +24,25 @@ export default function DeleteArticle({articleId,articleListUrl,unsaved,busy}:{a
     if(!preview||saving||busy||unsaved)return false;
     setSaving(true);
     try {
-      await ownerRequest(base,"DELETE",{version:preview.version});
-      toast("文章已移入回收站，7 天内可恢复","ok",{duration:4000});
+      const {deletedAt}=await ownerRequest<{deletedAt:string}>(base,"DELETE",{version:preview.version});
+      if(!deletedAt||!Number.isFinite(Date.parse(deletedAt)))throw new Error("删除时间未确认");
+      toast("文章已移入回收站，7 天内可恢复","ok",{key:"trash-"+articleId,action:{
+        label:"撤销",failure:"暂时无法确认恢复结果，请查看回收站或重试。",run:async signal=>{
+          try{
+            const result=await ownerRequest<{id:string;visible:boolean}>(base+"/restore","POST",{deletedAt},{signal});
+            if(result.id!==articleId||typeof result.visible!=="boolean")throw new Error("恢复结果未确认");
+            if(!signal.aborted)await revalidate();
+            return {text:result.visible?"文章已恢复":"文章已恢复，仍未公开",
+              link:{label:"查看文章",to:(result.visible?"/items/":"/admin/reader/articles/")+encodeURIComponent(articleId)}};
+          }catch(error){
+            if(error instanceof OwnerRequestError&&[404,409].includes(error.status)){
+              if(!signal.aborted)await revalidate();
+              return {text:"文章状态已变化，请核对回收站。",tone:"warning",link:{label:"查看回收站",to:"/admin/reader/trash"}};
+            }
+            throw error;
+          }
+        },
+      }});
       await navigate(articleListUrl,{replace:true});
       return true;
     } catch(error) {

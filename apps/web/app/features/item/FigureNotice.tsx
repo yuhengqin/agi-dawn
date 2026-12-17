@@ -2,7 +2,7 @@ import { toast } from "../../components/ui/Toast";
 import {lazy,Suspense,useEffect,useId,useRef,useState} from 'react';
 import type {BodyIssue} from '@agidawn/contracts/site';
 import {IconClose,IconInfo} from '../../components/icons';
-import {hideFigureNotices,useFigureNotices} from '../../lib/local-state';
+import {hideFigureNotices,restoreFigureNotices,useFigureNotices} from '../../lib/local-state';
 
 const FigureDismissMenu=lazy(()=>import('./FigureDismissMenu'));
 const SOURCE_STYLE_ISSUES=new Set(['图表依赖原站样式，保存的图形可能不完整。','图表依赖原站样式，保留了文字说明，请对照原文。']);
@@ -33,7 +33,10 @@ export function FigureNotice({issues,onDismiss}:{issues:BodyIssue[];onDismiss:()
   const hide=(all:boolean)=>{
     const saved=all?hideFigureNotices():true;
     if(!all)setDismissed(true);
-    else if(saved)toast('已隐藏图表提示','ok',{key:'figures',public:true});
+    else if(saved)toast('已隐藏图表提示','ok',{key:'figures',public:true,action:{
+      label:'撤销',failure:'暂时无法恢复图表提示。',run:()=>restoreFigureNotices()
+        ?{text:'已恢复图表提示'}:{text:'已在当前标签页恢复，浏览器未能记住设置。',tone:'warning'},
+    }});
     setExpanded(false);setMessage(saved?'':'已在当前标签页隐藏，浏览器未能记住设置。');onDismiss();
   };
   if(!issues.length||(hidden&&!message))return null;

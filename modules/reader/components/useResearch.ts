@@ -1,7 +1,8 @@
-import {toast} from "../../../apps/web/app/components/ui/Toast.tsx";
+import {dismissToast,toast} from "../../../apps/web/app/components/ui/Toast.tsx";
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {useBlocker,useLocation,useNavigationType,useOutletContext} from 'react-router';
 import {ownerRequest,OwnerRequestError} from '../client.ts';
+import {refKey} from '../research-links.ts';
 import type {ResearchHome,ResearchQuestion,ResearchResults,ResearchScope,ResearchWorkspace} from '../contracts.ts';
 
 const base='/api/admin/reader/questions';
@@ -91,10 +92,13 @@ export function useResearch(home:ResearchHome,article:string|null){
   },[location.key]);
   const canLeave=()=>!pending&&(!dirty||window.confirm('专题笔记尚未保存，放弃修改并切换？'));
 
-  const change=async(action:'open'|'create'|'update'|'reload',id?:string,edit?:Edit,restoreTab?:Tab)=>{
-    if(writing.current)return;
+  // Undo only the removed reference against the latest open question and its version.
+  const restorePin=useRef<(id:string,pin:ResearchQuestion['pins'][number],index:number)=>Promise<boolean>>(null);
+  useLayoutEffect(()=>()=>dismissToast("research-undo"),[active?.id]);
+  const change=async(action:'open'|'create'|'update'|'reload',id?:string,edit?:Edit,restoreTab?:Tab,undo=false):Promise<boolean>=>{
+    if(writing.current)return false;
     const reopening=action==='open'&&id===active?.id;
-    if(!reopening&&(action==='open'||action==='create')&&!canLeave())return;
+    if(!reopening&&(action==='open'||action==='create')&&!canLeave())return false;
     setOpening(action==='open');
     setPending(true);setProblem('');setNotice('');
     const abort=writing.current=new AbortController();
@@ -102,8 +106,10 @@ export function useResearch(home:ResearchHome,article:string|null){
     try{
       const data=await ownerRequest<ResearchWorkspace>(id?base+'/'+id:base,creating?'POST':saving?'PATCH':'GET',
         creating?{question:input.trim()}:saving?{...edit,expectedVersion:active!.version}:undefined,{signal:abort.signal});
-      if(abort.signal.aborted)return;
+      if(abort.signal.aborted)return false;
       const saved=data.question;
+      if(saving&&(saved.id!==id||saved.version!==active!.version+1||
+        edit?.pins&&saved.pins.map(refKey).join(",")!==edit.pins.map(refKey).join(",")))throw new Error("专题保存结果未确认");
       setWorkspace(data);
       setQuestions(items=>[{id:saved.id,question:saved.question,tracking:saved.tracking,unread:saved.unread,pinCount:saved.pins.length},
         ...items.filter(item=>item.id!==saved.id)]);
@@ -119,20 +125,44 @@ export function useResearch(home:ResearchHome,article:string|null){
       if(creating)toast('问题已保存');
       else if(saving){
         if(edit?.memo!==undefined)toast('专题笔记已保存');
-        else if(edit?.pins)toast(saved.pins.length>(active?.pins.length??0)?'已收录到专题':'已移出专题','ok',{key:'research-pins'});
+        else if(edit?.pins&&!undo){
+          const index=active!.pins.findIndex(pin=>!saved.pins.some(next=>refKey(next)===refKey(pin)));
+          if(index>=0){
+            const pin=active!.pins[index]!;
+            toast('已移出专题','ok',{key:'research-undo',action:{
+              label:'撤销',failure:'专题暂时无法更新，请核对后重试。',run:async()=>{
+                if(!await restorePin.current?.(saved.id,pin,index))throw new Error("未能撤销");
+                return {text:'摘录已恢复'};
+              },
+            }});
+          }else toast('已收录到专题','ok',{key:'research-pins'});
+        }
+        else if(undo)return true;
         else if(edit?.read)toast(`已标记 ${edit.read.length} 条线索为已阅`);
         else toast(saved.tracking?'已恢复跟踪':'已暂停跟踪','ok',{key:'tracking'});
       }
       else if(action==='reload')setNotice('已载入保存的版本。');
+      return true;
     }catch(err){
-      if(abort.signal.aborted)return;
+      if(abort.signal.aborted)return false;
       if(saving)setUncertain(true);
       setProblem(err instanceof OwnerRequestError&&err.status<500?err.message:
         saving||creating?'未能确认保存结果，请重新载入核对。':'无法载入专题，请稍后重试。');
+      return false;
     }finally{
       if(!abort.signal.aborted){writing.current=null;setPending(false);setOpening(false);}
     }
   };
+  useLayoutEffect(()=>{
+    restorePin.current=async(id,pin,index)=>{
+      if(!active||active.id!==id||uncertain||writing.current)return false;
+      if(active.pins.some(item=>refKey(item)===refKey(pin)))return true;
+      const pins=active.pins.slice();
+      pins.splice(index,0,pin);
+      return change('update',id,{pins},undefined,true);
+    };
+    return ()=>{restorePin.current=null;};
+  });
   // Re-read private evidence and topic versions on return. Never retain results or unsaved memos.
   useEffect(()=>{
     if (!prior) return;

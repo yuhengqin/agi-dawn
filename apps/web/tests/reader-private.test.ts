@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {chromium,webkit,expect} from "./browser.ts";
 import {fakeApi,feedItem,FIXTURE_AT,itemDetail,readerPage,startWebServer,visit,type WebServer} from "./web-server.ts";
+import {ADMIN_SESSION_ENDED} from "@agidawn/contracts/admin";
 import {passageBodyKey} from "@agidawn/contracts/passage-key";
 import type {DataRouter} from "react-router";
 import type {SavedReaderView,ReaderPosition,PassageAnnotation} from "../../../modules/reader/contracts.ts";
@@ -12,7 +13,8 @@ test("only the owner can confirm article deletion, review a conflict and restore
   const title="课程限时优惠",source="Fixture";
   const others=Array.from({length:26},(_,i)=>feedItem({id:"course-"+i,title:"课程 "+i}));
   const deletedAt="2026-12-01T18:30:00.000Z",expiresAt="2026-12-08T18:30:00.000Z";
-  let trashed=false,attempts=0,previews=0,signedIn=false,failedLoad=false;
+  let trashed=false,attempts=0,previews=0,signedIn=false,failedLoad=false,restores=0;
+  const restoreGate=Promise.withResolvers<void>(),lateRestore=Promise.withResolvers<void>();
   const web=await startWebServer(fakeApi(async(url,res,req)=>{
     if(url.pathname==="/api/site/articles")return readerPage(trashed?others:[...others,feedItem({id,title})],url);
     if(url.pathname==="/api/site/sources"||url.pathname==="/api/site/categories")return {items:[]};
@@ -43,6 +45,8 @@ test("only the owner can confirm article deletion, review a conflict and restore
       }
       if(url.pathname===base+"/restore"){
         assert.deepEqual(JSON.parse(payload),{deletedAt});
+        if(++restores===2){await restoreGate.promise;res.statusCode=503;return {};}
+        if(restores===4)await lateRestore.promise;
         trashed=false;return {id,visible:true};
       }
     }
@@ -92,7 +96,7 @@ test("only the owner can confirm article deletion, review a conflict and restore
     await confirm.click();
     await expect(page).toHaveURL(web.origin+"/");
     await expect(page.getByRole("status",{name:"文章分页信息"})).toContainText("共 26 篇");
-    await expect(page.getByRole("status",{name:"操作提示"})).toHaveText("文章已移入回收站，7 天内可恢复");
+    await expect(page.getByRole("status",{name:"操作提示"})).toContainText("文章已移入回收站，7 天内可恢复");
     await visit(page,web.origin+"/admin/reader/trash");
     await expect(page.getByRole("heading",{name:"文章回收站"})).toBeVisible();
     await expect(page.getByText(/2026-12-09 02:30/)).toBeVisible();
@@ -117,7 +121,21 @@ test("only the owner can confirm article deletion, review a conflict and restore
     await expect(page).toHaveURL(list);
     await expect(page.getByRole("link",{name:"课程 25",exact:true})).toBeVisible();
     await expect(entry).toHaveCount(0);
-  }finally{await browser.close();await web.stop();}
+    const toast=page.getByRole("status",{name:"操作提示"});
+    await toast.getByRole("button",{name:"撤销"}).press("Enter");
+    const pending=toast.getByRole("button",{name:"处理中…"});
+    await expect(pending).toBeDisabled();await pending.press("Enter");await expect.poll(()=>restores).toBe(2);
+    restoreGate.resolve();
+    await toast.getByRole("button",{name:"重试"}).click();
+    await expect(entry).toBeVisible();await expect(toast.getByRole("link",{name:"查看文章"})).toHaveAttribute("href","/items/"+id);
+    await toast.getByRole("button",{name:"关闭提示"}).click();
+    await expect(toast).toBeEmpty();assert.equal(restores,3);
+    await entry.click();await trigger.click();await confirm.click();await expect(page).toHaveURL(list);
+    await toast.getByRole("button",{name:"撤销"}).click();await expect.poll(()=>restores).toBe(4);
+    await page.evaluate(type=>window.dispatchEvent(new Event(type)),ADMIN_SESSION_ENDED);
+    await expect(toast).toBeEmpty();lateRestore.resolve();await page.waitForLoadState("networkidle");
+    await expect(toast).toBeEmpty();await expect(entry).toHaveCount(0);
+  }finally{lateRestore.resolve();restoreGate.resolve();await browser.close();await web.stop();}
 });
 
 test('a selected passage can be annotated privately and shared with a reader at the same passage',async()=>{
@@ -538,7 +556,7 @@ test("a second passage editor cannot recover a stale draft or overwrite a newer 
 });
 
 test("library restores consecutive pages, deep article focus, filter focus and quick favorite failures",async()=>{
-  let fail=false,held=false,release=()=>{},starred=false,slowFilter=false;
+  let fail=false,held=false,release=()=>{},starred=false,slowFilter=false,version=2;
   const filterStarted=Promise.withResolvers<void>(),finishFilter=Promise.withResolvers<void>();
   const pending=new Promise<void>(resolve=>release=resolve);
   const web=await startWebServer(fakeApi(async(url,res,req)=>{
@@ -546,7 +564,7 @@ test("library restores consecutive pages, deep article focus, filter focus and q
     if(url.pathname==="/api/admin/reader/views"||url.pathname==="/api/site/categories")return {items:[]};
     if(url.pathname==="/api/site/topics")return {topics:[]};
     const item=(index:number)=>({id:"page-book-"+index,title:"List item "+index,source:"Reading",topicSlugs:[],classificationVersion:0,
-      state:{articleId:"page-book-"+index,status:"reading",starred:index===27?starred:true,version:2},annotationCount:0,matches:[]});
+      state:{articleId:"page-book-"+index,status:"reading",starred:index===27?starred:true,version},annotationCount:0,matches:[]});
     if(url.pathname==="/api/admin/reader/library"){
       if(slowFilter){filterStarted.resolve();await finishFilter.promise;}
       const cursor=Number(url.searchParams.get("cursor")??1);
@@ -558,10 +576,10 @@ test("library restores consecutive pages, deep article focus, filter focus and q
     if(url.pathname==="/api/admin/reader/articles/page-book-27/state"){
       let raw="";for await(const chunk of req)raw+=chunk;
       const patch=JSON.parse(raw);
-      assert.deepEqual(patch,{starred:!starred,expectedVersion:2});
+      assert.deepEqual(patch,{starred:!starred,expectedVersion:version});
       if(held)await pending;
       if(fail){res.statusCode=409;return {detail:"版本冲突"};}
-      starred=patch.starred;return item(27).state;
+      starred=patch.starred;version++;return item(27).state;
     }
   }));
   const browser=await chromium.launch();
@@ -598,6 +616,9 @@ test("library restores consecutive pages, deep article focus, filter focus and q
     await visit(page,web.origin+"/admin/reader?starred=true");
     fail=false;await star.press("Enter");
     await expect(page.getByRole("button",{name:"取消收藏 List item 28",exact:true})).toBeFocused();
+    const undo=page.getByRole("button",{name:"撤销",exact:true});
+    await undo.click();await expect(star).toHaveAttribute("aria-pressed","true");
+    await star.press("Enter");await expect(star).toHaveCount(0);
     await visit(page,web.origin+"/admin/reader");
     held=true;await star.press("Enter");await article.focus();release();
     await expect(star).toHaveAttribute("aria-pressed","true");await expect(article).toBeFocused();

@@ -26,6 +26,7 @@ export const IconPlug = (p: P) => (<Svg {...p}><path d="M9 3v5M15 3v5M7 8h10v3a5
 export const IconSparkles = (p: P) => (<Svg {...p}><path d="M11 3.5l1.7 4.8 4.8 1.7-4.8 1.7L11 16.5l-1.7-4.8L4.5 10l4.8-1.7z" /><path d="M18 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z" /></Svg>);
 export const IconRss = (p: P) => (<Svg {...p}><path d="M5 11a8 8 0 018 8M5 4.5A14.5 14.5 0 0119.5 19" /><circle cx="6" cy="18" r="1.3" /></Svg>);
 export const IconCode = (p: P) => (<Svg {...p}><path d="M8 7.5L3.5 12 8 16.5M16 7.5l4.5 4.5-4.5 4.5M13.5 5l-3 14" /></Svg>);
+export const IconWarning = (p: P) => (<Svg {...p}><path d="M10.3 4.8a2 2 0 0 1 3.4 0l8 13.2a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3zM12 9v5m0 3h.01"/></Svg>);
 export const IconInfo = (p: P) => (<Svg {...p}><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5M12 8h.01" /></Svg>);
 export const IconHistory = (p: P) => (<Svg {...p}><path d="M3.5 12a8.5 8.5 0 102.5-6" /><path d="M3.5 4v4h4" /><path d="M12 8v4l2.5 2" /></Svg>);
 export const IconReset = (p: P) => (<Svg {...p}><path d="M4 11a8 8 0 1 1 2 6M4 5v6h6" /></Svg>);

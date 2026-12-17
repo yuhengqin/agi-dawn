@@ -87,7 +87,26 @@ export default function LibraryOrganizer({items,filters,navigating,returnSearch,
     savingRef.current=true;setSaving(true);setError("");
     try{
       const next=await ownerRequest<ReaderState>("/api/admin/reader/articles/"+item.id+"/state","PATCH",{expectedVersion:item.state.version,starred:!item.state.starred});
-      toast(next.starred?"已收藏文章":"已取消收藏","ok",{key:"star-"+item.id,duration:2000});
+      if(next.articleId!==item.id||next.starred!==!item.state.starred||!Number.isSafeInteger(next.version))throw new Error("收藏结果未确认");
+      if(!next.starred&&new URLSearchParams(returnSearch).get("starred")==="true"){
+        toast("已取消收藏，文章已移出当前筛选","ok",{key:"star-"+item.id,action:{
+          label:"撤销",failure:"未能确认收藏状态，请核对后重试。",run:async signal=>{
+            try{
+              const restored=await ownerRequest<ReaderState>("/api/admin/reader/articles/"+item.id+"/state","PATCH",
+                {expectedVersion:next.version,starred:true},{signal});
+              if(restored.articleId!==item.id||restored.starred!==true)throw new Error("收藏结果未确认");
+              if(!signal.aborted)await revalidator.revalidate();
+              return {text:"已恢复收藏"};
+            }catch(error){
+              if(error instanceof OwnerRequestError&&error.status===409){
+                if(!signal.aborted)await revalidator.revalidate();
+                return {text:"阅读状态已变化，请核对最新收藏状态。",tone:"warning"};
+              }
+              throw error;
+            }
+          },
+        }});
+      }else toast(next.starred?"已收藏文章":"已取消收藏","ok",{key:"star-"+item.id,duration:2000});
       await revalidator.revalidate();
     }catch(error){
       if(error instanceof OwnerRequestError&&error.status===401)expireSession();
