@@ -354,6 +354,30 @@ test('search details retain the query, locate visible matches across markup and 
   }finally{await browser.close();await web?.stop();}
 });
 
+test('a rejected article image retries the original resource in place and regains its zoom control',async()=>{
+  const path="/api/site/fixtures/image.png?revision=2";
+  const web=await startWebServer(fakeApi(url=>url.pathname==="/api/site/items/retry-image"?
+    itemDetail({id:"retry-image",title:"图片重试",bodyHtml:'<p><img src="'+path+'" alt="示意图"></p>'}):undefined));
+  const browser=await chromium.launch();
+  const gate=Promise.withResolvers<void>();
+  try{
+    const page=await browser.newPage();
+    let requests=0;
+    await page.route("**/api/site/fixtures/**",async route=>{
+      assert.equal(route.request().url(),web.origin+path);
+      if(++requests===1)return route.fulfill({status:403,body:""});
+      await gate.promise;
+      return route.fulfill({contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="600" height="250"/>'});
+    });
+    await visit(page,web.origin+"/items/retry-image");
+    const retry=page.getByRole("button",{name:"重试加载图片 示意图"});
+    await retry.press("Enter");await expect(retry).toBeDisabled();
+    gate.resolve();
+    await expect(page.getByRole("button",{name:"查看大图：示意图"})).toBeVisible();
+    await expect(retry).toHaveCount(0);assert.equal(requests,2);
+  }finally{gate.resolve();await browser.close();await web.stop();}
+});
+
 test('image zoom steps start at the displayed size and preserve the viewed center',async()=>{
   const browser=await chromium.launch();let web:WebServer|undefined;
   const picture='data:image/svg+xml;base64,'+Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="3840" height="1600"><rect width="3840" height="1600" fill="white"/><text x="1920" y="800">Center</text></svg>').toString('base64');

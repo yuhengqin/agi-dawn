@@ -144,7 +144,7 @@ test("a signed-in admin is sent past the sign-in page", async () => {
     assert.equal(res.status, 302);
     assert.equal(res.headers.get("location"), "/admin/content");
     await res.text();
-    for (const target of ["javascript:alert(1)", "//evil.example/admin", "https://evil.example/admin"]) {
+    for (const target of ["/admin/../outside", "/administrator", "/admin/login", "javascript:alert(1)", "//evil.example/admin", "https://evil.example/admin"]) {
       const away = await fetch(`${signedIn.origin}/admin/login?return=${encodeURIComponent(target)}`, { headers: { cookie: "agidawn_admin=fixture" }, redirect: "manual" });
       assert.equal(away.headers.get("location"), "/admin", target);
       await away.text();

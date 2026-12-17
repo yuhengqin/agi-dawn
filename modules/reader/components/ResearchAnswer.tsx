@@ -1,3 +1,4 @@
+import {StatusBar} from "../../../apps/web/app/components/ui/StatusBar.tsx";
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {useOutletContext} from 'react-router';
 import {ownerRequest,OwnerRequestError} from '../client.ts';
@@ -23,18 +24,19 @@ export default function ResearchAnswer({question,items,children,source,identity}
   });
   useEffect(()=>{sessionViews.set(key,{identity,chosen});},[sessionViews,key,identity,chosen]);
   const [response,setResponse]=useState<Answer|null>(null);
+  const [stopped,setStopped]=useState(false);
   const [working,setWorking]=useState(false),[error,setError]=useState('');
   const active=useRef<AbortController|null>(null);
   useEffect(()=>()=>active.current?.abort(),[]);
   const choose=(n:number)=>{
-    setResponse(null);setError('');
+    setStopped(false);setResponse(null);setError('');
     setChosen(list=>list.includes(n)?list.filter(id=>id!==n):[...list,n]);
   };
   const selected=chosen.flatMap(n=>items.filter(item=>item.number===n));
   const ask=async()=>{
     if(!selected.length||active.current)return;
     const abort=active.current=new AbortController();
-    setWorking(true);setResponse(null);setError('');
+    setWorking(true);setStopped(false);setResponse(null);setError('');
     try{
       const refs=selected.map(item=>asRef(item.hit));
       const answer=await ownerRequest<Answer>('/api/admin/reader/research/answer','POST',{question,refs},{signal:abort.signal});
@@ -44,6 +46,11 @@ export default function ResearchAnswer({question,items,children,source,identity}
         '回答生成失败，请稍后再试。仍可查阅下面的材料。');
     }finally{if(!abort.signal.aborted){active.current=null;setWorking(false);}}
   };
+  function stop(){
+    active.current?.abort();
+    active.current=null;
+    setWorking(false);setStopped(true);
+  }
   const go=(number:number)=>{
     const source=document.getElementById('evidence-'+number);
     source?.focus({preventScroll:true});source?.scrollIntoView({block:'center',behavior:'instant'});
@@ -57,8 +64,9 @@ export default function ResearchAnswer({question,items,children,source,identity}
           {working?'正在生成…':response?'重新回答':'根据所选材料回答'}
         </button>
       </div>
-      {working&&<p role="status">正在核对所选材料，生成回答可能需要一两分钟。</p>}
-      {error&&<p className="research-problem" role="alert">{error}</p>}
+      {working&&<StatusBar>正在核对所选材料，生成回答可能需要一两分钟。 <button type="button" onClick={stop}>停止等待</button></StatusBar>}
+      {stopped&&<StatusBar>已停止等待，所选材料已保留。正在生成的回答不会显示。</StatusBar>}
+      {error&&<StatusBar error>{error}</StatusBar>}
       {response&&<div role="status">
         {response.claims.length?<>
           <h3>本机生成的回答</h3>

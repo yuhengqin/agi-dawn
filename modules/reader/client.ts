@@ -87,9 +87,16 @@ export async function ownerDownload(
   body?: unknown,
   options?: RequestOptions,
 ): Promise<Blob> {
-  const generation = sessionGeneration,
-    response = await ownerResponse(path, method, body, options),
-    value = await response.blob();
+  const generation = sessionGeneration;
+  const response = await ownerResponse(path, method, body, options);
+  const type = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+  const expected = path.endsWith(".zip") ? "application/zip" : path.endsWith(".md") ? "text/markdown" : "application/json";
+  if (response.status !== 200 || type !== expected) {
+    await response.body?.cancel();
+    throw new Error("导出文件格式未确认");
+  }
+  const value = await response.blob();
   currentGeneration(generation);
+  if (!value.size) throw new Error("导出文件为空");
   return value;
 }

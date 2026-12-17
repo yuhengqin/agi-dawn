@@ -1,10 +1,11 @@
+import { StatusBar } from "../../components/ui/StatusBar";
 import { ADMIN, SITE } from "@agidawn/site";
 import { useCallback, useEffect, useState } from "react";
 import { Form, Link, useLocation } from "react-router";
 import type { Route } from "./+types/feedback";
 import type { AdminFeedback, AdminFeedbackRow } from "@agidawn/contracts/admin";
 import { adminRead } from "../../lib/admin.server";
-import { useAdminAction } from "../../features/admin/action";
+import { fieldProblem, useAdminAction } from "../../features/admin/action";
 import { AdminRecord, useDraftGuard, useAdminDraft, useAdminRecord } from "../../features/admin/draft";
 import { bj } from "../../features/admin/format";
 import { FEEDBACK_STATUS } from "../../features/admin/labels";
@@ -30,7 +31,7 @@ function FeedbackCard({ row, baseline, track, reload, onErase }: {
   track: (baseline: Baseline, dirty: boolean) => void;
 }) {
   const { run, pending, busy, failure } = useAdminAction();
-  const { draft, dirty, update, reset, conflict, notice, failed } = useAdminDraft(reload,
+  const { draft, dirty, update, reset, conflict, notice, failed, unconfirmed } = useAdminDraft(reload,
     { status: baseline.status, note: baseline.note ?? "" }, { status: "处理状态", note: "处理备注" }, { status: FEEDBACK_STATUS }
   );
   useEffect(() => { track(baseline, dirty); }, [baseline, dirty, track]);
@@ -71,21 +72,21 @@ function FeedbackCard({ row, baseline, track, reload, onErase }: {
       {f.screenshot === "gone" && <p className="mt-2 text-[12.5px] text-ink-4">截图未能转到飞书，已删除。</p>}
       <div className="mt-3 grid gap-2 sm:grid-cols-[140px_minmax(0,1fr)_auto] sm:items-start">
         <Select
-          aria-label="处理状态"
+          aria-label="处理状态" {...fieldProblem(unconfirmed?failure:null,"status")}
           value={draft.status}
           disabled={busy}
           onChange={(e) => update({ ...draft, status: e.target.value })}
         >
           {Object.entries(FEEDBACK_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </Select>
-        <Textarea aria-label="处理备注" disabled={busy} rows={1} className="!min-h-[38px]" placeholder="处理备注（仅内部可见）" value={draft.note} onChange={(e) => update({ ...draft, note: e.target.value })} />
+        <Textarea {...fieldProblem(unconfirmed?failure:null,"note")} aria-label="处理备注" disabled={busy} rows={1} className="!min-h-[38px]" placeholder="处理备注（仅内部可见）" value={draft.note} onChange={(e) => update({ ...draft, note: e.target.value })} />
         <Button tone="primary" disabled={!dirty || busy || conflict} busy={pending === "save"} onClick={async () => {
           const result = await run("PATCH", base, { status: draft.status, note: draft.note || null, version }, { label: "save", success: "状态和备注已保存" });
           if (result !== null) reset();
           else failed();
         }}>保存处理结果</Button>
       </div>
-      {notice}
+      {notice(failure?.label==="save"?failure.message:undefined)}
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
         <span className="text-sm text-ink-3" role="status">{dirty && "处理结果未保存"}</span>
         <details>
@@ -98,31 +99,34 @@ function FeedbackCard({ row, baseline, track, reload, onErase }: {
         </details>
       </div>
       <ReasonDialog
+        reasonError={failure?.label===dialog?failure.fields.get("reason"):undefined}
         open={dialog === "ban"}
         title={`封禁反馈 #${f.id} 的来源`}
         description={`同一来源之后提交反馈会被拒绝。来源标识不可还原成 IP。${ADMIN.banNote ?? ""}`}
         danger busy={busy} retainFailedReason
-        children={failure?.label===dialog&&<p role="alert" className="text-hot">{failure.message}</p>}
+        error={failure?.label===dialog?failure.message:undefined}
         confirmLabel="封禁"
         onClose={() => setDialog(null)}
         onSubmit={async (reason) => (await run("POST", "/api/admin/feedback-bans", { sourceHash: f.source_hash, reason }, { label: "ban", success: "已封禁" })) !== null}
       />
       <ReasonDialog
+        reasonError={failure?.label===dialog?failure.fields.get("reason"):undefined}
         open={dialog === "email-ban"}
         title={`临时封禁反馈 #${f.id} 的邮箱 ${f.email}`}
         description="填写这个邮箱的反馈将暂停 48 小时，换网络或浏览器也生效。邮箱未经验证，请只在确认持续滥用后使用；不会连带封禁其他邮箱或访问网页。"
         danger busy={busy} retainFailedReason
-        children={failure?.label===dialog&&<p role="alert" className="text-hot">{failure.message}</p>}
+        error={failure?.label===dialog?failure.message:undefined}
         confirmLabel="封禁 48 小时"
         onClose={() => setDialog(null)}
         onSubmit={async (reason) => (await run("POST", "/api/admin/feedback-bans", { feedbackId: f.id, reason }, { label: "email-ban", success: "邮箱已临时封禁 48 小时" })) !== null}
       />
       <ReasonDialog
+        reasonError={failure?.label===dialog?failure.fields.get("reason"):undefined}
         open={dialog === "erase"}
         title={`删除反馈 #${f.id} 的提交者资料`}
         description={`“${f.content.slice(0,80)}” 的正文、邮箱、页面地址和截图将永久删除，只保留处理记录。`}
         danger busy={busy} retainFailedReason
-        children={failure?.label===dialog&&<p role="alert" className="text-hot">{failure.message}</p>}
+        error={failure?.label===dialog?failure.message:undefined}
         confirmLabel="删除"
         onClose={() => setDialog(null)}
         onSubmit={async reason => {
@@ -192,7 +196,7 @@ function Editor({ loaderData }: {loaderData: AdminFeedback}) {
                   {b.source_hash.startsWith("email:") ? "邮箱" : "来源"} · <span className="break-all font-mono text-[12px] text-ink-3">{b.source_hash}</span> · {b.reason} · {b.created_by} · {bj(b.created_at, true)}
                   {b.expires_at && <span> · {bj(b.expires_at, true)} 自动解除</span>}
                 </span>
-                {failure?.label==="unban-"+b.source_hash&&<p role="alert" className="text-hot">{failure.message}</p>}
+                {failure?.label==="unban-"+b.source_hash&&<StatusBar error>{failure.message}</StatusBar>}
                 <Button size="sm" tone="ghost" busy={pending==="unban-"+b.source_hash} disabled={busy} onClick={() => run("DELETE", `/api/admin/feedback-bans/${encodeURIComponent(b.source_hash)}`, undefined, { label: `unban-${b.source_hash}`, success: "已解除封禁" })}>
                   解除
                 </Button>

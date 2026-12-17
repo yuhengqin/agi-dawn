@@ -1,3 +1,4 @@
+import {StatusBar} from "../../../apps/web/app/components/ui/StatusBar.tsx";
 import {useEffect,useRef,useState} from 'react';
 import {Link,useLocation} from 'react-router';
 import {fullDateTime} from '../../../apps/web/app/lib/format.ts';
@@ -34,8 +35,8 @@ function OfflineZip({id}:{id:string}){
         void ownerMe().catch(()=>{/* A 401 ends the session. Keep other failures local. */});
       }}/>}
     {state==='check'&&<span role="status">请在浏览器下载列表中查看进度。未开始时可重新下载。</span>}
-    {state==='failed'&&<span role="alert" className="text-hot">离线 ZIP 下载失败。
-      <button type="button" className="text-accent underline" onClick={start}>重试下载</button></span>}
+    {state==='failed'&&<StatusBar error>离线 ZIP 下载失败。
+      <button type="button" className="text-accent underline" onClick={start}>重试下载</button></StatusBar>}
   </>;
 }
 
@@ -81,7 +82,7 @@ export default function SnapshotReading({snapshot,libraryReturnSearch}:{snapshot
       {missing.length>0&&<button className="text-accent underline" disabled={retry!=='idle'} onClick={retryImages}>{retry==='sending'?'提交中…':'重试缺失图片'}</button>}
       {retry==='queued'&&<p role="status">已提交图片重试任务，请稍后刷新查看结果。</p>}
       {retry==='complete'&&<p role="status">图片已归档完成，无需重试。请刷新查看。</p>}
-      {retry==='unknown'&&<p role="alert" className="text-hot">图片重试结果未确认，请刷新核对后再试。</p>}
+      {retry==='unknown'&&<StatusBar error>图片重试结果未确认，请刷新核对后再试。</StatusBar>}
     </div>
     {message&&<p role="status">{message}</p>}{snapshot.issues.map((issue,index)=><p className="my-2 text-sm text-ink-3" key={index}>{issue.message}</p>)}
     {snapshot.quality==='partial'&&!snapshot.issues.length&&<p className="my-3 text-sm text-ink-3">正文可能缺少部分内容，请对照原文。</p>}

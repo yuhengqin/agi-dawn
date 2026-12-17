@@ -21,7 +21,11 @@ test("each receipt needs a fresh billing choice and reason, including after canc
   const web=await startWebServer(fakeApi(async(url,res,req)=>{
     if(url.pathname==="/api/admin/runs")return {checkedAt:stamp,queues:[],processes:[],jobs:[],failedJobs:[],lagging:[],errors:[],retrying:{count:0},timeline:[],ingest:[],modules:{},
       receipts:{awaiting:2,counts:{unknown:2},issues:[1,2].map(id=>({id,status:"unknown",service:"model",purpose:"translation",error:"E".repeat(170)}))}};
-    if(url.pathname.endsWith("/release")){commands.push(await jsonBody(req));res.statusCode=409;return {detail:"需要核对"};}
+    if(url.pathname.endsWith("/release")){
+      commands.push(await jsonBody(req));
+      if(commands.length===1){res.statusCode=409;return {detail:"需要核对"};}
+      return {id:2,status:"failed",requeued:true};
+    }
     return owner(url);
   }));
   const browser=await chromium.launch();
@@ -50,16 +54,24 @@ test("each receipt needs a fresh billing choice and reason, including after canc
     await dialog.getByRole("button",{name:"重新核对回执"}).click();
     await expect(billed).toHaveValue("");await expect(reason).toHaveValue("核对依据");
     await billed.selectOption("true");await expect(submit).toBeEnabled();
+    await submit.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByText(/已新建正文任务，执行结果待核对/)).toBeVisible();
+    await expect(page.getByRole("link",{name:"查看放行记录"})).toHaveAttribute("href","/admin/audit?action=receipt.release&subject=receipt%3A2");
+    assert.deepEqual(commands[1],{billed:true,note:"核对依据"});
   }finally{await browser.close();await web.stop();}
 });
 
 test("an expired session during filtering clears edits and signs back into the filtered HTML page",async()=>{
-  let expired=false;
+  let expired=false,logins=0;
+  const gate=Promise.withResolvers<void>();
   const web=await startWebServer(fakeApi(async(url,res,req)=>{
     if(url.pathname==="/api/auth/options")return {password:true,feishu:false};
     if(url.pathname==="/api/auth/password"&&req.method==="POST"){
       let body="";
       for await(const chunk of req)body+=chunk;
+      logins++;
+      await gate.promise;
       expired=false;
       res.writeHead(303,{Location:new URLSearchParams(body).get("return")??"/admin"});
       return res.end();
@@ -85,9 +97,23 @@ test("an expired session during filtering clears edits and signs back into the f
     const login=new URL(direct.headers().location!,web.origin);
     assert.equal(login.pathname,"/api/auth/login");
     assert.equal(login.searchParams.get("return"),documentTarget);
+    await expect(page.getByText(/登录已失效/)).toBeVisible();
     await password.fill(crypto.randomUUID());
-    await page.getByRole("button",{name:"登录",exact:true}).click();
+    try{
+      // Locator actions wait for navigation, so inspect the pending form in the submitting document.
+      const state=await page.evaluate(async()=>{
+        const form=document.querySelector("form")!;
+        form.requestSubmit();
+        await Promise.resolve();
+        const button=form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+        const accepted=form.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));
+        return {accepted,disabled:button.disabled,text:button.textContent?.trim()};
+      });
+      assert.deepEqual(state,{accepted:false,disabled:true,text:"登录中…"});
+      await expect.poll(()=>logins).toBe(1);
+    }finally{gate.resolve();}
     await expect(page).toHaveURL(web.origin+target);
+    assert.equal(logins,1);
     await expect(page.getByRole("main")).toBeVisible();
     await expect(page.getByLabel("处理备注")).toHaveValue("");
   }finally{await browser.close();await web.stop();}
@@ -174,6 +200,7 @@ test("temporarily restricted publications can still be explicitly withdrawn",asy
     const page=await browser.newPage();await visit(page,web.origin+"/admin/content/limited");
     await page.getByRole("button",{name:"重新提取正文"}).click();
     await expect(page.getByText(/正文任务提交结果未确认/)).toBeVisible();
+    await expect(page.getByRole("link",{name:"查看运行情况"})).toHaveAttribute("href","/admin/runs");
     const withdraw=page.getByRole("button",{name:"下架",exact:true});
     await page.getByLabel("状态修改原因").fill("编辑决定");await withdraw.click();
     await expect(page.getByRole("dialog")).toContainText("未设置 → 已下架");
@@ -181,6 +208,50 @@ test("temporarily restricted publications can still be explicitly withdrawn",asy
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.getByText(/当前：已下架 · 人工决定：已下架/)).toBeVisible();
     assert.deepEqual(commands,[{visibility:"withdrawn",version:3,reason:"编辑决定"}]);
+  }finally{await browser.close();await web.stop();}
+});
+
+test("server field problems stay with a source draft and a failed QR upload can reuse the selected file",async()=>{
+  const uploads:unknown[]=[];
+  const web=await startWebServer(fakeApi(async(url,res,req)=>{
+    if(url.pathname==="/api/admin/sources/preview"){res.statusCode=400;return {detail:"config.feedUrl: 无法读取订阅地址"};}
+    if(url.pathname==="/api/admin/content/validate")return {article:{id:"validate",title:"原题",body_issues:[]}};
+    if(url.pathname.endsWith("/override")){res.statusCode=400;return {detail:"fields.title: 请核对标题长度; fields.summary: 请核对摘要内容"};}
+    if(url.pathname==="/api/admin/settings")return {contact:{},budgets:[]};
+    if(url.pathname==="/api/admin/settings/contact-qr"){
+      uploads.push(await jsonBody(req));
+      if(uploads.length===1){res.statusCode=503;return {detail:"暂时无法上传"};}
+      return {wechatQr:"/contact/example.png"};
+    }
+    return owner(url);
+  }));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage();await visit(page,web.origin+"/admin/sources/new");
+    const input=page.getByLabel("RSS 订阅地址");
+    await input.fill("https://example.org/rss");
+    await page.getByRole("button",{name:"预览抓取"}).click();
+    await expect(page.getByRole("alert")).toContainText("无法读取订阅地址");
+    await expect(input).toHaveValue("https://example.org/rss");
+    await expect(input).toHaveAttribute("aria-invalid","true");
+    await input.fill("https://example.org/changed");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    const content=await browser.newPage();await visit(content,web.origin+"/admin/content/validate");
+    const title=content.getByLabel("标题",{exact:true}),summary=content.getByLabel("来源摘要");
+    await title.fill("待核对的标题");await summary.fill("待核对的摘要");await content.getByLabel("修正原因").fill("测试");
+    await content.getByRole("button",{name:"保存修正"}).click();
+    await expect(title).toHaveAttribute("aria-invalid","true");
+    await expect(summary).toHaveAttribute("aria-invalid","true");
+    await expect(summary).toHaveValue("待核对的摘要");
+    await expect(content.getByRole("alert").filter({hasText:"请核对标题长度"})).toContainText("来源摘要：请核对摘要内容");
+    await expect(content.locator("body")).not.toContainText("fields.");
+    const settings=await browser.newPage();await visit(settings,web.origin+"/admin/settings");
+    await settings.getByText("联系二维码（关于页暂不展示）").click();
+    await settings.getByLabel("微信公众号二维码图片").setInputFiles({name:"local.png",mimeType:"image/png",buffer:Buffer.from("fixture")});
+    await expect(settings.getByRole("alert")).toContainText("暂时无法上传");
+    await settings.getByRole("button",{name:"重试上传"}).click();
+    await expect.poll(()=>uploads.length).toBe(2);assert.deepEqual(uploads[0],uploads[1]);
+    await expect(settings.getByRole("alert")).toHaveCount(0);
   }finally{await browser.close();await web.stop();}
 });
 
@@ -303,6 +374,7 @@ test("run totals and retry confirmation are independent of the forty receipt det
     await dialog.getByRole("textbox").fill("确认");
     await dialog.getByRole("button",{name:"重新处理"}).click();
     await expect(page.getByText(/已重置 4 篇，其中 3 篇/)).toBeVisible();
+    await expect(page.getByRole("link",{name:"查看仍处理失败的文章"})).toHaveAttribute("href","/admin/content?issue=failed");
     assert.deepEqual(commands,[{group:null,groups,reason:"确认"}]);
   }finally{await browser.close();await web.stop();}
 });

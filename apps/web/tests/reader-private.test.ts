@@ -435,6 +435,38 @@ test("a delayed reload after an unconfirmed deletion keeps edits typed during th
   }finally{read.resolve();await fixture.stop();}
 });
 
+test("passage note uncertainty and the saved count fit a dark desktop window before and after resizing",async()=>{
+  const fixture=await passageNoteFixture();
+  try{
+    for(let i=0;i<99;i++)fixture.marks.push({id:"old-"+i,bodyKey:"b".repeat(64),version:1,
+      start:i*4,end:i*4+3,quote:"旧摘录",color:"yellow",note:""});
+    const {page,dialog,button,field,select}=await fixture.open();
+    await page.emulateMedia({colorScheme:"dark"});
+    await page.setViewportSize({width:1440,height:900});
+    await select();await field.fill("已保存的摘录");await field.press("Control+s");
+    await expect(dialog.getByText("已同步",{exact:true})).toBeVisible();
+    fixture.request.fail=true;
+    await field.fill("保留这份草稿");await field.press("Control+s");
+    const status=dialog.getByText("保存结果未确认",{exact:true});
+    await expect(status).toBeVisible();
+    const count=dialog.getByRole("tab",{name:/划线与笔记 100/});
+    const check=async()=>{
+      for(const locator of [status,count,button("立即保存"),button("关闭")]){
+        await expect(locator).toBeInViewport({ratio:1});
+        assert(await locator.evaluate(node=>node.clientWidth>=node.scrollWidth&&node.clientHeight>=node.scrollHeight));
+      }
+    };
+    await check();
+    await page.setViewportSize({width:1100,height:700});
+    await check();
+    const corner=(await dialog.locator('[data-resize="se"]').boundingBox())!;
+    await page.mouse.move(corner.x+5,corner.y+5);await page.mouse.down();
+    await page.mouse.move(corner.x-130,corner.y+5);await page.mouse.up();
+    await expect.poll(async()=>(await dialog.boundingBox())!.width).toBeLessThanOrEqual(365);
+    await check();await expect(dialog.getByRole("alert")).toContainText("草稿已保留");
+  }finally{await fixture.stop();}
+});
+
 test("a new passage draft is encrypted, scoped to its exact passage and session, and recoverable from the list without a mark",async()=>{
   const fixture=await passageNoteFixture();
   const {open,request,writes,marks,session}=fixture;
@@ -844,7 +876,9 @@ test('Markdown download exports the saved server note, keeps drafts and reports 
     await expect(noteWin.locator('.note-tip-wrap[data-tip="导出已保存笔记 Markdown（不含当前草稿）"]')).toBeVisible();
     const downloading=page.waitForEvent('download');await noteWin.getByRole('button',{name:'导出 Markdown',exact:true}).click();const download=await downloading;assert.equal(download.suggestedFilename(),'reading-note-export-ui.md');const stream=await download.createReadStream();assert(stream);let content='';for await(const part of stream)content+=part;assert(content.includes('Latest saved note'));assert(!content.includes('Unsaved private draft'));await expect(noteWin.getByLabel('整篇笔记')).toHaveValue('Unsaved private draft');assert.equal(writes,0);
     fail=503;await noteWin.getByRole('button',{name:'导出 Markdown',exact:true}).click();await expect(noteWin.getByRole('alert')).toContainText('导出暂时失败');await expect(page).toHaveURL(/\/items\/export-ui$/);await expect(noteWin.getByLabel('整篇笔记')).toHaveValue('Unsaved private draft');
-    fail=401;await noteWin.getByRole('button',{name:'导出 Markdown',exact:true}).click();await expect(page.getByLabel('整篇笔记')).toHaveCount(0);assert(!(await page.content()).includes('Unsaved private draft'));assert.equal(writes,0);
+    fail=200;await noteWin.getByRole("button",{name:"重试导出"}).click();
+    await expect(noteWin.getByRole("alert")).toContainText("未能获取笔记文件");
+    fail=401;await noteWin.getByRole("button",{name:"重试导出"}).click();await expect(page.getByLabel('整篇笔记')).toHaveCount(0);assert(!(await page.content()).includes('Unsaved private draft'));assert.equal(writes,0);
   }finally{await browser.close();await web?.stop();}
 });
 

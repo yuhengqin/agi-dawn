@@ -14,7 +14,7 @@ const LazyLightbox = lazy(() => import("../../components/ui/Lightbox").then((m) 
 
 /** Pictures worth enlarging: not inside a link, not tiny icons. */
 function canZoom(img: HTMLImageElement): boolean {
-  return img.dataset.readerInline !== 'true' && !img.closest("a") && !(img.naturalWidth && img.naturalWidth < 120);
+  return !(img.complete&&!img.naturalWidth) && img.dataset.readerInline !== 'true' && !img.closest("a") && !(img.naturalWidth && img.naturalWidth < 120);
 }
 
 function zoomable(root: HTMLElement): HTMLImageElement[] {
@@ -203,9 +203,41 @@ export function ArticleBody({ html }: { html: string }) {
         img.removeAttribute("aria-label");
       }
     };
-    for (const img of root.querySelectorAll("img")) mark(img);
+    const retries=new Map<HTMLImageElement,HTMLButtonElement>();
+    function failed(img:HTMLImageElement){
+      mark(img);
+      const src=img.getAttribute("src");
+      if(!src)return;
+      let button=retries.get(img);
+      if(!button){
+        button=document.createElement("button");
+        button.type="button";
+        button.className="my-2 min-h-9 rounded-control border border-line bg-surface px-3 text-sm text-accent";
+        button.onclick=()=>{
+          if(!button||button.disabled||img.getAttribute("src")!==src)return;
+          button.disabled=true;
+          button.textContent="正在重试图片…";
+          img.loading="eager";
+          img.src=src;
+        };
+        (img.closest("a")??img.closest("picture")??img).after(button);
+        retries.set(img,button);
+      }
+      button.disabled=false;
+      button.textContent="图片加载失败，重试";
+      button.setAttribute("aria-label","重试加载图片"+(img.alt?" "+img.alt:""));
+    }
+    for (const img of root.querySelectorAll("img")) {
+      if(img.complete&&!img.naturalWidth)failed(img);else mark(img);
+    }
+    const onError=(event:Event)=>{
+      if(event.target instanceof HTMLImageElement)failed(event.target);
+    };
     const onLoad = (e: Event) => {
-      if (e.target instanceof HTMLImageElement) mark(e.target);
+      if (!(e.target instanceof HTMLImageElement))return;
+      mark(e.target);
+      retries.get(e.target)?.remove();
+      retries.delete(e.target);
     };
     const showImage = (e: MouseEvent | KeyboardEvent) => {
       const img = e.target instanceof HTMLImageElement ? e.target : null;
@@ -228,10 +260,13 @@ export function ArticleBody({ html }: { html: string }) {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Enter" || e.key === " ") showImage(e);
     };
+    root.addEventListener("error",onError,true);
     root.addEventListener("load", onLoad, true);
     root.addEventListener("click", showImage);
     root.addEventListener("keydown", onKeyDown);
     return () => {
+      for(const button of retries.values())button.remove();
+      root.removeEventListener("error",onError,true);
       root.removeEventListener("load", onLoad, true);
       root.removeEventListener("click", showImage);
       root.removeEventListener("keydown", onKeyDown);

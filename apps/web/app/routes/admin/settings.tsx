@@ -1,14 +1,13 @@
+import { StatusBar } from "../../components/ui/StatusBar";
 import { ADMIN, SITE } from "@agidawn/site";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { Route } from "./+types/settings";
 import { useAdminRecord, AdminRecord, useDraftGuard, useAdminDraft } from "../../features/admin/draft";
 import type { BudgetUpdate, AdminSettings } from "@agidawn/contracts/admin";
 import { adminRead } from "../../lib/admin.server";
-import { useAdminAction } from "../../features/admin/action";
+import { fieldProblem, useAdminAction } from "../../features/admin/action";
 import { num } from "../../features/admin/format";
 import { AdminPage, Badge, Button, Card, DataTable, Input, ReasonDialog } from "../../features/admin/ui";
-import { toast } from "../../components/ui/Toast";
-
 
 export async function loader({ request }: Route.LoaderArgs) {
   return adminRead<AdminSettings>(request, "/api/admin/settings");
@@ -17,9 +16,34 @@ export async function loader({ request }: Route.LoaderArgs) {
 export const meta: Route.MetaFunction = () => [{ title: `设置 · ${SITE.name} 后台` }];
 
 function QrSlot({ slot, label, src }: { slot: "wechatQr" | "feishuQr"; label: string; src: string | null }) {
-  const { run, pending } = useAdminAction();
+  const { run, busy, failure, clearFailure } = useAdminAction();
   const input = useRef<HTMLInputElement>(null);
   const [error, setError] = useState("");
+  const [selected,setSelected]=useState<File|null>(null);
+  const [reading,setReading]=useState(false);
+  async function upload(file:File){
+    if(busy||reading)return;
+    clearFailure();
+    setError("");
+    setSelected(null);
+    if(file.size>2*1024*1024){setError("请选择不超过 2 MB 的图片。");return;}
+    setReading(true);
+    let image:string;
+    try{
+      image=await new Promise<string>((resolve,reject)=>{
+        const reader=new FileReader();
+        reader.onload=()=>resolve(String(reader.result));
+        reader.onabort=reader.onerror=()=>reject(new Error("读取图片失败"));
+        reader.readAsDataURL(file);
+      });
+    }catch{
+      setError("无法读取图片，请重新选择文件。");
+      return;
+    }finally{setReading(false);}
+    const result=await run<AdminSettings["contact"]>("POST","/api/admin/settings/contact-qr",{slot,image},
+      {label:"qr-"+slot,success:label+"已保存，当前关于页不展示二维码。",accept:value=>!!value?.[slot]});
+    if(!result)setSelected(file);
+  }
   return (
     <div className="flex items-center gap-4">
       {src ? <img src={src} alt={label} className="size-28 rounded-card bg-white object-contain p-1.5 ring-1 ring-line" /> : <div className="flex size-28 shrink-0 items-center justify-center rounded-card bg-surface text-sm text-ink-4 ring-1 ring-line">未设置</div>}
@@ -31,38 +55,31 @@ function QrSlot({ slot, label, src }: { slot: "wechatQr" | "feishuQr"; label: st
           type="file"
           accept="image/png,image/jpeg,image/webp"
           className="hidden"
-          onChange={async (e) => {
-            const file = e.target.files?.[0];
-            e.target.value = "";
-            if (!file) return;
-            if (file.size > 2 * 1024 * 1024) {
-              setError("请选择不超过 2 MB 的图片。");
-              return toast("图片不能超过 2 MB", "error", { key: "/api/admin/settings/contact-qr" });
-            }
-            setError("");
-            const image = await new Promise<string>((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve(String(reader.result));
-              reader.onerror = reject;
-              reader.readAsDataURL(file);
-            });
-            await run("POST", "/api/admin/settings/contact-qr", { slot, image }, { label: `qr-${slot}`, success: `${label}已保存，当前关于页不展示二维码。` });
+          aria-label={label+"图片"}
+          disabled={busy||reading}
+          onChange={e=>{
+            const file=e.target.files?.[0];
+            e.target.value="";
+            if(file)void upload(file);
           }}
         />
-        <Button className="mt-2" size="sm" busy={pending === `qr-${slot}`} onClick={() => input.current?.click()}>更换图片</Button>
-        {error && <p role="alert" className="mt-2 text-sm text-hot">{error}</p>}
+        <Button className="mt-2" size="sm" busy={busy||reading} onClick={() => input.current?.click()}>更换图片</Button>
+        {(error||failure)&&<StatusBar error>{error||failure?.message}
+          {selected&&<> {selected.name} <button type="button" className="underline" disabled={busy||reading} onClick={()=>void upload(selected)}>重试上传</button></>}
+        </StatusBar>}
       </div>
     </div>
   );
 }
 
 function BudgetRow({ b, reload, track }: { track: (id:string, dirty:boolean) => void; reload: () => Promise<void>; b: AdminSettings["budgets"][number] }) {
-  const { run, pending } = useAdminAction();
+  const { run, pending, failure } = useAdminAction();
   const id = useId();
-  const {draft: v, update: setV, failed, conflict, notice, dirty} = useAdminDraft(reload,
+  const {draft: v, update: setV, failed, conflict, notice, dirty, unconfirmed} = useAdminDraft(reload,
     { perMinute: String(b.per_minute), perHour: String(b.per_hour), perDay: String(b.per_day) },
     { perMinute: "每分钟", perHour: "每小时", perDay: "每天" });
   const [open, setOpen] = useState(false);
+  const issue=notice(open?undefined:failure?.message);
   const windows = [
     { key: "perMinute", label: "每分钟", before: b.per_minute },
     { key: "perHour", label: "每小时", before: b.per_hour },
@@ -89,7 +106,7 @@ function BudgetRow({ b, reload, track }: { track: (id:string, dirty:boolean) => 
         const errorId = `${id}-${key}-error`;
         return (
           <td key={key} className="px-3 py-2">
-            <Input type="number" min={0} max={2147483647} step={1} required aria-label={`${b.service} ${label}`} aria-invalid={invalid} aria-describedby={invalid ? errorId : undefined} className="!w-24 !py-1 text-right" value={v[key]} onChange={(e) => setV({ ...v, [key]: e.target.value })} />
+            <Input type="number" min={0} max={2147483647} step={1} required aria-label={`${b.service} ${label}`} aria-invalid={invalid} {...fieldProblem(unconfirmed?failure:null,key)} aria-describedby={invalid ? errorId : undefined} className="!w-24 !py-1 text-right" value={v[key]} onChange={(e) => setV({ ...v, [key]: e.target.value })} />
             {invalid && <div id={errorId} className="mt-1 text-[12px] text-hot">请输入 0 到 2147483647 的整数</div>}
           </td>
         );
@@ -98,11 +115,13 @@ function BudgetRow({ b, reload, track }: { track: (id:string, dirty:boolean) => 
       <td className="px-3 py-2 text-right">
         <Button size="sm" tone="primary" disabled={conflict || !valid || changes.length === 0} onClick={event => { event.currentTarget.focus({ preventScroll: true }); setOpen(true); }}>保存</Button>
         <ReasonDialog
+          reasonError={unconfirmed?failure?.fields.get("reason"):undefined}
           open={open}
           className="text-left text-[13px]"
           title={`调整 ${b.service} 的请求上限`}
           description={`上限是付费请求的熔断：超过后请求暂停并按窗口重试。填 0 表示立即停用这个服务。${ADMIN.budgetNote ?? ""} ${changes.map(({ key, label, before }) => `${label}：${before} → ${Number(v[key])}`).join("；")}。${stopsService ? `此更改将立即停用 ${b.service} 服务。` : ""}`}
           confirmLabel="保存"
+          error={unconfirmed&&failure?failure.message+" 请取消后核对请求上限。":undefined}
           retainFailedReason={dirty}
           busy={pending === "budget"}
           onClose={() => setOpen(false)}
@@ -118,7 +137,7 @@ function BudgetRow({ b, reload, track }: { track: (id:string, dirty:boolean) => 
           }}
         />
       </td>
-    </tr>{notice && <tr><td className="px-3" colSpan={6}>{notice}</td></tr>}</>
+    </tr>{issue && <tr><td className="px-3" colSpan={6}>{issue}</td></tr>}</>
   );
 }
 

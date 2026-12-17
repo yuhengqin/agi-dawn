@@ -94,7 +94,7 @@ function Authenticated({me,counts,countsKey,unavailable}:Counts & {me:AdminMe;un
     return()=>{abort.abort();window.removeEventListener('focus',verify);window.removeEventListener('pageshow',verify);document.removeEventListener('visibilitychange',verify);};
   },[]);
   // Unmount private tools (including unsaved-navigation handlers) before replacing the document.
-  useEffect(()=>{if(expired)window.location.replace('/admin/login?'+new URLSearchParams({return:location.pathname+location.search}));},[expired,location.pathname,location.search]);
+  useEffect(()=>{if(expired)window.location.replace('/admin/login?'+new URLSearchParams({reason:"expired",return:location.pathname+location.search}));},[expired,location.pathname,location.search]);
   if(expired)return <p role="alert" className="p-8">登录已失效，正在返回登录页。</p>;
   const groups = nav();
   const flat = groups.flatMap((g) => g.items);

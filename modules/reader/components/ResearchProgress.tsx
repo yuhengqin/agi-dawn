@@ -1,3 +1,4 @@
+import {StatusBar} from "../../../apps/web/app/components/ui/StatusBar.tsx";
 import {toast} from "../../../apps/web/app/components/ui/Toast.tsx";
 import {useLayoutEffect,useRef,useState} from 'react';
 import {useOutletContext} from 'react-router';
@@ -106,8 +107,8 @@ export default function ResearchProgress({id,disabled}:{id:string;disabled:boole
       <h2>对照新旧材料</h2>
       <button type="button" disabled={disabled||!!busy} onClick={()=>void load()}>刷新材料</button>
     </div>
-    {busy==='load'&&<p className="research-hint" role="status">正在核对专题材料…</p>}
-    {error&&<p role="alert" className="research-problem">{error}</p>}
+    {busy&&<StatusBar>{busy==='load'?'正在核对专题材料…':'正在核对并打包所选材料…'}</StatusBar>}
+    {error&&<StatusBar error>{error} {report&&<button type="button" disabled={locked||!chosen.length} onClick={download}>重试下载</button>}</StatusBar>}
     {report&&<>
       {!!(report.moreIncoming||report.moreSeen)&&<p className="research-hint">新线索和已阅线索各取最近 50 条。另有 {report.moreIncoming} 条新线索和 {report.moreSeen} 条已阅线索未列出。</p>}
       {report.unavailable>0&&<p className="research-hint">{report.unavailable} 条材料已更新或不再公开，已跳过。</p>}

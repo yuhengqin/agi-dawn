@@ -1,10 +1,11 @@
+import { StatusBar } from "../../components/ui/StatusBar";
 import { toast } from "../../components/ui/Toast";
 import { SITE, SOURCE_DEFAULTS } from "@agidawn/site";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import type { Route } from "./+types/source-new";
 import { supportsSourcePreview, type AdminSourceCreated, type AdminSourcePreview } from "@agidawn/contracts/admin";
-import { useAdminAction } from "../../features/admin/action";
+import { fieldProblem, validPreview, useAdminAction } from "../../features/admin/action";
 import { useDraftGuard } from "../../features/admin/draft";
 import { ConfigFields, sourceError, templateFor, useSourceConfig } from "../../features/admin/source-config";
 import { bj } from "../../features/admin/format";
@@ -17,7 +18,7 @@ export const meta: Route.MetaFunction = () => [{ title: `新建信源 · ${SITE.
 
 export default function NewSource() {
   const navigate = useNavigate();
-  const { run, pending } = useAdminAction();
+  const { run, pending, failure, clearFailure } = useAdminAction();
   const initial = { id: "", name: "", kind: "rss", tier: "T2", participation_mode: "editorial", interval_minutes: SOURCE_DEFAULTS.intervalMinutes, first_party: false, site_fulltext: SOURCE_DEFAULTS.siteFulltext, tags: "" };
   const [form, setForm] = useState(initial);
   const [configs, setConfigs] = useState<Record<string, string>>({});
@@ -38,16 +39,16 @@ export default function NewSource() {
     <AdminPage title="新建信源" subtitle="填写来源和采集方式后，可以先预览文章。创建时会检查重复地址。">
       <div className="grid gap-5 xl:grid-cols-[1fr_420px]">
         <Card title="信源定义">
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-2" onChange={clearFailure}>
             <Field label="ID" hint="3–80 位小写字母、数字和连字符，创建后不可改">
-              <Input value={form.id} onChange={(e) => setForm({ ...form, id: e.target.value.toLowerCase() })} placeholder="openai-blog" />
+              <Input {...fieldProblem(failure,"id")} value={form.id} onChange={(e) => setForm({ ...form, id: e.target.value.toLowerCase() })} placeholder="openai-blog" />
             </Field>
             <Field label="名称">
-              <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="OpenAI 博客" />
+              <Input {...fieldProblem(failure,"name")} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="OpenAI 博客" />
             </Field>
             <Field label="采集方式">
               <Select
-                value={form.kind}
+                {...fieldProblem(failure,"kind")} value={form.kind}
                 onChange={(e) => {
                   setForm({ ...form, kind: e.target.value });configInput.clear();
                 }}
@@ -56,38 +57,39 @@ export default function NewSource() {
               </Select>
             </Field>
             <Field label="采集间隔（分钟）">
-              <Input type="number" min={1} max={1440} value={form.interval_minutes} onChange={(e) => setForm({ ...form, interval_minutes: Number(e.target.value) })} />
+              <Input type="number" min={1} max={1440} {...fieldProblem(failure,"interval_minutes")} value={form.interval_minutes} onChange={(e) => setForm({ ...form, interval_minutes: Number(e.target.value) })} />
             </Field>
             <Field label="参与方式">
-              <Select value={form.participation_mode} onChange={(e) => setForm({ ...form, participation_mode: e.target.value })}>
+              <Select {...fieldProblem(failure,"participation_mode")} value={form.participation_mode} onChange={(e) => setForm({ ...form, participation_mode: e.target.value })}>
                 {Object.entries(MODE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </Select>
             </Field>
             <Field label="等级" hint="仅将已核实为官方发布的来源设为 T1">
-              <Select value={form.tier} onChange={(e) => setForm({ ...form, tier: e.target.value })}>
+              <Select {...fieldProblem(failure,"tier")} value={form.tier} onChange={(e) => setForm({ ...form, tier: e.target.value })}>
                 {Object.entries(TIER_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </Select>
             </Field>
             <Field label="标签（逗号分隔）">
-              <Input value={form.tags} onChange={(e) => setForm({ ...form, tags: e.target.value })} />
+              <Input {...fieldProblem(failure,"tags")} value={form.tags} onChange={(e) => setForm({ ...form, tags: e.target.value })} />
             </Field>
             <div className="flex flex-col justify-end gap-2 text-[13px] text-ink-2">
               {([
                 ["site_fulltext", "站内可展示全文"],
               ] as const).map(([k, label]) => (
                 <label key={k} className="inline-flex items-center gap-2">
-                  <input type="checkbox" className="size-4 accent-[var(--accent)]" checked={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.checked })} />
+                  <input {...fieldProblem(failure,k)} type="checkbox" className="size-4 accent-[var(--accent)]" checked={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.checked })} />
                   {label}
                 </label>
               ))}
             </div>
           </div>
           <div className="mt-4">
-            <ConfigFields key={form.kind} kind={form.kind} text={config} change={value=>{
-              configInput.clear();
+            <ConfigFields failure={failure} key={form.kind} kind={form.kind} text={config} change={value=>{
+              clearFailure();configInput.clear();
               setConfigs(current=>({...current,[form.kind]:value}));
             }}/>
             {configInput.notice}
+            {!creating&&failure&&<StatusBar error>{failure.message} 请核对输入后再试。</StatusBar>}
           </div>
           {currentDuplicate && (
             <div className="mt-4 rounded-card bg-amber/10 px-4 py-3 text-[13px] text-ink-2 ring-1 ring-amber/25">
@@ -104,7 +106,7 @@ export default function NewSource() {
                 if (!c) return;
                 const key = { id: form.id, kind: form.kind, config };
                 setPreview(null);
-                const r = await run<AdminSourcePreview>("POST", "/api/admin/sources/preview", { id: form.id || "draft", kind: form.kind, config: c, participation_mode: form.participation_mode }, { label: "preview", revalidate: false });
+                const r = await run<AdminSourcePreview>("POST", "/api/admin/sources/preview", { id: form.id || "draft", kind: form.kind, config: c, participation_mode: form.participation_mode }, { label: "preview", revalidate: false, accept:validPreview });
                 if (r) setPreview({ ...key, mode: form.participation_mode, result: r });
               }}
             >
@@ -115,7 +117,7 @@ export default function NewSource() {
               e.currentTarget.focus();
               setCreating(true);
             }}>创建</Button>
-            <ReasonDialog open={creating} onClose={()=>setCreating(false)} title={`创建信源「${form.name}」`}
+            <ReasonDialog open={creating} error={failure?.label==="create"?failure.message+" 请取消后核对输入。":undefined} onClose={()=>setCreating(false)} title={`创建信源「${form.name}」`}
               description={`${form.id} · ${KIND_LABEL[form.kind]} · 每 ${form.interval_minutes} 分钟 · ${MODE_LABEL[form.participation_mode]}。创建后启用。 ${form.site_fulltext?"允许站内展示全文，请确认已获授权。":"公开页面只展示摘要和链接。"}`}
               confirmLabel="确认创建" requireReason={false} showReason={false} busy={pending==="create"}
               onSubmit={async () => {
@@ -126,7 +128,7 @@ export default function NewSource() {
                   "POST",
                   "/api/admin/sources",
                   { ...form, tags: form.tags.split(/[,，]/).map((t) => t.trim()).filter(Boolean), config: c },
-                  { label: "create", revalidate: false },
+                  { label: "create", revalidate: false, accept:r=>r?.created===true?!!r.source?.id:r?.created===false&&!!r.duplicate?.id },
                 );
                 if (!r) return false;
                 if (r.created) { markSaved(); toast("信源已创建","ok",{key:"/api/admin/sources"}); void navigate(`/admin/sources/${encodeURIComponent(r.source.id)}`); }

@@ -10,7 +10,7 @@ import { useAdminAction } from "../../features/admin/action";
 import { HEALTH_LABEL, RECEIPT_LABEL, RUN_LABEL } from "../../features/admin/labels";
 import { ago, bj, duration, num } from "../../features/admin/format";
 import { AdminPage, Badge, Button, Card, DataTable, Dot, Empty, Field, Json, ReasonDialog, Select, Stat, Time } from "../../features/admin/ui";
-import { toast } from "../../components/ui/Toast";
+import { StatusBar } from "../../components/ui/StatusBar";
 import { loadParts } from "../../site-modules";
 
 
@@ -32,6 +32,7 @@ function Overview({r:initial}:{r:AdminRuns}) {
   const {record:r,reload}=useAdminRecord(initial,"/api/admin/runs");
   const refresh = useRevalidator();
   const { run, pending, failure } = useAdminAction();
+  const [outcome,setOutcome]=useState<{message:string;receiptId?:number}|null>(null);
   const [receipt, setReceipt] = useState<AdminReceiptIssue | null>(null);
   const [billed, setBilled] = useState("");
   const [locked,setLocked]=useState<number[]>([]);
@@ -148,6 +149,7 @@ function Overview({r:initial}:{r:AdminRuns}) {
 
       <div className="mt-5">
         <Card title="付费回执" right={<span>近 7 天创建 · {Object.entries(r.receipts.counts).map(([k, v]) => `${RECEIPT_LABEL[k] ?? k} ${v}`).join(" · ")}</span>} pad={false} scrollable>
+          {outcome?.receiptId&&<StatusBar>{outcome.message} <Link className="underline" to={"/admin/audit?action=receipt.release&subject=receipt%3A"+outcome.receiptId}>查看放行记录</Link></StatusBar>}
           <p className="px-4 py-2 text-xs text-ink-3">最多显示 40 条，待放行优先，另含近 3 天失败、等待超过 15 分钟的请求。</p>
           <DataTable
             dense
@@ -192,6 +194,7 @@ function Overview({r:initial}:{r:AdminRuns}) {
           }
           pad={false} scrollable
         >
+          {outcome&&!outcome.receiptId&&<StatusBar>{outcome.message} <Link className="underline" to="/admin/content?issue=failed">查看仍处理失败的文章</Link></StatusBar>}
           {!hasVersions && <p role="alert" className="px-4 py-2 text-sm text-hot">无法核对文章范围，已停用重试。请刷新页面，若仍不可用，请等待服务更新完成。</p>}
           <DataTable
             dense
@@ -270,10 +273,12 @@ function Overview({r:initial}:{r:AdminRuns}) {
         onSubmit={async note=>{
           if(!receipt||needsCheck)return false;
           setCheckMessage("");
-          const result=await run<{id:number;status:string}>("POST", `/api/admin/receipts/${receipt.id}/release`,
+          setOutcome(null);
+          const result=await run<{id:number;status:string;requeued:boolean}>("POST", `/api/admin/receipts/${receipt.id}/release`,
             {billed:billed==="unknown"?null:billed==="true",note},
             {label:"release-"+receipt.id,success:"已放行",accept:value=>value?.id===receipt.id&&value.status==="failed"});
           if(!result)setLocked(ids=>[...ids,receipt.id]);
+          else setOutcome({receiptId:receipt.id,message:"回执 #"+receipt.id+" 已放行。"+(result.requeued===true?"已新建正文任务，执行结果待核对。":"后续处理请核对运行情况。")});
           return !!result;
         }}
       >
@@ -303,9 +308,11 @@ function Overview({r:initial}:{r:AdminRuns}) {
         onClose={() => setRequeue(null)}
         onSubmit={async reason => {
           if (!requeue || !unchanged || retryFailed) return false;
+          setOutcome(null);
           const result = await run<AdminRetryResult>("POST", CONFIRMED_RETRY_PATH,
-            { ...requeue, reason }, { label: "requeue" });
-          if (result) toast(`已重置 ${result.requeued} 篇，其中 ${result.queued} 篇已新建队列任务`, "ok", { key: CONFIRMED_RETRY_PATH, duration: 4000 });
+            { ...requeue, reason }, { label: "requeue",accept:value=>Number.isSafeInteger(value?.requeued)&&
+              value.requeued===requeue.groups.reduce((sum,g)=>sum+g.n,0)&&Number.isSafeInteger(value.queued)&&value.queued>=0&&value.queued<=value.requeued });
+          if (result) setOutcome({message:"已重置 "+result.requeued+" 篇，其中 "+result.queued+" 篇已新建队列任务。执行结果待核对。"});
           else setRetryFailed(true);
           return result !== null;
         }}

@@ -1,3 +1,4 @@
+import { StatusBar } from "../../components/ui/StatusBar";
 import { SITE } from "@agidawn/site";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
@@ -5,7 +6,7 @@ import type { Route } from "./+types/source";
 import { supportsSourcePreview, REPLACEABLE_SOURCE_KINDS, type AdminJobResult, type AdminSource, type AdminSourceDetail, type AdminSourcePreview, type AdminSourceUpdate } from "@agidawn/contracts/admin";
 import { adminRead } from "../../lib/admin.server";
 import { takeTextareaDraft } from "../../lib/hydration";
-import { jobMessage, useAdminAction } from "../../features/admin/action";
+import { fieldProblem, jobMessage, validPreview, useAdminAction } from "../../features/admin/action";
 import { bj, duration, num } from "../../features/admin/format";
 import { HEALTH_LABEL, KIND_LABEL, MODE_LABEL, TIER_LABEL, VISIBILITY_LABEL, PROCESSING_LABEL, RUN_LABEL } from "../../features/admin/labels";
 import { AdminRecord, useDraftGuard, useAdminDraft, useAdminRecord } from "../../features/admin/draft";
@@ -52,8 +53,8 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
   const {record, reload} = useAdminRecord(loaderData, "/api/admin/sources/" + encodeURIComponent(loaderData.source.id));
   const { source: s, runs, items, stats, history } = record;
   const [task,setTask]=useState("");
-  const { run, pending, busy, failure } = useAdminAction();
-  const { draft, update: setDraft, conflict, reset, notice, failed } = useAdminDraft(reload, draftOf(s), fieldLabels, {
+  const { run, pending, busy, failure, clearFailure } = useAdminAction();
+  const { draft, update: setDraft, conflict, reset, notice, failed, unconfirmed } = useAdminDraft(reload, draftOf(s), fieldLabels, {
     kind: KIND_LABEL, participation_mode: MODE_LABEL, tier: TIER_LABEL,
   });
   const settings = useRef<HTMLDivElement>(null);
@@ -145,8 +146,8 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
               if (draft.kind !== s.kind && s.config.publishedAfter) config.publishedAfter ??= s.config.publishedAfter;
               setPreview(null);
               const r = editablePreview
-                ? await run<AdminSourcePreview>("POST", "/api/admin/sources/preview", { id: s.id, kind: draft.kind, config, participation_mode: draft.participation_mode }, { label: "preview", revalidate: false })
-                : await run<AdminSourcePreview>("POST", `${base}/preview`, undefined, { label: "preview", revalidate: false });
+                ? await run<AdminSourcePreview>("POST", "/api/admin/sources/preview", { id: s.id, kind: draft.kind, config, participation_mode: draft.participation_mode }, { label: "preview", revalidate: false, accept:validPreview })
+                : await run<AdminSourcePreview>("POST", `${base}/preview`, undefined, { label: "preview", revalidate: false, accept:validPreview });
               if (r) setPreview({ key: previewKey, result: r });
             }}
           >
@@ -165,8 +166,10 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
         </>
       }
     >
-      {task&&<p role="status" className="mb-3 text-sm">{task}</p>}
-      {failure?.label==="fetch"&&<p role="alert" className="text-hot">{failure.message}</p>}
+      {(task||failure?.label==="fetch")&&<StatusBar error={failure?.label==="fetch"}>
+        {failure?.label==="fetch"?failure.message:task} <Link className="underline" to="/admin/runs">查看运行情况</Link> · <a className="underline" href="#collection">查看采集记录</a>
+      </StatusBar>}
+      {failure?.label==="preview"&&<StatusBar error>{failure.message} <a href="#configuration" className="underline">核对采集配置</a></StatusBar>}
       <p className="mb-3 text-sm text-ink-3">{editablePreview?"预览使用当前草稿，不收录文章，可能产生费用。":supportsSourcePreview(s.kind)?"预览只读取已保存配置。":"此类型不支持预览。"}{s.kind!=="external" && "手动采集使用已保存配置，可能产生费用。"}</p>
       <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-3">
         <Stat
@@ -208,48 +211,48 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
           <Card title="设置" right={<span>版本 {bj(s.updated_at, true)}</span>}>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="名称">
-                <Input name="name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+                <Input name="name" {...fieldProblem(unconfirmed?failure:null,"name")} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
               </Field>
               {(REPLACEABLE_SOURCE_KINDS as readonly string[]).includes(s.kind) && (
                 <Field label="采集方式" hint="调整后保留信源与历史内容；请填写对应的完整配置并预览">
-                  <Select name="kind" value={draft.kind} onChange={(e) => switchKind(e.target.value)}>
+                  <Select name="kind" {...fieldProblem(unconfirmed?failure:null,"kind")} value={draft.kind} onChange={(e) => switchKind(e.target.value)}>
                     {REPLACEABLE_SOURCE_KINDS.map(kind => <option key={kind} value={kind}>{KIND_LABEL[kind]}</option>)}
                   </Select>
                 </Field>
               )}
               <Field label="采集间隔（分钟）">
-                <Input name="interval_minutes" type="number" min={1} max={1440} value={draft.interval_minutes} onChange={(e) => setDraft({ ...draft, interval_minutes: Number(e.target.value) })} />
+                <Input name="interval_minutes" {...fieldProblem(unconfirmed?failure:null,"interval_minutes")} type="number" min={1} max={1440} value={draft.interval_minutes} onChange={(e) => setDraft({ ...draft, interval_minutes: Number(e.target.value) })} />
               </Field>
               <Field label="参与方式" hint="只有文章来源会公开展示；其他模式保留为内部采集">
-                <Select name="participation_mode" value={draft.participation_mode} onChange={(e) => setDraft({ ...draft, participation_mode: e.target.value })}>
+                <Select name="participation_mode" {...fieldProblem(unconfirmed?failure:null,"participation_mode")} value={draft.participation_mode} onChange={(e) => setDraft({ ...draft, participation_mode: e.target.value })}>
                   {Object.entries(MODE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                 </Select>
               </Field>
               <Field label="等级" hint="仅 T1 为一手信源">
-                <Select name="tier" value={draft.tier} onChange={(e) => setDraft({ ...draft, tier: e.target.value })}>
+                <Select name="tier" {...fieldProblem(unconfirmed?failure:null,"tier")} value={draft.tier} onChange={(e) => setDraft({ ...draft, tier: e.target.value })}>
                   {Object.entries(TIER_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                 </Select>
               </Field>
               <Field label="标签（逗号分隔）">
-                <Input name="tags" value={draft.tags} onChange={(e) => setDraft({ ...draft, tags: e.target.value })} />
+                <Input name="tags" {...fieldProblem(unconfirmed?failure:null,"tags")} value={draft.tags} onChange={(e) => setDraft({ ...draft, tags: e.target.value })} />
               </Field>
               <div className="flex flex-col justify-end gap-2 text-[13px] text-ink-2">
                 {([
                   ["site_fulltext", "站内可展示全文"],
                 ] as const).map(([k, label]) => (
                   <label key={k} className="inline-flex items-center gap-2">
-                    <input name={k} type="checkbox" className="size-4 accent-[var(--accent)]" checked={draft[k]} onChange={(e) => setDraft({ ...draft, [k]: e.target.checked })} />
+                    <input name={k} {...fieldProblem(unconfirmed?failure:null,k)} type="checkbox" className="size-4 accent-[var(--accent)]" checked={draft[k]} onChange={(e) => setDraft({ ...draft, [k]: e.target.checked })} />
                     {label}
                   </label>
                 ))}
               </div>
             </div>
-            <div className="mt-4">
-              <ConfigFields key={draft.kind} kind={draft.kind} text={draft.config} change={config=>{configInput.clear();setDraft({...draft,config});}}/>
+            <div id="configuration" className="mt-4 scroll-mt-24">
+              <ConfigFields failure={failure?.label==="preview"||unconfirmed?failure:null} key={draft.kind} kind={draft.kind} text={draft.config} change={config=>{clearFailure();configInput.clear();setDraft({...draft,config});}}/>
               {error && <p role="alert" className="text-sm text-hot">{error}</p>}
               {configInput.notice}
             </div>
-            {notice}
+            {notice(!dialog&&(failure?.label==="save"||failure?.label==="toggle")?failure.message:undefined)}
             <div className="mt-4 flex items-center justify-end gap-2">
               {changes > 0 && <span className="text-[12.5px] text-ink-3">{changes} 项改动未保存</span>}
               <Button tone="ghost" disabled={(!changes && !otherEdits) || busy} onClick={discard}>还原</Button>
@@ -289,7 +292,7 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
             />
             {s.cursor && <div className="mt-3"><Json value={s.cursor} label="游标" /></div>}
           </Card>
-          <Card title="采集记录" pad={false}>
+          <Card title={<span id="collection">采集记录</span>} pad={false}>
             <DataTable
               dense
               rows={runs}
@@ -331,8 +334,10 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
       </div>
 
       <ReasonDialog
+        reasonError={failure?.label===dialog&&unconfirmed?failure.fields.get("reason"):undefined}
         key={JSON.stringify(fields.map(field => [field, draft[field]]))}
         open={dialog === "save"}
+        error={unconfirmed&&failure?.label==="save"?failure.message+" 请取消后核对已保存的配置。":undefined}
         retainFailedReason={changes > 0}
         title={`保存「${s.name}」的设置`}
         description={<>
@@ -362,9 +367,11 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
         }}
       />
       <ReasonDialog
+        reasonError={failure?.label===dialog&&unconfirmed?failure.fields.get("reason"):undefined}
         open={dialog === "toggle"}
+        error={unconfirmed&&failure?.label==="toggle"?failure.message+" 请取消后核对信源状态。":undefined}
         title={(s.enabled ? "暂停" : "恢复") + `信源「${s.name}」`}
-        description={s.enabled ? "暂停后不再采集，已有内容和历史保留。" : "恢复后会立即排队采集一次。"}
+        description={s.enabled ? "暂停后不再采集，已有内容和历史保留。" : "恢复后会尝试安排一次采集，执行结果请查看采集记录。"}
         danger={s.enabled}
         confirmLabel={s.enabled ? "暂停" : "恢复"}
         busy={pending === "toggle"}

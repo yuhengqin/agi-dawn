@@ -1,3 +1,4 @@
+import { StatusBar } from "../../components/ui/StatusBar";
 // Shared admin building blocks: page frame, cards, stats, badges, tables, buttons, fields and a
 // reason dialog (manual changes always carry a reason for the audit log).
 import * as Dialog from "@radix-ui/react-dialog";
@@ -182,7 +183,7 @@ export function ButtonLink({ to, children, tone = "secondary", size = "md" }: { 
   );
 }
 
-const INPUT = "w-full rounded-control bg-surface px-3 py-2 text-[13.5px] text-ink ring-1 ring-line-strong outline-none transition-shadow placeholder:text-ink-4 focus:ring-2 focus:ring-accent";
+const INPUT = "w-full rounded-control bg-surface px-3 py-2 text-[13.5px] text-ink ring-1 ring-line-strong aria-invalid:ring-hot outline-none transition-shadow placeholder:text-ink-4 focus:ring-2 focus:ring-accent";
 
 export function Field({ label, hint, children }: { label: ReactNode; hint?: ReactNode; children: ReactNode }) {
   return (
@@ -286,6 +287,7 @@ export function Json({ value, collapsed = true, label = "原始数据" }: { valu
  * handler receives the reason; returning true closes the dialog.
  */
 export function ReasonDialog({
+  error, reasonError,
   open,
   title,
   description,
@@ -308,6 +310,8 @@ export function ReasonDialog({
   danger?: boolean;
   requireReason?: boolean;
   showReason?: boolean;
+  error?: string;
+  reasonError?: string;
   retainFailedReason?: boolean;
   confirmDisabled?: boolean;
   children?: ReactNode;
@@ -376,9 +380,10 @@ export function ReasonDialog({
               {children && <div className="mt-4 space-y-3">{children}</div>}
               {showReason && <div className="mt-4">
                 <Field label={requireReason ? "原因（写进审计记录）" : "备注（可选）"}>
-                  <Textarea ref={ref} readOnly={busy} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={requireReason ? "为什么做这个改动" : ""} rows={2} />
+                  <Textarea ref={ref} aria-invalid={reasonError?true:undefined} aria-description={reasonError} readOnly={busy} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={requireReason ? "为什么做这个改动" : ""} rows={2} />
                 </Field>
               </div>}
+              {error&&<StatusBar error>{error}</StatusBar>}
               <div className="mt-5 flex justify-end gap-2">
                 <Button tone="ghost" disabled={busy} onClick={onClose}>取消</Button>
                 <Button type="submit" tone={danger ? "danger" : "primary"} busy={busy} disabled={confirmDisabled || (requireReason && !reason.trim())}>

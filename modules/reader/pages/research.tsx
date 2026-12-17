@@ -1,3 +1,4 @@
+import {StatusBar} from "../../../apps/web/app/components/ui/StatusBar.tsx";
 import {toast} from "../../../apps/web/app/components/ui/Toast.tsx";
 import {useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {Link,useLoaderData,type LoaderFunctionArgs} from 'react-router';
@@ -91,7 +92,7 @@ function ExportTopic({id,disabled}:{id:string;disabled:boolean}){
   };
   return <>
     <button type="button" disabled={disabled||pending} onClick={()=>void download()}>{pending?'导出中…':'导出已存内容'}</button>
-    {failed&&<p role="alert" className="research-problem">未能导出专题，草稿已保留，请稍后重试。</p>}
+    {failed&&<StatusBar error>未能导出专题，草稿已保留。 <button type="button" disabled={disabled||pending} onClick={download}>重试导出</button></StatusBar>}
   </>;
 }
 
@@ -123,14 +124,14 @@ function Notebook({desk}:{desk:Desk}){
         <ExportTopic id={topic.id} disabled={disabled}/>
       </div>
     </section>}
-    {desk.problem&&<div role="alert" className="research-problem">{desk.problem}
-      <button type="button" disabled={pending} onClick={()=>void desk.reload()}>重新载入核对</button></div>}
+    {desk.problem&&<StatusBar error>{desk.problem}
+      <button type="button" disabled={pending} onClick={()=>void desk.reload()}>重新载入核对</button></StatusBar>}
     {desk.notice&&<p role="status" className="research-notice">{desk.notice}</p>}
     <div className="research-row"><h2>我的问题</h2>
       <button type="button" onClick={()=>void desk.reloadList()} disabled={pending}>刷新列表</button>
     </div>
     {desk.listStatus&&<p role="status" className="research-notice">{desk.listStatus}</p>}
-    {desk.listError&&<p role="alert" className="research-problem">{desk.listError}</p>}
+    {desk.listError&&<StatusBar error>{desk.listError}</StatusBar>}
     {desk.questions.length?<ul>{desk.questions.map(item=><li key={item.id}>
       <button className="research-topic" type="button" aria-current={topic?.id===item.id?'true':undefined}
         disabled={pending} onClick={()=>void desk.open(item.id)}>

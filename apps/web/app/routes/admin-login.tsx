@@ -1,6 +1,7 @@
 // Admin sign-in: the admin password (ADMIN_PASSWORD), and Feishu when it is configured. The form posts
 // straight to the API, which sets the session cookie and sends the browser on.
-import { useState } from "react";
+import { ADMIN_SESSION_ENDED, safeAdminPath } from "@agidawn/contracts/admin";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { redirect, useLoaderData } from "react-router";
 import type { Route } from "./+types/admin-login";
 import { SITE } from "@agidawn/site";
@@ -18,11 +19,11 @@ const ERRORS: Record<string, string> = {
 export async function loader({ request }: Route.LoaderArgs) {
   const url = new URL(request.url);
   const returnTo = url.searchParams.get("return") ?? "/admin";
-  const target = returnTo.startsWith("/admin") ? returnTo : "/admin";
+  const target = safeAdminPath(returnTo);
   // Already signed in: the sign-in page has nothing to offer; go where the visitor was headed.
   if (await adminSignedIn(request).catch(() => false)) throw redirect(target);
   const options = await apiGet<{ password: boolean; feishu: boolean }>("/api/auth/options", { signal: request.signal }).catch(() => ({ password: true, feishu: false }));
-  return { returnTo: target, error: url.searchParams.get("error"), ...options };
+  return { returnTo: target, expired: url.searchParams.get("reason")==="expired", error: url.searchParams.get("error"), ...options };
 }
 
 export const meta: Route.MetaFunction = () => [{ title: `登录 · ${SITE.name} 后台` }, { name: "robots", content: "noindex, nofollow" }];
@@ -30,8 +31,19 @@ export const meta: Route.MetaFunction = () => [{ title: `登录 · ${SITE.name} 
 export const headers: Route.HeadersFunction = () => ({ "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow" });
 
 export default function AdminLogin() {
-  const { returnTo, error, password, feishu } = useLoaderData<typeof loader>();
+  const { returnTo, expired, error, password, feishu } = useLoaderData<typeof loader>();
   const [visible,setVisible] = useState(false);
+  const [pending,setPending]=useState(false);
+  const submitting=useRef(false);
+  // Loader redirects can keep the document and the previous session’s actionable messages alive.
+  useLayoutEffect(()=>{
+    if(expired)window.dispatchEvent(new Event(ADMIN_SESSION_ENDED));
+  },[expired]);
+  useEffect(()=>{
+    const reset=()=>{submitting.current=false;setPending(false);};
+    window.addEventListener("pageshow",reset);
+    return ()=>window.removeEventListener("pageshow",reset);
+  },[]);
   const message = error ? (ERRORS[error] ?? ERRORS.wrong) : !password ? ERRORS.unset : null;
   return (
     <div className="flex min-h-dvh items-center justify-center bg-bg px-4">
@@ -40,7 +52,13 @@ export default function AdminLogin() {
           <Wordmark size={28} className="text-ink" />
           <span className="text-[15px] font-semibold text-ink-3">后台</span>
         </div>
-        <form method="post" action="/api/auth/password" className="card mt-8 p-6">
+        <form method="post" action="/api/auth/password" className="card mt-8 p-6" aria-busy={pending}
+          onSubmit={event=>{
+            if(submitting.current){event.preventDefault();return;}
+            submitting.current=true;
+            setPending(true);
+          }}>
+          {expired&&<p role="status" className="mb-4 text-sm text-amber-ink">登录已失效，请重新登录。登录后会返回原页面。</p>}
           <input type="hidden" name="return" value={returnTo} />
           <label htmlFor="password" className="block text-[13px] font-medium text-ink-2">
             管理员密码
@@ -51,7 +69,7 @@ export default function AdminLogin() {
             name="password"
             type={visible?"text":"password"}
             aria-invalid={error==="wrong"||undefined} aria-describedby={message?"login-error":undefined}
-            autoComplete="current-password"
+            readOnly={pending} autoComplete="current-password"
             required
             autoFocus
             className="h-10 w-full pr-16 rounded-control border border-line-strong bg-surface px-4 text-[14px] text-ink outline-none transition-colors focus:border-accent"
@@ -63,10 +81,10 @@ export default function AdminLogin() {
               {message}
             </p>
           )}
-          <button type="submit" className={`${buttonClass("primary", "lg")} mt-5 w-full`}>
-            登录
+          <button type="submit" disabled={pending} className={`${buttonClass("primary", "lg")} mt-5 w-full`}>
+            {pending?"登录中…":"登录"}
           </button>
-          {feishu && (
+          {feishu && !pending && (
             <a href={`/api/auth/feishu?${new URLSearchParams({ return: returnTo })}`} className={`${buttonClass("secondary", "lg")} mt-3 w-full`}>
               用飞书登录
             </a>

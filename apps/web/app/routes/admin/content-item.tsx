@@ -1,9 +1,10 @@
+import { StatusBar } from "../../components/ui/StatusBar";
 import {useState} from "react";
 import {Link} from "react-router";
 import type {Route} from "./+types/content-item";
 import type {AdminContentChain,AdminJobResult} from "@agidawn/contracts/admin";
 import {adminRead} from "../../lib/admin.server";
-import {jobMessage,useAdminAction} from "../../features/admin/action";
+import {fieldProblem,jobMessage,useAdminAction} from "../../features/admin/action";
 import {AdminRecord, useDraftGuard, useAdminDraft,useAdminRecord} from "../../features/admin/draft";
 import {BODY_LABEL,PROCESSING_LABEL,VISIBILITY_LABEL} from "../../features/admin/labels";
 import {SITE} from "@agidawn/site";
@@ -25,6 +26,7 @@ function ContentEditor({chain,reload}:{chain:AdminContentChain;reload:()=>Promis
   const saved={title:publication?.title??article.title,summary:publication?.summary??"",tags:publication?.tags.join(", ")??""};
   const correction=useAdminDraft(reload,saved,{title:"标题",summary:"来源摘要",tags:"主题标签"});
   const {draft,update,dirty}=correction;
+  const fieldFailure=correction.unconfirmed&&failure?.label==="override"?failure:null;
   const [editReason,setEditReason]=useState("");
   useDraftGuard(dirty || !!reason || !!editReason);
   const [target,setTarget] = useState<string|null>(null);
@@ -41,7 +43,7 @@ function ContentEditor({chain,reload}:{chain:AdminContentChain;reload:()=>Promis
       ...(draft.summary!==saved.summary&&{summary:draft.summary}),
       ...(draft.tags!==saved.tags&&{tags:draft.tags.split(/[,，]/).map(value=>value.trim()).filter(Boolean)}),
     };
-    const result=await run("POST","/api/admin/content/"+article.id+"/override",{version,reason:editReason,fields},{success:"修正已保存"});
+    const result=await run("POST","/api/admin/content/"+article.id+"/override",{version,reason:editReason,fields},{label:"override",success:"修正已保存"});
     if(result!==null){correction.reset();setEditReason("");}else correction.failed();
   }
   return <AdminPage title={saved.title} subtitle={article.id}>
@@ -49,15 +51,16 @@ function ContentEditor({chain,reload}:{chain:AdminContentChain;reload:()=>Promis
     <div className="grid gap-5 xl:grid-cols-2"><Card title="公开状态">
       <p className="mb-4 text-sm text-ink-3">当前：{current} · 人工决定：{decision ? VISIBILITY_LABEL[decision] : "未设置"} · {article.site_fulltext?"来源允许全文":"来源只展示摘要和链接"}</p>
       {restricted&&<p className="mb-3 text-sm text-amber-ink">目前不符合公开条件。恢复资格后将按人工决定展示。</p>}
-      <label className="block text-sm">状态修改原因<Input className="mt-2" required disabled={busy} value={reason} onChange={event=>setReason(event.target.value)} placeholder="说明更正或下架原因"/></label>
+      <label className="block text-sm">状态修改原因<Input className="mt-2" required disabled={busy} {...fieldProblem(correction.unconfirmed&&failure?.label==="visibility"?failure:null,"reason")} value={reason} onChange={event=>setReason(event.target.value)} placeholder="说明更正或下架原因"/></label>
       <div className="mt-4 flex flex-wrap gap-3">{Object.entries(VISIBILITY_LABEL).map(([visibility,label])=><Button key={visibility}
         disabled={busy||!reason.trim()||decision===visibility} tone={visibility==="withdrawn"?"danger":"secondary"}
         onClick={e=>{e.currentTarget.focus();setTarget(visibility);}}>{visibility==="withdrawn"?"下架":visibility==="public"?"恢复公开":label}</Button>)}</div>
-      <ReasonDialog open={target!==null} title={`更改「${saved.title}」的公开状态`} requireReason={false} showReason={false}
+      {target===null&&failure?.label==="visibility"&&correction.notice(failure.message)}
+      <ReasonDialog open={target!==null} error={correction.unconfirmed&&failure?.label==="visibility"?failure.message+" 请取消后核对已保存的内容。":undefined} title={`更改「${saved.title}」的公开状态`} requireReason={false} showReason={false}
         description={<>{article.id} · {restricted?"人工决定："+(decision?VISIBILITY_LABEL[decision]:"未设置"):current} → {VISIBILITY_LABEL[target??""]}<p>{impact}</p>{restricted&&<p>当前仍不可见，恢复资格后按此决定展示。</p>}<p>原因　{reason}</p></>}
         danger={target==="withdrawn"} confirmLabel={target==="withdrawn"?"确认下架":"确认更改"} busy={busy} onClose={()=>setTarget(null)}
         onSubmit={async()=>{
-          const result=await run("POST","/api/admin/content/"+article.id+"/visibility",{visibility:target,version,reason},{success:"公开状态已更新"});
+          const result=await run("POST","/api/admin/content/"+article.id+"/visibility",{visibility:target,version,reason},{label:"visibility",success:"公开状态已更新"});
           if(result!==null)setReason("");else correction.failed();
           return result!==null;
         }}/>
@@ -71,19 +74,20 @@ function ContentEditor({chain,reload}:{chain:AdminContentChain;reload:()=>Promis
         const result=await run<AdminJobResult>("POST","/api/admin/content/"+article.id+"/rerun",{step:"extract"},{label:"extract"});
         if(result!==null)setTask(jobMessage(result,"正文任务"));
       }}>重新提取正文</Button>
-      {task&&<p role="status" className="mt-2 text-sm">{task}</p>}
-      {failure?.label==="extract"&&<p role="alert" className="text-hot">{failure.message}</p>}
+      {(task||failure?.label==="extract")&&<StatusBar error={failure?.label==="extract"}>
+        {failure?.label==="extract"?failure.message:task} <Link className="underline" to="/admin/runs">查看运行情况</Link> · <a className="underline" href="#diagnostics">查看本篇诊断</a>
+      </StatusBar>}
     </Card></div>
     <Card className="mt-5" title="人工修正"><form onSubmit={event=>{event.preventDefault();void save();}}>
       <fieldset className="min-w-0 space-y-4" disabled={busy}>
-      <label className="block text-sm">标题<Input className="mt-2" name="title" maxLength={300} required value={draft.title} onChange={e=>update({...draft,title:e.target.value})}/></label>
-      <label className="block text-sm">来源摘要<textarea className="mt-2 min-h-24 w-full rounded-control border border-line bg-surface p-3" name="summary" maxLength={2000} value={draft.summary} onChange={e=>update({...draft,summary:e.target.value})}/></label>
-      <label className="block text-sm">主题标签（逗号分隔）<Input className="mt-2" name="tags" value={draft.tags} onChange={e=>update({...draft,tags:e.target.value})}/></label>
-      <label className="block text-sm">修正原因<Input className="mt-2" name="reason" required value={editReason} onChange={e=>setEditReason(e.target.value)}/></label>
-      {correction.notice}
+      <label className="block text-sm">标题<Input className="mt-2" name="title" {...fieldProblem(fieldFailure,"title")} maxLength={300} required value={draft.title} onChange={e=>update({...draft,title:e.target.value})}/></label>
+      <label className="block text-sm">来源摘要<textarea className="mt-2 min-h-24 w-full rounded-control border border-line aria-invalid:border-hot bg-surface p-3" name="summary" {...fieldProblem(fieldFailure,"summary")} maxLength={2000} value={draft.summary} onChange={e=>update({...draft,summary:e.target.value})}/></label>
+      <label className="block text-sm">主题标签（逗号分隔）<Input className="mt-2" name="tags" {...fieldProblem(fieldFailure,"tags")} value={draft.tags} onChange={e=>update({...draft,tags:e.target.value})}/></label>
+      <label className="block text-sm">修正原因<Input className="mt-2" name="reason" {...fieldProblem(fieldFailure,"reason")} required value={editReason} onChange={e=>setEditReason(e.target.value)}/></label>
+      {failure?.label!=="visibility"&&correction.notice(fieldFailure?.message)}
       <Button type="submit" disabled={!dirty||correction.conflict||!editReason.trim()}>保存修正</Button>
       </fieldset>
     </form></Card>
-    <Card className="mt-5" title="材料与操作记录"><p className="mb-4 text-sm">首次收录：<Time at={article.discovered_at}/> · 原文时间：<Time at={article.published_at}/></p><Json value={{discoveries:chain.discoveries,revisions:chain.revisions,override:chain.override,history:chain.history}} label="查看诊断记录"/></Card>
+    <Card className="mt-5" title={<span id="diagnostics">材料与操作记录</span>}><p className="mb-4 text-sm">首次收录：<Time at={article.discovered_at}/> · 原文时间：<Time at={article.published_at}/></p><Json value={{discoveries:chain.discoveries,revisions:chain.revisions,override:chain.override,history:chain.history}} label="查看诊断记录"/></Card>
   </AdminPage>;
 }

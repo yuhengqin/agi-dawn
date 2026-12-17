@@ -2,6 +2,14 @@
 // functions and the admin pages. Only administrators reach it; it changes with the admin UI and is
 // never a public contract. Rows mirror their SQL columns (snake_case); timestamps are ISO strings.
 
+/** Keep sign-in redirects within admin pages, even after the browser resolves path segments. */
+export function safeAdminPath(path:string):string {
+  if(!/^\/admin(?:\/|\?|$)/.test(path))return "/admin";
+  const url=new URL(path,"https://local.invalid");
+  if(!/^\/admin(?:\/|$)/.test(url.pathname)||/^\/admin\/login\/?$/i.test(url.pathname))return "/admin";
+  return url.pathname+url.search;
+}
+
 declare const iso: unique symbol;
 
 /** An ISO 8601 time in a JSON body. The pages read it as a string; the api may produce it from a Date. */

@@ -100,7 +100,8 @@ export function registerAdminAuth(app: FastifyInstance) {
     // A live session does not need signing in again: go straight to where the visitor was headed.
     if (await sessionPrincipal(req.headers.cookie)) return reply.header("Cache-Control", "no-store").redirect(safeReturn(returnTo), 302);
     if (feishuLoginConfigured() && !config.adminPassword) return feishuRedirect(reply, returnTo);
-    return reply.header("Cache-Control", "no-store").redirect(loginPage(returnTo), 302);
+    const reason = parseCookies(req.headers.cookie)[SESSION_COOKIE] ? "&reason=expired" : "";
+    return reply.header("Cache-Control", "no-store").redirect(loginPage(returnTo)+reason, 302);
   });
 
   app.get("/api/auth/options", async (_req, reply) => reply.header("Cache-Control", "no-store").send({ password: !!config.adminPassword, feishu: feishuLoginConfigured() }));

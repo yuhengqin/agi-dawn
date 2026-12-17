@@ -7,7 +7,7 @@ import { config, credential } from "../config.ts";
 import { sql } from "../db.ts";
 import { sha256 } from "../lib/ids.ts";
 import {parseCookies} from "../lib/cookies.ts";
-import type { AdminPrincipal } from "@agidawn/contracts/admin";
+import { safeAdminPath, type AdminPrincipal } from "@agidawn/contracts/admin";
 export type { AdminPrincipal } from "@agidawn/contracts/admin";
 
 export const SESSION_COOKIE = "agidawn_admin";
@@ -103,7 +103,7 @@ export function safeReturn(target: string): string {
       return "/admin";
     }
   }
-  return /^\/admin(\/|\?|$)/.test(path) && !path.startsWith("//") ? path : "/admin";
+  return safeAdminPath(path);
 }
 
 interface FeishuUser {

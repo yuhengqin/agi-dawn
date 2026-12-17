@@ -1,3 +1,4 @@
+import { StatusBar } from "../../components/ui/StatusBar";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useBlocker, useOutletContext, useRevalidator } from "react-router";
 import { Button } from "./ui";
@@ -127,7 +128,7 @@ export function useAdminDraft<T extends Record<string, string | number | boolean
     return options?.[key]?.[String(value)] ?? (String(value) || "空");
   }
   const conflict = conflicts.length > 0;
-  const notice = conflict ? (
+  const notice = (message?:string) => conflict ? (
     <div role="alert" className="my-3 space-y-2 rounded-control bg-bg-sunk p-3 text-sm">
       <p>以下字段已有新版本。你的输入已保留，请核对后再保存。</p>
       {conflicts.map(key => <p key={String(key)} className="whitespace-pre-wrap [overflow-wrap:anywhere]">
@@ -137,10 +138,10 @@ export function useAdminDraft<T extends Record<string, string | number | boolean
       <Button className="ml-2" onClick={reset}>放弃本项草稿</Button>
     </div>
   ) : failed ? (
-    <div role="status" className="my-2 text-sm">输入已保留。请核对已保存的内容后再试。
+    <StatusBar error>{message} 输入已保留。请核对已保存的内容后再试。
       {unavailable && <span>核对失败，稍后可重试。</span>}
       <Button type="button" tone="ghost" busy={checking} onClick={compare}>重新载入核对</Button>
-    </div>
+    </StatusBar>
   ) : null;
-  return { draft, dirty, update, reset, conflict: conflict || checking, notice, failed: () => { setUnavailable(false); setFailed(true); } };
+  return { draft, dirty, update, reset, unconfirmed:failed, conflict: conflict || checking, notice, failed: () => { setUnavailable(false); setFailed(true); } };
 }

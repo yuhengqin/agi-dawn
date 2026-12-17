@@ -1,3 +1,4 @@
+import {StatusBar} from "../../../apps/web/app/components/ui/StatusBar.tsx";
 import {lazy,Suspense,useCallback,useEffect,useId,useLayoutEffect,useRef,useState} from "react";
 import {createPortal} from "react-dom";
 import type {ArticlePassages,RecommendationStatus} from '@agidawn/web/modules';
@@ -28,6 +29,7 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
   const [loadFailed,setLoadFailed]=useState(false),[retry,setRetry]=useState(0);
   const [checking,setChecking]=useState(true),[pending,setPending]=useState("");
   const busy=!!pending;
+  const [exportFailed,setExportFailed]=useState(false);
   const editor=useRef<ReturnType<typeof createArticleNote>|null>(null);
   const [passageDirty,setPassageDirty]=useState(false);
   const [passageRecovery,setPassageRecovery]=useState(false);
@@ -53,7 +55,7 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
   const invalidateDownload=()=>{generation.current++;if(downloadUrl.current){URL.revokeObjectURL(downloadUrl.current);downloadUrl.current=null;}};
   const clear=(expired=true)=>{
     invalidateDownload();editor.current?.dispose(expired);editor.current=null;
-    setLoadFailed(false);setState(null);setNote(null);setMessage('');setError('');
+    setExportFailed(false);setLoadFailed(false);setState(null);setNote(null);setMessage('');setError('');
     setWindowMode("closed");setActiveTab("article");setView("read");setPassageState(initialPassageState);
     setArticleJustSaved(false);
     focusEditor.current=false;caret.current=null;openerRef.current=null;hashHandled.current="";hasOpenedTab.current=false;
@@ -182,14 +184,15 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
   },[windowMode,view,activeTab,checking,!!passages,focusTick]);
   const command=async(key:string,work:()=>Promise<void>)=>{
     const started=generation.current;
-    setPending(key);setError("");setMessage("");
+    setExportFailed(false);setPending(key);setError("");setMessage("");
     try{await work();}
     catch(error){
       if(started!==generation.current)return;
       if(error instanceof OwnerRequestError&&error.status===401){clear();return;}
-      const message=error instanceof OwnerRequestError&&error.status===409?"阅读状态已在其他窗口更新，请刷新后核对。":
+      const message=key==="note-export"?(error instanceof OwnerRequestError?error.message:"未能获取笔记文件，请重试。"):
+        error instanceof OwnerRequestError&&error.status===409?"阅读状态已在其他窗口更新，请刷新后核对。":
         error instanceof OwnerRequestError?error.message:"操作结果未确认，请刷新核对。";
-      setError(message);
+      setExportFailed(key==="note-export");setError(message);
       toast(message,"error",{key,duration:6000});
     }finally{setPending("");}
   };
@@ -344,6 +347,8 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
     link.click();
     toast('笔记已生成，开始下载','ok',{key:'note-export'});
   });
+  const commandStatus=pending==="note-export"?<StatusBar>正在导出已保存的整篇笔记…</StatusBar>:error?
+    <StatusBar error>{error} {exportFailed&&<button type="button" disabled={busy} onClick={exportNote} className="underline">重试导出</button>}</StatusBar>:null;
   const hasSavedNote=saved.text.trim().length>0;
   const articleStatus=noteStatus(note);
   const finish=()=>{if(view==="edit")editor.current?.flush();setView("read");};
@@ -489,7 +494,7 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
           <div className="note-window-editor-foot"><span className="passage-counter">{draft.length} / {articleNoteLimit}</span></div>
         </>}
         {dirty&&note.localFailed&&<p role="alert" className="text-sm text-hot">无法在本机暂存草稿，请等笔记保存成功后再离开。</p>}
-        {error&&<p role="alert" className="text-sm text-hot">{error}</p>}
+        {commandStatus}
         {message&&<p role="status" className="text-sm text-ink-3">{message}</p>}
       </div>
       {unified&&<div className="note-window-pane" id={passagesPanelId} role="tabpanel" aria-label="选段批注面板" ref={setPassageHost} hidden={activeTab!=="passages"}/>}
@@ -522,7 +527,7 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
         </div>
         {!windowOpen&&problem&&<p role="alert" className="text-sm text-amber-ink">整篇笔记尚未保存，请打开笔记窗口处理。</p>}
         {!windowOpen&&recovery&&<button type="button" className="text-accent underline" onClick={()=>openWindow("edit",true,"article")}>查看未同步的草稿</button>}
-        {!windowOpen&&error&&<p role="alert" className="text-sm text-hot">{error}</p>}
+        {(!windowOpen||activeTab==="passages")&&commandStatus}
         {!windowOpen&&message&&<p role="status" className="text-sm text-ink-3">{message}</p>}
       </div>
     </section>

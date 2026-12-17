@@ -45,7 +45,7 @@ test("an unrelated malformed cookie leaves a real admin session usable without a
   assert.equal(signedIn.statusCode, 302);
   assert.equal(signedIn.headers.location, "/admin/content", "a live session skips the sign-in page");
   // The skip goes only to admin pages on this site, whatever the return asks for.
-  for (const [target, location] of [["javascript:alert(1)", "/admin"], ["data:text/html,x", "/admin"], ["//evil.example/admin", "/admin"], ["https://127.0.0.1:8080/admin/x", "/admin/x"], [`/${"a".repeat(5000)}`, "/admin"]]) {
+  for (const [target, location] of [["/admin/%2e%2e/public", "/admin"], ["/administrator", "/admin"], ["/admin/login", "/admin"], ["javascript:alert(1)", "/admin"], ["data:text/html,x", "/admin"], ["//evil.example/admin", "/admin"], ["https://127.0.0.1:8080/admin/x", "/admin/x"], [`/${"a".repeat(5000)}`, "/admin"]]) {
     const skipped = await app.inject({ url: `/api/auth/login?return=${encodeURIComponent(target)}`, headers });
     assert.equal(skipped.headers.location, location, target.slice(0, 40));
   }
@@ -61,6 +61,14 @@ test("an unrelated malformed cookie leaves a real admin session usable without a
   assert.equal(logout.statusCode, 303);
   const ended = await app.inject({ url: "/api/auth/check", headers });
   assert.equal(ended.statusCode, 401);
+  // Exercise the local password page after testing the Feishu-only session above.
+  delete process.env.FEISHU_LOGIN_APP_ID;
+  delete process.env.FEISHU_LOGIN_APP_SECRET;
+  assert.equal(logout.headers.location,"/");
+  const inactive=await app.inject({url:"/api/auth/login?return=%2Fadmin%2Fcontent",headers});
+  const anonymous=await app.inject({url:"/api/auth/login?return=%2Fadmin%2Fcontent"});
+  assert.equal(inactive.headers.location,"/admin/login?return=%2Fadmin%2Fcontent&reason=expired");
+  assert.equal(anonymous.headers.location,"/admin/login?return=%2Fadmin%2Fcontent");
 });
 
 test("ingest skips malformed entries and still accepts and deduplicates the valid entries in their batch", async () => {

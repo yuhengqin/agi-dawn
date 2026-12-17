@@ -65,7 +65,7 @@
 .note-window[data-mode="minimized"] .note-window-header { border-bottom: 0; }
 
 .note-window-title-group {
-  display: flex; align-items: center; gap: 8px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
   min-width: 0; margin-right: auto;
 }
 .note-window-title {
@@ -210,6 +210,20 @@
 }
 .note-window-btn:hover:not(:disabled) { background: var(--bg-sunk); }
 .note-window-btn:disabled { opacity: 0.55; cursor: default; }
+@container (max-width: 560px) {
+  .note-window-header:has(.note-window-lead) { gap: 4px; padding-inline: 8px 6px; }
+  .note-window-lead ~ .note-window-title { display: none; }
+  .note-window-lead ~ .note-window-tabs button { padding-inline: 4px; }
+  .note-window-header:has(.note-window-lead) .note-window-controls { gap: 0; }
+  .note-window-title-group:has(.note-window-lead) { gap: 4px; }
+}
+@container (max-width: 460px) {
+  .note-window-header:has(.note-window-lead) { flex-wrap: wrap; }
+  .note-window-title-group:has(.note-window-lead) { display: contents; }
+  .note-window-lead ~ .note-window-tabs { order: 1; width: 100%; }
+  .note-window-lead ~ .note-window-tabs button { flex: 1; }
+  .note-window-lead ~ [role="status"] { margin-right: auto; }
+}
 @container (max-width: 440px) {
   .note-window[data-unified="true"]:not([data-mode="minimized"]) .note-window-title { display: none; }
   .note-window-header { gap: 4px; padding-inline: 8px 6px; }

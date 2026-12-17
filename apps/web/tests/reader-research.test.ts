@@ -110,6 +110,7 @@ test('private research keeps citations across tabs, resolves stale drafts and cl
   let authenticated=true,stored:ResearchQuestion|null=null;
   const workspace=()=>({question:stored,pinned:stored!.pins.map(()=>hit),inbox:stored!.unread?[hit]:[]});
   let searches=0,answers=0,pinWrites=0,topicReads=0;
+  const firstAnswer=Promise.withResolvers<void>();
   const web=await startWebServer(fakeApi(async(url,res,req)=>{
     if(!url.pathname.startsWith('/api/admin/'))return;
     if(!authenticated){res.statusCode=401;return {detail:'请重新登录'};}
@@ -132,6 +133,10 @@ test('private research keeps citations across tabs, resolves stale drafts and cl
     }
     if(url.pathname===root+'/research/answer'){
       answers++;
+      if(answers===1){
+        await firstAnswer.promise;
+        return {claims:[{source:1,quote:hit.text,answer:"已停止的回答"}]};
+      }
       assert.deepEqual(body.refs,[{key:hit.key,part:hit.part,fingerprint:hit.fingerprint}]);
       return {claims:[{source:1,quote:hit.text,answer:'每步记录一个检查点。'}]};
     }
@@ -166,11 +171,18 @@ test('private research keeps citations across tabs, resolves stale drafts and cl
     await expect(page.getByRole('article')).not.toContainText(/修订|归档于/);
     await expect(page.getByRole('option',{name:'文章与译文'})).toHaveCount(1);
     assert.equal(answers,0);
+    await button('根据所选材料回答').click();
+    await expect.poll(()=>answers).toBe(1);
+    await button('停止等待').click();
+    await expect(page.getByText(/已停止等待/)).toBeVisible();
+    await expect(page.getByRole('checkbox',{name:'选用材料 1'})).toBeChecked();
     await button('根据所选材料回答').click();await button('查看材料 1').click();
     await expect(page.getByRole('article')).toBeFocused();
     await page.getByRole('checkbox',{name:'选用材料 1'}).uncheck();
     await expect(button('根据所选材料回答')).toBeDisabled();await expect(button('查看材料 1')).toHaveCount(0);
-    assert.equal(answers,1);
+    firstAnswer.resolve();
+    await expect(page.getByText(/已停止的回答/)).toHaveCount(0);
+    assert.equal(answers,2);
     await button('保存为专题').click();await button('收进专题').click();
     await button('已收录 1').click();
     await expect(page.getByRole('article')).toContainText(hit.text);
@@ -210,7 +222,7 @@ test('private research keeps citations across tabs, resolves stale drafts and cl
     authenticated=false;await button('刷新列表').click();
     await expect(page.getByRole('searchbox',{name:'研究问题'})).toHaveCount(0);
     await expect(page.getByText('核对后保存')).toHaveCount(0);
-  }finally{await browser.close();await web.stop();}
+  }finally{firstAnswer.resolve();await browser.close();await web.stop();}
 });
 
 test('only the owner can continue from an article title or selection into scoped private research',async()=>{

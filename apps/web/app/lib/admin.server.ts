@@ -35,7 +35,7 @@ export async function adminGet<T>(request: Request, path: string): Promise<T> {
     }
     const query = new URLSearchParams({ return: url.pathname + url.search });
     // In-app navigation must unmount private editors before leaving the document.
-    if (dataRequest && request.headers.get("sec-fetch-dest") === "empty") throw redirect(`/admin/login?${query}`);
+    if (dataRequest && request.headers.get("sec-fetch-dest") === "empty") throw redirect(`/admin/login?reason=expired&${query}`);
     // Direct clients use the API's login flow, including automatic Feishu sign-in.
     throw redirectDocument(`/api/auth/login?${query}`);
   }

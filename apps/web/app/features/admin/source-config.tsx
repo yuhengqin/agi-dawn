@@ -1,3 +1,4 @@
+import { fieldProblem, type AdminFailure } from "./action";
 import { useState } from "react";
 import { parse as diagnose, type ParseError } from "jsonc-parser";
 import { Field, Input, Textarea } from "./ui";
@@ -39,7 +40,7 @@ function configError(kind: string, config: Record<string,unknown>) {
   return null;
 }
 
-export function ConfigFields({kind, text, change}: {kind:string; text:string; change:(text:string)=>void}) {
+export function ConfigFields({kind, text, change, failure=null}: {failure?:AdminFailure|null;kind:string; text:string; change:(text:string)=>void}) {
   let config: Record<string,unknown> | null = null;
   try {
     const parsed = JSON.parse(text);
@@ -48,13 +49,13 @@ export function ConfigFields({kind, text, change}: {kind:string; text:string; ch
     if (!(error instanceof SyntaxError)) throw error;
   }
   const json = <Field label="采集配置（JSON）">
-    <Textarea name="config" data-preserve-draft className="font-mono !text-[12px]" rows={Math.min(15,Math.max(4,text.split("\n").length+1))}
+    <Textarea name="config" {...fieldProblem(failure,"config")} data-preserve-draft className="font-mono !text-[12px]" rows={Math.min(15,Math.max(4,text.split("\n").length+1))}
       value={text} onChange={e=>change(e.target.value)} spellCheck={false}/>
   </Field>;
   if (kind !== "rss") return json;
   return <>
     <Field label="RSS 订阅地址">
-      <Input name="feedUrl" type="url" placeholder="https://example.com/feed.xml" disabled={!config}
+      <Input name="feedUrl" {...fieldProblem(failure,"config")} type="url" placeholder="https://example.com/feed.xml" disabled={!config}
         value={String(config?.feedUrl ?? "")} onChange={e=>change(JSON.stringify({...config,feedUrl:e.target.value},null,2))}/>
     </Field>
     <details className="mt-2">
