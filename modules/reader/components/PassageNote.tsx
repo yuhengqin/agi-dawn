@@ -3,7 +3,7 @@ import {createPortal} from 'react-dom';
 import {IconCheck,IconMore,IconSave} from '../../../apps/web/app/components/icons.tsx';
 import {ownerRequest} from '../client.ts';
 import {annotationColors,annotationNoteLimit,type AnnotationColor,type Passage,type PassageAnnotation} from '../contracts.ts';
-import {saveTip as noteSaveTip} from './note-editor.ts';
+import {noteStatus,unconfirmedNote,saveTip as noteSaveTip} from './note-editor.ts';
 import type {NoteSession} from './article-note.ts';
 import {colors,createPassageNote,deleteLabel,type PassageNoteView,type Selection} from './passage-note.ts';
 import PassageDialog from './PassageDialog.tsx';
@@ -207,7 +207,7 @@ export default function PassageNote({
     if(!control||!view){onBridgeChange(null);return;}
     const {saved,text,dirty,saving,problem,comparing,recovery,color,colorDirty}=view;
     const clearing=!!saved.text.trim()&&!text.trim();
-    const status=comparing?'载入中…':problem?'待核对':saving?'保存中…':clearing?'保留原笔记':recovery?'有草稿':'';
+    const status=clearing&&!problem&&!saving&&!comparing?'保留原笔记':noteStatus(view);
     const canManualSave=dirty&&!saving&&!comparing&&!problem&&(!!text.trim()||colorDirty);
     onBridgeChange({
       status,
@@ -252,7 +252,7 @@ export default function PassageNote({
   const {mark}=saved;
   const clearing=!!saved.text.trim()&&!text.trim();
   const message=problem==='compare'?'暂时无法载入，请重试。':review?'请核对后选择保留哪份内容。':
-    problem==='conflict'?'划线已在另一窗口变更，请重新载入核对。':'保存结果未确认，请重新载入核对。';
+    problem==='conflict'?'划线已在另一窗口变更，请重新载入核对。':unconfirmedNote;
 
   const cancelDelete=()=>{
     if(removing)return;
@@ -294,13 +294,13 @@ export default function PassageNote({
 
   if(!portalHost||!visible)return null;
   const canSave=dirty&&!saving&&!comparing&&!problem&&(!!text.trim()||colorDirty);
-  const saveTip=noteSaveTip(view,canSave);
+  const saveTip=clearing&&!problem&&!saving&&!comparing&&!colorDirty?'保留原笔记':noteSaveTip(view,canSave);
   const headerActions=headerActionsHost&&createPortal(<>
     <span className="note-tip-wrap" data-tip={saveTip}>
       <button type="button" className="note-icon-btn" aria-label="立即保存" aria-keyshortcuts="Control+s Meta+s"
-        disabled={!canSave} data-dirty={canSave?'true':undefined} data-saved={justSaved?'true':undefined}
+        disabled={!canSave} data-dirty={canSave?'true':undefined} data-saved={!dirty&&justSaved?'true':undefined}
         onClick={control.saveNow}>
-        {justSaved?<IconCheck size={16}/>:<IconSave size={16}/>}
+        {!dirty&&justSaved?<IconCheck size={16}/>:<IconSave size={16}/>}
       </button>
     </span>
     <div ref={menuRef} className="passage-more">

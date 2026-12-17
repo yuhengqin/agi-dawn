@@ -4,8 +4,7 @@
 import { Suspense, lazy, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { LightboxImage } from "../../components/ui/Lightbox";
-import { IconChevronDown, IconCopy } from "../../components/icons";
-import { toast } from "../../components/ui/Toast";
+import { IconCheck, IconChevronDown, IconCopy } from "../../components/icons";
 import { copyText } from "../../lib/clipboard";
 import { declaredLanguage, isPlainLanguage, languageLabel } from "./code-language";
 import katexCssUrl from "katex/dist/katex.min.css?url";
@@ -29,28 +28,34 @@ interface CodeControls {
   tools: HTMLElement;
 }
 
-function CodeBlockTools({ source, body }: CodeControls) {
+function CodeBlockTools({ source, body, tools }: CodeControls) {
   const [collapsed, setCollapsed] = useState(body.hidden);
   const [wrapped,setWrapped]=useState(body.dataset.wrap==='true');
-  const active = useRef(true);
-  useEffect(() => {
-    active.current = true;
-    return () => { active.current = false; };
-  }, []);
+  const [state,setState]=useState<"idle"|"copying"|"copied"|"failed">("idle");
+  useEffect(()=>{
+    if(state!=="copied")return;
+    const timer=window.setTimeout(()=>setState("idle"),1800);
+    return ()=>window.clearTimeout(timer);
+  },[state]);
   const copy = async () => {
-    let ok = true;
-    try { await copyText(source); } catch { ok = false; }
-    if (!active.current) return;
-    toast(ok ? "代码已复制" : "复制失败，请手动复制", ok ? "ok" : "error",
-      { key: "copy", public: true, duration: ok ? 2000 : 4000 });
+    if(state==="copying")return;
+    setState("copying");
+    try { await copyText(source);setState("copied"); }
+    catch {
+      if(!body.isConnected)return;
+      body.hidden=false;setCollapsed(false);setState("failed");
+    }
   };
   return <>
     <button type="button" className="code-block-wrap" aria-label="代码自动换行" aria-pressed={wrapped} onClick={()=>{body.dataset.wrap=String(!wrapped);setWrapped(!wrapped);}}>换行</button>
     <button type="button" className="code-block-toggle" aria-label={collapsed ? "展开代码" : "折叠代码"} aria-expanded={!collapsed} aria-controls={body.id}
       onClick={() => { body.hidden = !collapsed; setCollapsed(!collapsed); }}><IconChevronDown size={16}/></button>
-    <button type="button" className="code-block-copy" aria-label="复制代码" onClick={() => void copy()}>
-      <IconCopy size={16}/>
+    <button type="button" className="code-block-copy" aria-label={state==="copied"?"代码已复制":"复制代码"}
+      aria-busy={state==="copying"} onClick={() => void copy()}>
+      {state==="copied"?<IconCheck size={16} className="copy-success"/>:<IconCopy size={16}/>}
     </button>
+    <span role="status" className="sr-only">{state==="copied"?"代码已复制":""}</span>
+    {state==="failed"&&createPortal(<span role="alert" className="w-full pb-2 text-hot">复制失败，请选中代码手动复制。</span>,tools.parentElement!)}
   </>;
 }
 

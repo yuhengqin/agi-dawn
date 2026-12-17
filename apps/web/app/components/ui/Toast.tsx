@@ -5,7 +5,8 @@ import { Link } from "react-router";
 import { IconCheck, IconClose, IconInfo, IconWarning } from "../icons";
 
 type Tone = "ok" | "error" | "info" | "warning";
-interface Result {
+export interface ToastResult {
+  action?: Options["action"];
   text: string;
   tone?: Tone;
   link?: { label: string; to: string };
@@ -16,10 +17,10 @@ interface Options {
   public?: boolean;
   action?: {
     label: string;
-    run: (signal: AbortSignal) => Result | Promise<Result>;
+    run: (signal: AbortSignal) => ToastResult | Promise<ToastResult>;
     failure: string;
   };
-  link?: Result["link"];
+  link?: ToastResult["link"];
 }
 interface Item extends Options {
   id: number;
@@ -114,7 +115,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     try {
       const result = await item.action.run(request.signal);
       if (!request.signal.aborted) replace({...result, id:++sequence, key:item.key, public:item.public,
-        tone:result.tone??"ok", duration:result.link?8000:result.tone?6000:2500});
+        tone:result.tone??"ok", duration:interactive(result)?8000:result.tone?6000:2500});
     } catch {
       if (!request.signal.aborted) replace({...item, id:++sequence, busy:false, tone:"error", text:item.action.failure,
         action:{...item.action,label:"重试"},duration:8000});

@@ -109,14 +109,14 @@ test('research restores only session-local search context, checked references an
 test('private research keeps citations across tabs, resolves stale drafts and clears content when the session ends',async()=>{
   let authenticated=true,stored:ResearchQuestion|null=null;
   const workspace=()=>({question:stored,pinned:stored!.pins.map(()=>hit),inbox:stored!.unread?[hit]:[]});
-  let searches=0,answers=0;
+  let searches=0,answers=0,pinWrites=0,topicReads=0;
   const web=await startWebServer(fakeApi(async(url,res,req)=>{
     if(!url.pathname.startsWith('/api/admin/'))return;
     if(!authenticated){res.statusCode=401;return {detail:'请重新登录'};}
     if(url.pathname==='/api/admin/me')return {name:'Owner',csrf:'test'};
     if(req.method==='GET'){
       if(url.pathname===root+'/research')return {questions:[],recent:[],local:false,answers:true};
-      if(url.pathname===base+'/topic')return workspace();
+      if(url.pathname===base+'/topic'){topicReads++;return workspace();}
       if(url.pathname===base+'/topic/notes.md'){
         res.setHeader('content-type','text/markdown');res.end(stored!.memo);return;
       }
@@ -144,6 +144,7 @@ test('private research keeps citations across tabs, resolves stale drafts and cl
         stored!.version++;stored!.memo='另一窗口的记录';res.statusCode=409;return {detail:'专题已在其他窗口更新'};
       }
       assert.equal(body.expectedVersion,stored!.version);
+      if(body.pins&&++pinWrites===3){stored!.version++;res.statusCode=409;return {detail:'专题已变化'};}
       if(body.pins)stored!.pins=body.pins as ResearchRef[];
       if(body.memo)stored!.memo=body.memo;
       if(body.read)stored!.unread=0;
@@ -187,11 +188,16 @@ test('private research keeps citations across tabs, resolves stale drafts and cl
     await button('已收录 1').click();await button('移出专题').click();
     await expect(button('已收录 0')).toBeVisible();
     await button('暂停跟踪').click();
-    await button('撤销').click();await expect(button('已收录 1')).toBeVisible();
+    await button('撤销').click();await expect(button('核对专题')).toBeVisible();
+    const beforeCheck=topicReads;
+    await button('核对专题').click();await expect(button('恢复摘录')).toBeVisible();
+    assert.equal(topicReads,beforeCheck+1);assert.equal(pinWrites,3);await expect(memo).toHaveValue('草稿');
+    await button('恢复摘录').click();await expect(button('已收录 1')).toBeVisible();assert.equal(pinWrites,4);
     await expect(button('恢复跟踪')).toBeVisible();await expect(memo).toHaveValue('草稿');
     await button('保存专题笔记').click();await expect(page.getByRole('alert')).toContainText('其他窗口');
     await expect(button('保存专题笔记')).toBeDisabled();
     await button('刷新列表').click();await expect(button('刷新列表')).toBeEnabled();
+    await expect(page.getByText(/专题列表已更新/)).toBeVisible();
     await expect(page.getByRole('alert')).toContainText('其他窗口');await expect(memo).toHaveValue('草稿');
     await button('重新载入核对').click();await expect(page.getByText('另一窗口的记录')).toBeVisible();
     await expect(memo).toHaveValue('草稿');await memo.fill('**核对后保存**');

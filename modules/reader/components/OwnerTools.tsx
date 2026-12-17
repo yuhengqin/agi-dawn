@@ -8,7 +8,7 @@ import {onDownloadDeparture} from "./download-departure.ts";
 import {OwnerRequestError,hasOwnerSession,OWNER_SESSION_ENDED,ownerMe,ownerRequest,ownerDownload} from "../client.ts";
 import type {ReaderState,PersonalReading,ReadArticles,ReaderNote,Passage} from "../contracts.ts";
 import {createArticleNote} from "./article-note.ts";
-import {saveTip,type NoteView} from "./note-editor.ts";
+import {noteStatus,unconfirmedNote,saveTip,type NoteView} from "./note-editor.ts";
 import {articleNoteLimit,openNoteDrafts} from "./note-drafts.ts";
 import {libraryReturn,noteReviewHref,withLibrarySearch} from "../library-navigation.ts";
 import {formatPassageQuote} from "./passage-text.ts";
@@ -26,7 +26,8 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
   const [state,setState]=useState<ReaderState|null>(null),[note,setNote]=useState<NoteView<ReaderNote>|null>(null);
   const [message,setMessage]=useState(""),[error,setError]=useState("");
   const [loadFailed,setLoadFailed]=useState(false),[retry,setRetry]=useState(0);
-  const [checking,setChecking]=useState(true),[busy,setBusy]=useState(false);
+  const [checking,setChecking]=useState(true),[pending,setPending]=useState("");
+  const busy=!!pending;
   const editor=useRef<ReturnType<typeof createArticleNote>|null>(null);
   const [passageDirty,setPassageDirty]=useState(false);
   const [passageRecovery,setPassageRecovery]=useState(false);
@@ -181,7 +182,7 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
   },[windowMode,view,activeTab,checking,!!passages,focusTick]);
   const command=async(key:string,work:()=>Promise<void>)=>{
     const started=generation.current;
-    setBusy(true);setError("");setMessage("");
+    setPending(key);setError("");setMessage("");
     try{await work();}
     catch(error){
       if(started!==generation.current)return;
@@ -190,7 +191,7 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
         error instanceof OwnerRequestError?error.message:"操作结果未确认，请刷新核对。";
       setError(message);
       toast(message,"error",{key,duration:6000});
-    }finally{setBusy(false);}
+    }finally{setPending("");}
   };
   const openWindow=(targetView?:"read"|"edit",focus=false,targetTab?:"article"|"passages")=>{
     if(windowMode==="closed"){
@@ -326,9 +327,9 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
     return command(key,async()=>{
       const next=await ownerRequest<ReaderState>(base+"/state","PATCH",{expectedVersion:state.version,...change});
       if(editor.current!==control)return;
+      if(!next||!("starred" in change?next.starred===change.starred:next.status===change.status)||
+        !Number.isSafeInteger(next.version)||next.version<=state.version)throw new Error("阅读状态未确认");
       setState(next);
-      if("starred" in change)toast(next.starred?"已收藏文章":"已取消收藏","ok",{key,duration:2000});
-      else toast("已标记为"+({"to-read":"待读",reading:"在读",read:"已读"})[next.status],"ok",{key,duration:2000});
     });
   };
   const exportNote=()=>command("note-export",async()=>{
@@ -344,12 +345,10 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
     toast('笔记已生成，开始下载','ok',{key:'note-export'});
   });
   const hasSavedNote=saved.text.trim().length>0;
-  const articleStatus=problem?(problem==="failed"?"保存失败":"待核对"):saving?"保存中…":dirty?"未保存":
-    recovery?"有草稿":"";
-  const articleHeaderStatus=problem?(problem==="failed"?"保存失败":"待核对"):saving?"保存中…":recovery?"有草稿":"";
+  const articleStatus=noteStatus(note);
   const finish=()=>{if(view==="edit")editor.current?.flush();setView("read");};
   const edit=()=>{setArticleJustSaved(false);focusEditor.current=true;setView("edit");};
-  const statusMessage=problem==="failed"?"保存失败，草稿已保留。请重试或核对已保存的笔记。":
+  const statusMessage=problem==="failed"?unconfirmedNote:
     problem==="compare"?"暂时无法载入笔记。草稿已保留，请稍后再试。":
     review?"请对照已保存的笔记，选择保留哪份内容。":"保存冲突，另一窗口已修改笔记。请核对后再保存。";
 
@@ -357,12 +356,12 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
   const anyDirty=dirty||passageState.dirty;
   const triggerParts=[
     passageState.count>0?`${passageState.count} 处划线`:"",
-    problem?(problem==="failed"?"保存失败":"待核对"):passageState.hasProblem?"待核对":(recovery||passageState.hasRecovery)?"有草稿":anyDirty?"未保存":"",
+    problem?articleStatus:passageState.hasProblem?passageState.status||"待核对":(recovery||passageState.hasRecovery)?"有草稿":anyDirty?"未保存":"",
   ].filter(Boolean);
   const triggerLabel=unified?(triggerParts.length?`笔记（${triggerParts.join("，")}）`:"笔记")
     :(dirty||recovery?`整篇笔记（${articleStatus}）`:"整篇笔记");
 
-  const windowStatus=unified&&activeTab==="passages"?passageState.status:articleHeaderStatus;
+  const windowStatus=unified&&activeTab==="passages"?passageState.status:articleStatus;
   const windowAttention=unified&&activeTab==="passages"?passageState.attention:(!!problem||!!recovery);
   const accessibleTitle=unified?(activeTab==="article"?"整篇笔记":passageState.view==="edit"?"选区笔记":"本文划线与笔记"):undefined;
   const canArticleSave=dirty&&!problem&&!saving;
@@ -449,8 +448,8 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
           <div className="note-window-subbar-end">
             {view==="edit"&&<span className="note-tip-wrap" data-tip={articleSaveTip}>
               <button type="button" className="note-icon-btn" aria-label="立即保存" aria-keyshortcuts="Control+s Meta+s"
-                disabled={!canArticleSave} data-dirty={canArticleSave?"true":undefined} data-saved={articleJustSaved?"true":undefined}
-                onClick={manualSaveArticle}>{articleJustSaved?<IconCheck size={16}/>:<IconSave size={16}/>}</button>
+                disabled={!canArticleSave} data-dirty={canArticleSave?"true":undefined} data-saved={!dirty&&articleJustSaved?"true":undefined}
+                onClick={manualSaveArticle}>{!dirty&&articleJustSaved?<IconCheck size={16}/>:<IconSave size={16}/>}</button>
             </span>}
             <span className="note-tip-wrap" data-tip={articleExportTip}>
               <button type="button" className="note-icon-btn" aria-label="导出 Markdown" disabled={busy} onClick={exportNote}>
@@ -503,9 +502,10 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
         <Link className="article-tool-link" to={'/admin/reader/research?article='+articleId} state={{research:'notes'}}>查找相关笔记</Link>
       </div>}
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <button className={button} disabled={busy} aria-pressed={state.starred}
+        <button className={button} disabled={busy} aria-pressed={state.starred} aria-busy={pending.startsWith("star-")}
           onClick={()=>void updateReading({starred:!state.starred})}>{state.starred?"取消收藏":"收藏文章"}</button>
-        <label>阅读状态 <select aria-label="阅读状态" className={button} disabled={busy} value={state.status}
+        {busy&&pending!=="note-export"&&<span role="status" className="text-sm text-ink-3">{pending==="reading-status"?"正在更新阅读状态…":"正在更新收藏…"}</span>}
+        <label>阅读状态 <select aria-label="阅读状态" aria-busy={pending==="reading-status"} className={button} disabled={busy} value={state.status}
           onChange={event=>void updateReading({status:event.target.value})}>
           <option value="to-read">待读</option><option value="reading">在读</option><option value="read">已读</option></select></label>
       </div>

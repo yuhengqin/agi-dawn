@@ -123,6 +123,11 @@ test('code wrapping is controllable and preserves the original copied source',as
     await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async(text:string)=>{(window as Window&{copiedCode?:string}).copiedCode=text;}}}));
     await page.getByRole('button',{name:'复制代码',exact:true}).click();
     await expect.poll(()=>page.evaluate(()=>(window as Window&{copiedCode?:string}).copiedCode)).toBe(source);
+    await expect(page.getByRole('button',{name:'代码已复制'})).toBeVisible();
+    await page.evaluate(()=>{Object.defineProperty(navigator,'clipboard',{value:null});document.execCommand=()=>false;});
+    await page.getByRole('button',{name:'折叠代码'}).click();
+    await page.getByRole('button',{name:'复制代码',exact:true}).click();
+    await expect(page.getByRole('alert')).toContainText('手动复制');await expect(pre).toBeVisible();
   }finally{await browser.close();await web.stop();}
 });
 

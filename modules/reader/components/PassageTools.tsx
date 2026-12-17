@@ -75,7 +75,7 @@ export default function PassageTools({
   const [toolbarMenuAbove,setToolbarMenuAbove]=useState(false);
   const [listFilter,setListFilter]=useState<ListFilter>('all');
   const [listIssue,setListIssue]=useState('');
-  const [busy,setBusy]=useState(false);
+  const [busy,setBusy]=useState(false),[markStatus,setMarkStatus]=useState("");
   const [color,setColor]=useState<AnnotationColor>('yellow');
   const [bridge,setBridge]=useState<PassageEditorBridge|null>(null);
   const alive=useRef(true),working=useRef(false);
@@ -254,18 +254,18 @@ export default function PassageTools({
       if(!targetOverride)clear();
       return;
     }
-    working.current=true;setBusy(true);
+    working.current=true;setBusy(true);setMarkStatus("正在保存划线…");
     const {mark,passage}=source;
     try{
       const next=await writeMark(base,session.csrf,{...passage,bodyKey:sourceBodyKey,color:chosen},mark,mark?.note??'');
       if(!alive.current||session.signal.aborted)return;
       saved(next);
       if(!targetOverride)clear();
-      toast(mark?'划线样式已更新':'划线已保存','ok',{key:'highlight',duration:2000});
+      setMarkStatus(mark?'划线样式已更新':'划线已保存');
     }catch(err){
       if(!alive.current||expired(err))return;
       if(!targetOverride)clear();
-      setPeek(null);
+      setPeek(null);setMarkStatus('');
       toast('未能确认划线保存结果，请重新载入核对','error',{key:'highlight',duration:6000});
       setLoadError('划线保存结果未确认，请重新载入核对。');
       onOpenPassages();
@@ -451,6 +451,7 @@ export default function PassageTools({
       </div>,
       body.current,
     )}
+    {owner&&!checking&&<span role="status" className={markStatus==="正在保存划线…"?"fixed bottom-8 left-1/2 z-40 rounded-control border border-line bg-raised px-3 py-2 text-sm shadow-sm":"sr-only"}>{markStatus}</span>}
     {linkMessage&&<p className="passage-hint" role="status">{linkMessage}</p>}
     {owner&&!checking&&!workspaceOpen&&loadError&&<p className="passage-hint">{loadError} <button type="button" disabled={busy} onClick={()=>void reload()}>重新载入</button></p>}
     {showBar&&pick&&createPortal(<div ref={toolbar} role="group" aria-label="选中文字操作" className="passage-tools" data-reading-controls

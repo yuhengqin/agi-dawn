@@ -1,4 +1,4 @@
-import {dismissToast,toast} from "../../../apps/web/app/components/ui/Toast.tsx";
+import {dismissToast,toast,type ToastResult} from "../../../apps/web/app/components/ui/Toast.tsx";
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {useBlocker,useLocation,useNavigationType,useOutletContext} from 'react-router';
 import {ownerRequest,OwnerRequestError} from '../client.ts';
@@ -34,6 +34,7 @@ export function useResearch(home:ResearchHome,article:string|null){
   const [result,setResult]=useState<(ResearchResults&Search)|null>(null);
   const [searching,setSearching]=useState(false),[pending,setPending]=useState(false);
   const [error,setError]=useState(''),[problem,setProblem]=useState(''),[notice,setNotice]=useState('');
+  const [listStatus,setListStatus]=useState("");
   const [listError,setListError]=useState("");
   const [uncertain,setUncertain]=useState(false);
   const active=workspace?.question;
@@ -93,7 +94,15 @@ export function useResearch(home:ResearchHome,article:string|null){
   const canLeave=()=>!pending&&(!dirty||window.confirm('专题笔记尚未保存，放弃修改并切换？'));
 
   // Undo only the removed reference against the latest open question and its version.
-  const restorePin=useRef<(id:string,pin:ResearchQuestion['pins'][number],index:number)=>Promise<boolean>>(null);
+  const restorePin=useRef<(id:string,pin:ResearchQuestion['pins'][number],index:number,check:boolean)=>Promise<ToastResult>>(null);
+  function pinAction(id:string,pin:ResearchQuestion['pins'][number],index:number,step:'undo'|'check'|'restore'){
+    const label={undo:'撤销',check:'核对专题',restore:'恢复摘录'}[step];
+    return {label,failure:'专题暂时无法更新，请稍后重试。',run:async()=>{
+      const handle=restorePin.current;
+      if(!handle)throw new Error("专题已关闭");
+      return handle(id,pin,index,step==='check');
+    }};
+  }
   useLayoutEffect(()=>()=>dismissToast("research-undo"),[active?.id]);
   const change=async(action:'open'|'create'|'update'|'reload',id?:string,edit?:Edit,restoreTab?:Tab,undo=false):Promise<boolean>=>{
     if(writing.current)return false;
@@ -129,17 +138,12 @@ export function useResearch(home:ResearchHome,article:string|null){
           const index=active!.pins.findIndex(pin=>!saved.pins.some(next=>refKey(next)===refKey(pin)));
           if(index>=0){
             const pin=active!.pins[index]!;
-            toast('已移出专题','ok',{key:'research-undo',action:{
-              label:'撤销',failure:'专题暂时无法更新，请核对后重试。',run:async()=>{
-                if(!await restorePin.current?.(saved.id,pin,index))throw new Error("未能撤销");
-                return {text:'摘录已恢复'};
-              },
-            }});
-          }else toast('已收录到专题','ok',{key:'research-pins'});
+            toast('已移出专题','ok',{key:'research-undo',action:pinAction(saved.id,pin,index,'undo')});
+          }else setNotice('已收录到专题，共 '+saved.pins.length+' 段材料。');
         }
         else if(undo)return true;
         else if(edit?.read)toast(`已标记 ${edit.read.length} 条线索为已阅`);
-        else toast(saved.tracking?'已恢复跟踪':'已暂停跟踪','ok',{key:'tracking'});
+        else setNotice(saved.tracking?'已恢复跟踪。':'已暂停跟踪。');
       }
       else if(action==='reload')setNotice('已载入保存的版本。');
       return true;
@@ -154,12 +158,17 @@ export function useResearch(home:ResearchHome,article:string|null){
     }
   };
   useLayoutEffect(()=>{
-    restorePin.current=async(id,pin,index)=>{
-      if(!active||active.id!==id||uncertain||writing.current)return false;
-      if(active.pins.some(item=>refKey(item)===refKey(pin)))return true;
+    restorePin.current=async(id,pin,index,check)=>{
+      if(!active||active.id!==id||writing.current)throw new Error("专题暂不可用");
+      if(!uncertain&&active.pins.some(item=>refKey(item)===refKey(pin)))return {text:'摘录已在专题中'};
+      if(check){
+        if(uncertain&&!await change('reload',id))throw new Error("核对失败");
+        return {text:'已载入最新专题，请核对后恢复。',action:pinAction(id,pin,index,'restore')};
+      }
       const pins=active.pins.slice();
       pins.splice(index,0,pin);
-      return change('update',id,{pins},undefined,true);
+      if(!uncertain&&await change('update',id,{pins},undefined,true))return {text:'摘录已恢复'};
+      return {text:'摘录恢复结果未确认，请先核对。',tone:'warning',action:pinAction(id,pin,index,'check')};
     };
     return ()=>{restorePin.current=null;};
   });
@@ -175,15 +184,15 @@ export function useResearch(home:ResearchHome,article:string|null){
   const reloadList=async()=>{
     if(writing.current)return;
     const abort=writing.current=new AbortController();
-    setPending(true);
+    setPending(true);setListError('');setListStatus('正在更新专题列表…');
     try{
       const data=await ownerRequest<{items:ResearchHome['questions']}>(base,'GET',undefined,{signal:abort.signal});
-      if(!abort.signal.aborted){setQuestions(data.items);setListError('');toast('专题列表已更新');}
-    }catch{if(!abort.signal.aborted)setListError('未能更新专题列表，请重试。');}
+      if(!abort.signal.aborted){setQuestions(data.items);setListStatus('专题列表已更新，共 '+data.items.length+' 个问题。');}
+    }catch{if(!abort.signal.aborted){setListStatus('');setListError('未能更新专题列表，请重试。');}}
     finally{if(!abort.signal.aborted){writing.current=null;setPending(false);}}
   };
   return {
-    input,scope,setScope,sort,setSort,listError,
+    input,scope,setScope,sort,setSort,listError,listStatus,
     searchTopic:()=>{if(active){setInput(active.question);setScope("all");void find(active.question,'all',null);}},
     editInput:(value:string)=>{setInput(value);setExclude(undefined);setError('');},
     find,similar,tab,setTab,result,error,searching,questions,workspace,draft,dirty,review,opening,exclude,

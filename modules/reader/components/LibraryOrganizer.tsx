@@ -1,4 +1,4 @@
-import {toast} from "../../../apps/web/app/components/ui/Toast.tsx";
+import {dismissToast,toast} from "../../../apps/web/app/components/ui/Toast.tsx";
 import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {Link,useLocation,useOutletContext,useRevalidator} from "react-router";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -68,6 +68,7 @@ export default function LibraryOrganizer({items,filters,navigating,returnSearch,
   useEffect(()=>{if(selectAll.current)selectAll.current.indeterminate=chosen.length>0&&chosen.length<items.length;},[chosen.length,items.length]);
   const select=(ids:string[])=>{setSelected(ids);setReview(false);setError("");};
   const starFocus=useRef<{id:string;index:number}|null>(null);
+  const [pendingStar,setPendingStar]=useState("");
   const [starError,setStarError]=useState("");
   useLayoutEffect(()=>{
     if(busy||!starFocus.current)return;
@@ -83,7 +84,7 @@ export default function LibraryOrganizer({items,filters,navigating,returnSearch,
   const toggleStar=async(item:ReaderLibrary["items"][number],button:HTMLButtonElement)=>{
     if(savingRef.current || busy || chosen.length)return;
     if(document.activeElement===button)starFocus.current={id:item.id,index:items.indexOf(item)};
-    setStarError("");
+    setStarError("");setPendingStar(item.id);
     savingRef.current=true;setSaving(true);setError("");
     try{
       const next=await ownerRequest<ReaderState>("/api/admin/reader/articles/"+item.id+"/state","PATCH",{expectedVersion:item.state.version,starred:!item.state.starred});
@@ -106,7 +107,7 @@ export default function LibraryOrganizer({items,filters,navigating,returnSearch,
             }
           },
         }});
-      }else toast(next.starred?"已收藏文章":"已取消收藏","ok",{key:"star-"+item.id,duration:2000});
+      }else dismissToast("star-"+item.id);
       await revalidator.revalidate();
     }catch(error){
       if(error instanceof OwnerRequestError&&error.status===401)expireSession();
@@ -114,7 +115,7 @@ export default function LibraryOrganizer({items,filters,navigating,returnSearch,
         setStarError(item.id);
         toast("未能确认收藏状态，请重新载入列表核对","error",{key:"star-"+item.id});
       }
-    }finally{savingRef.current=false;setSaving(false);}
+    }finally{savingRef.current=false;setSaving(false);setPendingStar("");}
   };
   const toolbar=useRef<HTMLFieldSetElement>(null);
   const submit=async()=>{
@@ -221,9 +222,9 @@ export default function LibraryOrganizer({items,filters,navigating,returnSearch,
       <div className="flex min-w-0 flex-1 flex-col [overflow-wrap:anywhere]">
         <div className="flex items-start justify-between gap-3">
           <Link id={"library-article-"+item.id} state={articleState} onClick={()=>remember(item.id)} className="scroll-mt-24 line-clamp-2 text-base font-medium leading-6 text-ink hover:text-accent" title={item.title} to={withLibrarySearch("/admin/reader/articles/"+item.id,returnSearch)}>{item.title}</Link>
-          <button id={"library-star-"+item.id} type="button" aria-label={(item.state.starred?"取消收藏":"收藏")+" "+item.title} aria-pressed={item.state.starred}
+          <button id={"library-star-"+item.id} type="button" aria-label={(item.state.starred?"取消收藏":"收藏")+" "+item.title} aria-pressed={item.state.starred} aria-busy={pendingStar===item.id}
             disabled={!!chosen.length} onClick={event=>void toggleStar(item,event.currentTarget)}
-            className="min-h-7 shrink-0 rounded-control px-2 text-xs text-accent hover:bg-bg-sunk aria-pressed:bg-accent-soft disabled:opacity-50">{item.state.starred?"已收藏":"收藏"}</button>
+            className="min-h-7 shrink-0 rounded-control px-2 text-xs text-accent hover:bg-bg-sunk aria-pressed:bg-accent-soft disabled:opacity-50">{pendingStar===item.id?"更新中…":item.state.starred?"已收藏":"收藏"}</button>
         </div>
         {starError===item.id&&<p role="alert" className="text-sm text-hot">未能确认收藏状态，请核对后再试。
           <button type="button" className="min-h-8 underline" onClick={()=>{setStarError("");void revalidator.revalidate();}}>重新载入列表</button>

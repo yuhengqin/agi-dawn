@@ -185,19 +185,18 @@ test('a selected passage can be annotated privately and shared with a reader at 
     await expect(menu).toBeVisible();
     await menu.getByRole('button',{name:'黄色高亮',exact:true}).click();
     await expect.poll(()=>marks.size).toBe(1);
-    await expect(page.getByRole('status').filter({hasText:'划线已保存'})).toBeInViewport();
+    await expect(page.getByRole('status').filter({hasText:'划线已保存'})).toHaveCount(1);
     await paragraph.locator('strong').click();
     await menu.getByRole('button',{name:'更多操作',exact:true}).click();
     await expect(page.getByRole('menuitem',{name:'删除划线',exact:true})).toBeVisible();
     await menu.getByRole('button',{name:'蓝色下划线',exact:true}).click();
-    await expect(page.getByRole('status',{name:'操作提示'})).toHaveText('划线样式已更新');
+    await expect(page.getByRole('status',{name:'操作提示'})).not.toContainText('划线样式已更新');
     await expect.poll(()=>marks.get('one')?.color).toBe('blue');
     await paragraph.locator('strong').click();await menu.getByRole('button',{name:'笔记',exact:true}).click();
     const note=page.getByRole('dialog',{name:'选区笔记'});
     await note.getByLabel('笔记内容').fill('只有站主可见的想法');await note.getByRole('button',{name:'立即保存'}).click();
     await expect.poll(()=>marks.get('one')?.note).toBe('只有站主可见的想法');
-    await expect(page.getByRole('status').filter({hasText:'选区笔记已保存'})).toBeVisible();
-    await expect(note.locator('.note-window-status')).toHaveCount(0);
+    await expect(note.locator('.note-window-status')).toHaveText("已同步");
     await note.getByRole('button',{name:'关闭',exact:true}).click();
     await page.reload();await page.evaluate(()=>scrollTo(0,0));
     const shortcut=page.getByRole('button',{name:'笔记（1 处划线）',exact:true});
@@ -228,7 +227,7 @@ test('a selected passage can be annotated privately and shared with a reader at 
     await note.getByLabel('笔记内容').press('Control+s');
     assert.equal(marks.get('one')?.note,'另一窗口修改');
     await note.getByRole('button',{name:'用当前草稿覆盖'}).click();
-    await expect(page.getByRole('status').filter({hasText:'选区笔记已保存'})).toBeVisible();
+    await expect(note.getByText("已同步",{exact:true})).toBeVisible();
     await note.getByRole('button',{name:'关闭',exact:true}).click();await expect(note).toHaveCount(0);
     assert.equal(marks.get('one')?.color,'pink');
     await page.locator('#private-tools').getByRole('link',{name:'笔记回顾',exact:true}).click();
@@ -245,7 +244,7 @@ test('a selected passage can be annotated privately and shared with a reader at 
     const copied=share.getByRole('status',{name:'操作提示'}).getByText('链接已复制',{exact:true});
     await expect(copied).toBeInViewport({ratio:1});
     await expect.poll(()=>copied.evaluate(el=>{
-      const rect=el.getBoundingClientRect();
+      const rect=el.parentElement!.getBoundingClientRect();
       return Math.abs(rect.top-24)<1&&Math.abs(rect.left+rect.width/2-innerWidth/2)<1;
     })).toBe(true);
     await expect(share.getByRole('button',{name:'复制链接'})).toBeFocused();
@@ -272,7 +271,7 @@ test('a selected passage can be annotated privately and shared with a reader at 
     await expect(page.getByRole('status').filter({hasText:'划线已删除'})).toBeInViewport();assert.equal(marks.size,0);
     await select();await menu.getByRole('button',{name:'笔记',exact:true}).click();
     await note.getByLabel('笔记内容').fill('随划线一起删除');await note.getByLabel('笔记内容').press('Control+Enter');
-    await expect(note).toHaveCount(0);await expect(page.getByRole('status').filter({hasText:'选区笔记已自动保存'})).toBeVisible();
+    await expect(note).toHaveCount(0);await expect(page.getByRole("status",{name:"操作提示"})).not.toContainText("已自动保存");
     await paragraph.locator('strong').click();await peek.getByRole('button',{name:'编辑笔记',exact:true}).click();
     await note.getByLabel('笔记内容').fill('另一窗口删除时保留的草稿');
     await note.getByRole('button',{name:'更多操作',exact:true}).click();
@@ -284,7 +283,7 @@ test('a selected passage can be annotated privately and shared with a reader at 
     await expect(note.getByLabel('笔记内容')).toHaveValue('另一窗口删除时保留的草稿');
     await expect(note.getByText('这段选文目前没有划线。')).toBeVisible();
     await note.getByRole('button',{name:'重新创建划线并保存'}).click();
-    await expect(page.getByRole('status').filter({hasText:'选区笔记已保存'})).toBeVisible();
+    await expect(note.getByText("已同步",{exact:true})).toBeVisible();
     await note.getByRole('button',{name:'关闭',exact:true}).click();
     await expect(note).toHaveCount(0);await paragraph.locator('strong').click();
     await peek.getByRole('button',{name:'删除',exact:true}).click();await confirm.getByRole('button',{name:'确认删除'}).click();
@@ -376,9 +375,8 @@ test("passage notes wait for IME, serialize the first POST and subsequent PATCH,
     assert.equal(writes.length,1);
     delayed.resolve();
     await expect.poll(()=>marks[0]?.note).toBe("补充");
-    await expect(status).toHaveCount(0);
+    await expect(status).toHaveText("已同步");
     await expect(toastMsg("选区笔记已保存")).toHaveCount(0);
-    await expect(toastMsg("选区笔记已自动保存")).toBeVisible();
     await page.clock.runFor(2600);
     await expect(field).toBeFocused();
     assert.deepEqual(writes,[
@@ -388,11 +386,11 @@ test("passage notes wait for IME, serialize the first POST and subsequent PATCH,
     await field.fill("再次输入");await page.clock.runFor(999);
     assert.equal(writes.length,2);
     await page.clock.runFor(1);await expect.poll(()=>marks[0]?.note).toBe("再次输入");
-    await expect(status).toHaveCount(0);
+    await expect(status).toHaveText("已同步");
     await expect(toastMsg("选区笔记已自动保存")).toHaveCount(0);
     for(let n=0;n<20;n++){await field.fill("连续输入"+n);await page.clock.runFor(750);}
     await expect.poll(()=>marks[0]?.note).toBe("连续输入19");
-    await expect(status).toHaveCount(0);
+    await expect(status).toHaveText("已同步");
     await field.fill("  ");await field.press("Control+s");await page.clock.runFor(16000);
     await expect(button("仅删除笔记（保留划线）")).toBeVisible();
     await button("关闭").click();await expect(dialog).toHaveCount(0);
@@ -414,7 +412,7 @@ test("a delayed reload after an unconfirmed deletion keeps edits typed during th
     const {page,dialog,button,field,select}=await open();
     await select();
     await field.fill("原笔记");await button("立即保存").click();
-    await expect(page.getByRole("status").filter({hasText:"选区笔记已保存"})).toBeVisible();
+    await expect(dialog.getByText("已同步",{exact:true})).toBeVisible();
     request.fail=true;
     await button("更多操作").click();
     await page.getByRole("menuitem",{name:"删除划线和笔记"}).click();
@@ -433,7 +431,7 @@ test("a delayed reload after an unconfirmed deletion keeps edits typed during th
     assert.equal(marks[0].note,"原笔记");
     await button("用当前草稿覆盖").click();
     await expect.poll(()=>marks[0].note).toBe("核对时继续写的内容");
-    await expect(dialog.locator(".note-window-status")).toHaveCount(0);
+    await expect(dialog.locator(".note-window-status")).toHaveText("已同步");
   }finally{read.resolve();await fixture.stop();}
 });
 
@@ -445,7 +443,7 @@ test("a new passage draft is encrypted, scoped to its exact passage and session,
     request.fail=true;
     await select(1);await field.fill("本机独立草稿");await button("关闭").click();
     await expect(dialog.getByRole("alert")).toContainText("保存结果未确认");
-    await expect(button("立即保存").locator("..")).toHaveAttribute("data-tip","保存失败");
+    await expect(button("立即保存").locator("..")).toHaveAttribute("data-tip","保存结果未确认");
     await field.press("Control+s");
     await page.waitForTimeout(1100);
     assert.equal(writes.length,1);
@@ -505,7 +503,7 @@ test("recreating a mark at the same version requires explicit review, and expire
     await expect(dialog.getByText("另一窗口重建",{exact:true})).toBeVisible();
     await field.press("Control+s");await page.waitForTimeout(1100);
     assert.equal(writes.length,2);
-    await button("用当前草稿覆盖").click();await expect(page.getByRole("status").filter({hasText:"选区笔记已保存"})).toBeVisible();
+    await button("用当前草稿覆盖").click();await expect(dialog.getByText("已同步",{exact:true})).toBeVisible();
     assert.equal(marks[0].note,"旧划线草稿");assert.equal(marks[0].color,"blue");
     assert.equal(writes[2].path,"/annotations/replacement");
     request.wait=delayed.promise;
@@ -609,7 +607,7 @@ test("library restores consecutive pages, deep article focus, filter focus and q
     await expect(link("上一页")).toHaveAttribute("href",/sourceId=demo&status=reading$/);
     const star=page.getByRole("button",{name:/收藏 List item 27$/});
     await star.press("Enter");await expect(star).toHaveAttribute("aria-pressed","true");await expect(star).toBeFocused();
-    await expect(page.getByRole("status",{name:"操作提示"})).toHaveText("已收藏文章");
+    await expect(page.getByRole("status",{name:"操作提示"})).toBeEmpty();
     fail=true;await star.press("Enter");await expect(page.getByRole("alert")).toBeInViewport();await expect(star).toBeFocused();
     await link("移除来源：Reading").press("Enter");await expect(link("移除阅读状态：在读")).toBeFocused();
     await link("移除阅读状态：在读").press("Enter");await expect(page.getByRole("searchbox",{name:"关键词"})).toBeFocused();
@@ -788,7 +786,7 @@ for(const engine of [chromium,webkit])test(`private reading navigation resumes s
     await first.getByRole('button',{name:'编辑笔记',exact:true}).click();await first.getByRole('textbox',{name:'整篇笔记',exact:true}).fill('Display changes keep this unsaved draft');await first.getByRole('button',{name:'关闭',exact:true}).click();await first.getByText('阅读设置',{exact:true}).click();await first.getByRole('slider',{name:'正文字号',exact:true}).fill('20');await first.getByRole('group',{name:'正文行距',exact:true}).getByRole('radio',{name:'宽松',exact:true}).check();
     await expect.poll(()=>second.locator('#reader-body .prose').evaluate(el=>parseFloat(getComputedStyle(el).fontSize))).toBe(20);
     const offset=()=>second.evaluate(anchor=>{const root=document.getElementById('reader-body')!,heading=document.getElementById(anchor!)!,next=heading.parentElement!.querySelector('#sec-3')!;const line=scrollY+parseFloat(getComputedStyle(root).scrollMarginTop),start=heading.getBoundingClientRect().top+scrollY,end=next.getBoundingClientRect().top+scrollY;return (line-start)/(end-start);},beforeDisplay.anchor);
-    assert.equal(beforeDisplay.anchor,'sec-2');await expect.poll(offset).toBeGreaterThan(beforeDisplay.offset-0.005);await expect.poll(offset).toBeLessThan(beforeDisplay.offset+0.005);await second.waitForTimeout(1100);assert.equal(puts,displayVersion,'appearance-only reflow never writes reading position');assert.equal(position!.version,beforeDisplay.version);await first.getByRole('button',{name:'打开整篇笔记（保存失败）',exact:true}).click();await expect(first.getByRole('textbox',{name:'整篇笔记',exact:true})).toHaveValue('Display changes keep this unsaved draft');
+    assert.equal(beforeDisplay.anchor,'sec-2');await expect.poll(offset).toBeGreaterThan(beforeDisplay.offset-0.005);await expect.poll(offset).toBeLessThan(beforeDisplay.offset+0.005);await second.waitForTimeout(1100);assert.equal(puts,displayVersion,'appearance-only reflow never writes reading position');assert.equal(position!.version,beforeDisplay.version);await first.getByRole('button',{name:'打开整篇笔记（保存结果未确认）',exact:true}).click();await expect(first.getByRole('textbox',{name:'整篇笔记',exact:true})).toHaveValue('Display changes keep this unsaved draft');
     const history=await context.newPage();await visit(history,web.origin+'/admin/reader/snapshots/resume-snapshot');await expect.poll(()=>history.locator('#reader-body .prose').evaluate(el=>parseFloat(getComputedStyle(el).fontSize))).toBe(20);assert.equal(puts,displayVersion);
     await history.getByText('阅读设置',{exact:true}).click();await history.getByRole('group',{name:'正文宽度',exact:true}).getByRole('radio',{name:'窄',exact:true}).check();
     for(const path of ['/admin/reader/articles/resume-ui','/admin/reader/snapshots/resume-snapshot'])for(const width of [800,900,1440]){await history.setViewportSize({width,height:850});await visit(history,web.origin+path);const measure=await history.locator('#reader-body .prose').evaluate(el=>el.getBoundingClientRect().width);assert(measure<=641,`${path} at ${width}: narrow body ${measure} exceeds its reading measure`);assert(await history.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));}
@@ -916,7 +914,7 @@ async function articleNoteFixture() {
   return {page,win,button,field,open,note,writes,request,session,async stop(){await browser.close();await web.stop();}};
 }
 
-test("desktop toasts replace related results, prioritize errors and leave the keyboard on the action",async()=>{
+test("desktop controls show their own success without displacing a note error or stealing focus",async()=>{
   const fixture=await articleNoteFixture();
   const {page,open,field,button,request,win}=fixture;
   try{
@@ -928,27 +926,31 @@ test("desktop toasts replace related results, prioritize errors and leave the ke
     await field.fill("未提交的文字");await field.press("Control+s");
     await expect(feedback).toHaveText("笔记保存结果未确认，草稿已保留");
     const star=page.getByRole("button",{name:"收藏文章",exact:true});
+    const gate=Promise.withResolvers<void>();
+    await page.route("**/auto-note/state",async route=>{await gate.promise;await route.continue();});
     await star.press("Enter");
-    await expect(feedback).toContainText("已收藏文章");
+    await expect(star).toHaveAttribute("aria-busy","true");await expect(star).toBeDisabled();
+    await expect(page.getByText("正在更新收藏…")).toBeVisible();gate.resolve();
+    await expect(page.getByRole("button",{name:"取消收藏",exact:true})).toHaveAttribute("aria-pressed","true");
     const unstar=page.getByRole("button",{name:"取消收藏",exact:true});
     await unstar.press("Enter");
-    await expect(feedback).toContainText("已取消收藏");
+    await expect(star).toHaveAttribute("aria-pressed","false");
     await expect(feedback).not.toContainText("已收藏文章");
     const status=page.getByRole("combobox",{name:"阅读状态"});
     await status.selectOption("read");
-    await expect(feedback).toContainText("已标记为已读");
+    await expect(status).toHaveValue("read");
     await expect(feedback).not.toContainText("已取消收藏");
     await expect(feedback).toContainText("保存结果未确认");
     await page.clock.runFor(6100);
     await expect(feedback).toBeEmpty();
-    await expect(win.getByRole("alert")).toContainText("保存失败");
+    await expect(win.getByRole("alert")).toContainText("保存结果未确认");
     await expect(field).toHaveValue("未提交的文字");
     request.fail=false;
     await button("重试").click();
-    await expect(feedback).toHaveText("笔记已保存");
+    await expect(win.getByText("已同步",{exact:true})).toBeVisible();await expect(feedback).toBeEmpty();
     await field.fill("继续写");await field.press("Control+s");
     await expect(button("立即保存")).toBeDisabled();
-    await expect(feedback).toHaveText("笔记已保存");
+    await expect(win.getByText("已同步",{exact:true})).toBeVisible();await expect(feedback).toBeEmpty();
     await expect(field).toBeFocused();
   }finally{await fixture.stop();}
 });
@@ -961,15 +963,14 @@ test("whole notes coalesce typing, save during continuous input and serialize sh
     await page.clock.install();
     await open();
     await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+2000)));
-    await field.fill("初稿");
+    await field.fill("初稿");await expect(win.getByText("未保存",{exact:true})).toBeVisible();
     await page.clock.runFor(900);
     await field.fill("第一段");
     await page.clock.runFor(999);
     assert.deepEqual(writes,[]);
     await page.clock.runFor(1);
     await expect.poll(()=>note.text).toBe("第一段");
-    await expect(win.locator(".note-window-status")).toHaveCount(0);
-    await expect(page.getByRole("status").filter({hasText:"笔记已自动保存"})).toBeVisible();
+    await expect(win.locator(".note-window-status")).toHaveText("已同步");
     await expect(field).toBeFocused();
     assert.equal(note.text,"第一段");
     const rechecked=page.waitForResponse(response=>response.url().endsWith("/api/admin/me"));
@@ -985,7 +986,7 @@ test("whole notes coalesce typing, save during continuous input and serialize sh
       await page.clock.runFor(750);
     }
     await expect.poll(()=>note.version).toBe(2);
-    await expect(win.locator(".note-window-status")).toHaveCount(0);
+    await expect(win.locator(".note-window-status")).toHaveText("已同步");
     assert.equal(note.text,"持续输入19");
     await expect(page.getByRole("status",{name:"操作提示"})).toBeEmpty();
     request.wait=delayed.promise;
@@ -1019,12 +1020,12 @@ test("whole notes coalesce typing, save during continuous input and serialize sh
     await expect.poll(()=>note.version).toBe(6);
     assert.equal(note.text,"输入完成19");
     // 等编辑器收到响应，再推进超过请求超时的模拟时间。
-    await expect(win.locator(".note-window-status")).toHaveCount(0);
+    await expect(win.locator(".note-window-status")).toHaveText("已同步");
     await expect(win.getByRole("alert")).toHaveCount(0);
     await page.clock.fastForward(60000);
     await field.fill("暂停一分钟后继续");await page.clock.runFor(1000);
     const feedback=page.getByRole("status",{name:"操作提示"});
-    await expect(feedback).toHaveText("笔记已自动保存");
+    await expect.poll(()=>note.version).toBe(7);await expect(win.getByText("已同步",{exact:true})).toBeVisible();
     await page.clock.runFor(2600);
     await expect(feedback).toBeEmpty();
     await field.press("Control+s");
@@ -1040,8 +1041,8 @@ test("whole notes recover a failed draft only in its session, compare stale cont
     request.fail=true;
     await field.fill("本机待恢复内容");
     await button("立即保存").click();
-    await expect(win.getByRole("alert")).toContainText("保存失败");
-    await expect(button("立即保存").locator("..")).toHaveAttribute("data-tip","保存失败");
+    await expect(win.getByRole("alert")).toContainText("保存结果未确认");
+    await expect(button("立即保存").locator("..")).toHaveAttribute("data-tip","保存结果未确认");
     await expect(page.getByRole("status",{name:"操作提示"})).toContainText("笔记保存结果未确认");
     await page.waitForTimeout(1100);
     assert.equal(writes.length,1);
@@ -1053,18 +1054,17 @@ test("whole notes recover a failed draft only in its session, compare stale cont
     await expect(win.getByText("本机待恢复内容",{exact:true})).toBeVisible();
     await page.waitForTimeout(1200);assert.equal(writes.length,1);
     await button("恢复草稿").click();await expect(field).toHaveValue("本机待恢复内容");
-    await expect(win.getByRole("alert")).toContainText("保存失败");
+    await expect(win.getByRole("alert")).toContainText("保存结果未确认");
     await field.fill("恢复后继续写");
     request.fail=false;
     await button("重试").click();
     await expect.poll(()=>note.text).toBe("恢复后继续写");
-    await expect(page.getByRole("status").filter({hasText:"笔记已保存"})).toBeVisible();
-    await expect(win.locator(".note-window-status")).toHaveCount(0);
+    await expect(win.locator(".note-window-status")).toHaveText("已同步");
     assert.equal(note.text,"恢复后继续写");
     await open();await expect(button("恢复草稿")).toHaveCount(0);
     request.fail=true;
     await field.fill("过期草稿");await field.press("Control+s");
-    await expect(win.getByRole("alert")).toContainText("保存失败");
+    await expect(win.getByRole("alert")).toContainText("保存结果未确认");
     note.text="另一个窗口新内容";note.version++;
     page.once("dialog",dialog=>dialog.accept());await open();
     request.fail=false;
@@ -1077,7 +1077,7 @@ test("whole notes recover a failed draft only in its session, compare stale cont
     await expect(field).toHaveValue("另一个窗口新内容");
     request.fail=true;
     await field.fill("仅限本次会话");await field.press("Control+s");
-    await expect(win.getByRole("alert")).toContainText("保存失败");
+    await expect(win.getByRole("alert")).toContainText("保存结果未确认");
     session.csrf="fixture-new-session";
     page.once("dialog",dialog=>dialog.accept());await open();
     await expect(button("恢复草稿")).toHaveCount(0);
@@ -1094,8 +1094,7 @@ test("whole notes preserve manual saving without storage and reject late updates
     await field.fill("无本机存储");
     await expect(win.getByRole("alert")).toContainText("无法在本机暂存");
     await button("立即保存").click();
-    await expect(page.getByRole("status").filter({hasText:"笔记已保存"})).toBeVisible();
-    await expect(win.locator(".note-window-status")).toHaveCount(0);
+    await expect(win.locator(".note-window-status")).toHaveText("已同步");
     request.wait=delayed.promise;
     await field.fill("迟到的私人内容");await button("立即保存").click();
     await expect.poll(()=>writes.length).toBe(2);
@@ -1148,8 +1147,7 @@ test("private notes keep a conflicting draft and disappear when the session ends
     await expect(firstWin.getByLabel("整篇笔记")).toHaveValue("server note");
     await firstWin.getByLabel("整篇笔记").fill("first saved");
     await firstWin.getByRole("button",{name:"立即保存",exact:true}).click();
-    await expect(first.getByRole("status").filter({hasText:"笔记已保存"})).toBeVisible();
-    await expect(firstWin.locator(".note-window-status")).toHaveCount(0);
+    await expect(firstWin.locator(".note-window-status")).toHaveText("已同步");
     await second.getByRole("button",{name:"编辑笔记",exact:true}).click();
     const secondWin=second.getByRole("dialog",{name:"整篇笔记",exact:true});
     await secondWin.getByLabel("整篇笔记").fill("second unsaved draft");
@@ -1199,7 +1197,7 @@ test('private reading keeps body and notes together, protects drafts and restore
     const noteWin=page.getByRole('dialog',{name:'整篇笔记',exact:true});
     await noteWin.getByLabel('整篇笔记').fill('Unfinished draft');
     await expect(noteWin.getByRole('button',{name:'立即保存',exact:true})).toBeEnabled();
-    await expect(noteWin.locator('.note-window-status')).toHaveCount(0);
+    await expect(noteWin.locator('.note-window-status')).toHaveText("未保存");
     await page.getByRole('link',{name:'私人书库',exact:true}).first().click();
     await expect(page).toHaveURL(web.origin+'/admin/reader');
     assert.equal(note.text,'Unfinished draft');
@@ -1976,8 +1974,7 @@ test('article notes render safe GFM Markdown, keep editing after a save and fini
     await expect(editor).toHaveValue(note.text);
     await editor.fill('# 更新标题\n\n新段落');
     await win.getByRole('button',{name:'立即保存',exact:true}).click();
-    await expect(page.getByRole('status').filter({hasText:'笔记已保存'})).toBeVisible();
-    await expect(win.locator('.note-window-status')).toHaveCount(0);
+    await expect(win.locator('.note-window-status')).toHaveText("已同步");
     await expect(editor).toHaveValue('# 更新标题\n\n新段落');
     await win.getByRole('button',{name:'阅读',exact:true}).click();
     await expect(editor).toHaveCount(0);
@@ -2054,7 +2051,7 @@ test('floating note window can move, resize, maximize, minimize, persist geometr
     await editor.fill('Floating window unsaved draft');
     await win.getByRole('button',{name:'最小化',exact:true}).click();
     await expect(win).toHaveAttribute('data-mode','minimized');
-    await expect(win.getByText('保存失败',{exact:true})).toBeVisible();
+    await expect(win.getByText('保存结果未确认',{exact:true})).toBeVisible();
     await expect(editor).toHaveCount(0);
     await win.getByRole('button',{name:'还原',exact:true}).click();
     await expect(win).toHaveAttribute('data-mode','normal');
@@ -2063,7 +2060,7 @@ test('floating note window can move, resize, maximize, minimize, persist geometr
     await win.getByRole('button',{name:'关闭',exact:true}).click();
     await expect(win).toHaveCount(0);
     await expect(page.getByText('整篇笔记尚未保存，请打开笔记窗口处理。',{exact:true})).toBeVisible();
-    const reopen=page.getByRole('button',{name:'笔记（保存失败）',exact:true});
+    const reopen=page.getByRole('button',{name:'笔记（保存结果未确认）',exact:true});
     await expect(reopen).toBeFocused();
     // Select as soon as the editor reappears, before a deferred focus could clear the range.
     const paragraph=page.getByRole('region',{name:'文章正文'}).locator('p').first();
@@ -2342,7 +2339,7 @@ test("unified note workspace avoids floating tools across viewports, switches ta
     await passageWin.getByRole("button", { name: "粉色下划线", exact: true }).click();
     await field.press("Control+Enter");
     await expect(passageWin).toHaveCount(0);
-    await expect(page.getByRole("status").filter({ hasText: "选区笔记已自动保存" })).toBeVisible();
+    await expect(page.getByRole("status",{name:"操作提示"})).not.toContainText("已自动保存");
     await expect.poll(() => marks.size).toBe(1);
     const savedMark = [...marks.values()][0]!;
     assert.equal(savedMark.color, "pink");
@@ -2397,7 +2394,7 @@ test("unified note workspace avoids floating tools across viewports, switches ta
     const articleField = articleWinDlg.getByLabel("整篇笔记");
     await articleField.fill("总览开头：");
     await page.getByRole("tab", { name: /^划线与笔记/ }).click();
-    await expect(page.getByRole("status", { name: "操作提示" })).toContainText("笔记已自动保存");
+    await expect(page.getByRole("status",{name:"操作提示"})).not.toContainText("已自动保存");
     await expect(listWin.getByRole("button", { name: "全部", exact: true })).toBeEnabled();
     await expect(listWin.getByRole("button", { name: "有笔记", exact: true })).toBeEnabled();
     await expect(listWin.getByRole("button", { name: "仅划线", exact: true })).toBeDisabled();
@@ -2414,8 +2411,7 @@ test("unified note workspace avoids floating tools across viewports, switches ta
     await expect(articleField).toHaveValue(/总览开头：/);
     await expect(articleField).toHaveValue(/\[定位原文\]\(#passage-/);
     await articleWinDlg.getByRole("button", { name: "立即保存", exact: true }).click();
-    await expect(page.getByRole("status").filter({ hasText: "笔记已保存" })).toBeVisible();
-    await expect(articleWinDlg.locator(".note-window-status")).toHaveCount(0);
+    await expect(articleWinDlg.locator(".note-window-status")).toHaveText("已同步");
     await articleWinDlg.getByRole("button", { name: "阅读", exact: true }).click();
 
     // Scroll to bottom and click [定位原文] inside rendered NoteMarkdown -> scrolls back to highlight without opening a new tab.
@@ -2531,7 +2527,7 @@ test("passage editor preserves drafts on re-entry, serializes switches and color
     await expect.poll(() => writtenColors.length).toBe(2);
     assert.deepEqual(writtenColors, ["yellow", "pink"]);
     await expect.poll(() => [...marks.values()][0]?.color).toBe("pink");
-    await expect(win.locator(".note-window-status")).toHaveCount(0);
+    await expect(win.locator(".note-window-status")).toHaveText("已同步");
 
     // P1-2: Peek color change on active open passage routes through active editor without 409.
     const m1Id = [...marks.keys()][0]!;
@@ -2569,7 +2565,7 @@ test("passage editor preserves drafts on re-entry, serializes switches and color
     await win.getByRole("button", { name: "重新载入", exact: true }).click();
     await win.getByRole("button", { name: "用当前草稿覆盖", exact: true }).click();
     await expect.poll(() => marks.get(m1Id)?.note).toBe("切换前失败草稿");
-    await expect(win.locator(".note-window-status")).toHaveCount(0);
+    await expect(win.locator(".note-window-status")).toHaveText("已同步");
 
     const switchHold = Promise.withResolvers<void>();
     holdNextWrite = switchHold;
@@ -2618,7 +2614,7 @@ test("passage editor preserves drafts on re-entry, serializes switches and color
     await expect(field).toHaveValue("未提交新想法");
     await win.getByRole("button", { name: "立即保存", exact: true }).click();
     await expect.poll(() => marks.get(m1Id)?.note).toBe("未提交新想法");
-    await expect(win.locator(".note-window-status")).toHaveCount(0);
+    await expect(win.locator(".note-window-status")).toHaveText("已同步");
     await win.getByRole("button", { name: "关闭", exact: true }).click();
 
     // P1-3c: Peek delete fails + compare fails -> 重新载入 opens NoteWindow visibly.
@@ -2647,7 +2643,7 @@ test("passage editor preserves drafts on re-entry, serializes switches and color
     // P0: Reverting B->A after an unconfirmed write enters conflict review instead of silently adopting server B.
     await win.getByRole("button", { name: "立即保存", exact: true }).click();
     await expect.poll(() => marks.get(m1Id)?.note).toBe("取消二次删除应保留");
-    await expect(win.locator(".note-window-status")).toHaveCount(0);
+    await expect(win.locator(".note-window-status")).toHaveText("已同步");
     failNextWriteStatus = 503;
     await field.fill("服务端已落库B");
     await win.getByRole("button", { name: "立即保存", exact: true }).click();
@@ -2659,7 +2655,7 @@ test("passage editor preserves drafts on re-entry, serializes switches and color
     await expect(field).toHaveValue("取消二次删除应保留");
     await win.getByRole("button", { name: "用当前草稿覆盖", exact: true }).click();
     await expect.poll(() => marks.get(m1Id)?.note).toBe("取消二次删除应保留");
-    await expect(win.locator(".note-window-status")).toHaveCount(0);
+    await expect(win.locator(".note-window-status")).toHaveText("已同步");
 
     // P1-2: Clicking toolbar color swatch on an open blank new passage creates the highlight immediately.
     await selectP(1, 3);

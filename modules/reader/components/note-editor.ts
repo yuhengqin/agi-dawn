@@ -16,8 +16,10 @@ export interface NoteView<T extends SavedNote> {
   localFailed: boolean;
 }
 
+export const unconfirmedNote = "保存结果未确认，草稿已保留。请先核对已保存的内容。";
+
 export function noteStatus(view: NoteView<SavedNote>) {
-  return view.comparing ? "载入中…" : view.problem === "failed" ? "保存失败" : view.problem ? "待核对" :
+  return view.comparing ? "载入中…" : view.problem === "failed" ? "保存结果未确认" : view.problem ? "待核对" :
     view.saving ? "保存中…" : view.dirty ? "未保存" : view.recovery ? "有草稿" : "已同步";
 }
 
@@ -57,7 +59,6 @@ export function createNoteEditor<T extends SavedNote>({
   let textSeq = 0, extraSeq = 0, textEditedLocally = false, extraEditedLocally = false;
   const label = kind === "article" ? "笔记" : "选区笔记";
   const key = kind + "-note";
-  let lastEdit: number | undefined, announceAuto = false;
   const drafts = storage?.drafts ?? [];
   const blank = () => kind === "passage" && !text.trim();
   const hasMetaDirty = () => !!extraDirty?.(saved);
@@ -107,9 +108,6 @@ export function createNoteEditor<T extends SavedNote>({
     deadline ??= window.setTimeout(flush, 15000);
   }
   function edit(value: string) {
-    const now = Date.now();
-    if (lastEdit === undefined || now - lastEdit >= 60_000) announceAuto = true;
-    lastEdit = now;
     textSeq++;
     textEditedLocally = true;
     text = value;
@@ -136,8 +134,6 @@ export function createNoteEditor<T extends SavedNote>({
   function persist(mode: "auto" | "manual" | "clear") {
     const forceClear = mode === "clear";
     if (!forceClear && !needsWrite()) return;
-    const styleOnly = metaNeedsWrite() && !textNeedsWrite();
-    const newMark = !saved.id;
     const payloadText = forceClear ? "" : (blank() ? (saved.id ? saved.text : "") : text);
     const tSeq = textSeq, eSeq = extraSeq;
     saving = true;
@@ -149,16 +145,9 @@ export function createNoteEditor<T extends SavedNote>({
       if (extraSeq === eSeq) extraEditedLocally = false;
       // A stale acknowledgement must not claim the text still being typed has been saved.
       if (needsWrite()) return;
+      dismissToast(key);
       if (forceClear) toast("笔记已清除，划线已保留", "ok", {key});
-      else if (mode === "manual") {
-        onManualSave();
-        toast(label + "已保存", "ok", {key});
-      } else if (styleOnly) {
-        toast(newMark ? "划线已保存" : "划线样式已更新", "ok", {key: "highlight", duration: 2000});
-      } else if (announceAuto && document.visibilityState === "visible") {
-        announceAuto = false;
-        toast(label + "已自动保存", "ok", {key});
-      }
+      else if (mode === "manual") onManualSave();
     }).catch(error => {
       if (!active) return;
       problem = error instanceof OwnerRequestError && error.status === 409 ? "conflict" : "failed";
@@ -240,11 +229,7 @@ export function createNoteEditor<T extends SavedNote>({
   update();
   return {
     edit, touchExtra, flush, compare, saveNow, overwrite,
-    close() {
-      lastEdit = undefined;
-      announceAuto = false;
-      flush();
-    },
+    close: () => flush(),
     refresh() { update(); },
     pause(value: boolean) {
       paused = value;
