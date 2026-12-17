@@ -36,10 +36,10 @@ export default function DeleteArticle({articleId,unsaved,busy}:{articleId:string
     }
   }
   const records=preview?[
-    preview.hasNote&&"整篇笔记",preview.annotations>0&&preview.annotations+" 处划线",
+    preview.hasNote&&"1 份整篇笔记",preview.annotations>0&&preview.annotations+" 处划线",
     preview.selectionNotes>0&&preview.selectionNotes+" 条选区笔记",
-    preview.starred&&"收藏",preview.pins>0&&preview.pins+" 条专题摘录",
-  ].filter(Boolean).join("、"):"";
+    preview.pins>0&&preview.pins+" 条专题摘录",preview.starred&&"已收藏",
+  ].filter(Boolean).join(" · "):"";
   return <>
     <button type="button" aria-haspopup="dialog" disabled={busy}
       className="ml-auto inline-flex min-h-7 items-center rounded-control px-2 text-[13px] text-ink-3 hover:bg-bg-sunk hover:text-hot focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
@@ -50,16 +50,16 @@ export default function DeleteArticle({articleId,unsaved,busy}:{articleId:string
     <ReasonDialog open={open} onClose={()=>setOpen(false)} onSubmit={remove} busy={saving}
       title="将这篇文章移入回收站？" showReason={false} requireReason={false} danger
       className="max-h-[85dvh] overflow-y-auto [&_button[type=submit]]:text-accent-contrast"
-      confirmLabel="确认删除" confirmDisabled={!preview||unsaved||busy}
-      description={unsaved?"当前有未保存的修改。请先保存或放弃修改，再删除文章。":
-        "文章会立即从站内和私人书库中移除。7 天内可在后台「文章回收站」恢复，逾期将永久删除原文、译文和历史归档。"}>
-      {!unsaved&&(preview?<div aria-live="polite" className="space-y-3 text-sm leading-relaxed [overflow-wrap:anywhere]">
-        <div><p className="font-medium text-ink">{preview.title}</p><p className="text-ink-3">{preview.source}</p></div>
-        {records&&<div role="alert" className="rounded-control border border-amber/40 bg-amber/10 px-3 py-2 text-amber-ink">
-          <p className="font-semibold">这篇文章有私人记录</p>
-          <p>{records}。7 天后这些记录也会永久删除。{preview.pins>0&&"独立的专题笔记会保留。"}</p>
+      confirmLabel={records?"仍要删除":"移入回收站"} confirmDisabled={!preview||unsaved||busy}
+      description={unsaved?"当前有未保存的修改。请先保存或放弃修改，再删除文章。":<>
+        {records&&<div role="alert" className="my-3 rounded-control border border-amber/40 bg-amber/10 px-3 py-2 text-sm leading-relaxed text-amber-ink">
+          <p className="font-semibold">你在这篇文章中保存了私人记录</p>
+          <p>{records}</p>
         </div>}
-      </div>:error?<div className="text-sm">
+        <p>文章将从站内和私人书库移除，7 天内可在后台「文章回收站」恢复。</p>
+        <p>到期后，原文、译文、历史归档{records&&"及上述记录"}将永久删除。{preview&&preview.pins>0&&"独立的专题笔记会保留。"}</p>
+      </>}>
+      {!unsaved&&!preview&&(error?<div className="text-sm">
         <p role="alert" className="text-hot">{error}</p>
         <button type="button" className="mr-5 min-h-9 text-accent underline" onClick={()=>{setError("");setAttempt(value=>value+1);}}>重新核对</button>
         <a className="text-accent underline" href="/admin/reader/trash">查看回收站</a>

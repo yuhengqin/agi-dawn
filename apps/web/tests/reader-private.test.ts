@@ -20,7 +20,7 @@ test("only the owner can confirm article deletion, review a conflict and restore
     if(url.pathname===trash)return {items:trashed?[{id,title,source,deletedAt,expiresAt}]:[]};
     if(url.pathname===base+"/deletion"){
       previews++;
-      return {title,source,version:String(previews),hasNote:previews>1,starred:false,annotations:previews>1?2:0,selectionNotes:previews>1?1:0,pins:previews>1?1:0};
+      return {title,source,version:String(previews),hasNote:previews>2,starred:previews>1,annotations:previews>2?2:0,selectionNotes:previews>2?1:0,pins:previews>2?1:0};
     }
     if(url.pathname===base&&req.method==="GET")return {state:{starred:false,status:"to-read",version:0},note:{text:"",version:0}};
     if(url.pathname===base+"/note"&&req.method==="PUT"){res.statusCode=503;return {};}
@@ -48,12 +48,14 @@ test("only the owner can confirm article deletion, review a conflict and restore
     await expect(trigger).toHaveCount(0);assert.equal(previews,0);
     signedIn=true;await visit(page,url);
     const dialog=page.getByRole("dialog",{name:/移入回收站/});
-    const confirm=dialog.getByRole("button",{name:"确认删除"});
+    const move=dialog.getByRole("button",{name:"移入回收站",exact:true});
+    const confirm=dialog.getByRole("button",{name:"仍要删除",exact:true});
+    const warning=dialog.getByRole("alert");
     await page.getByRole("button",{name:"打开整篇笔记",exact:true}).click();
     const draft=page.getByRole("textbox",{name:"整篇笔记"});
     await draft.fill("未保存的笔记");
     await page.getByRole("dialog",{name:"整篇笔记"}).getByRole("button",{name:"关闭",exact:true}).click();
-    await trigger.click();await expect(dialog).toContainText("未保存");await expect(confirm).toBeDisabled();
+    await trigger.click();await expect(dialog).toContainText("未保存");await expect(move).toBeDisabled();
     await page.keyboard.press("Escape");assert.equal(previews,0);
     await page.getByRole("button",{name:/打开整篇笔记/}).click();
     await expect(draft).toHaveValue("未保存的笔记");await draft.fill("");
@@ -61,15 +63,21 @@ test("only the owner can confirm article deletion, review a conflict and restore
     await expect(page.getByRole("button",{name:"查看差异"})).toHaveCount(0);
     await page.getByRole("dialog",{name:"整篇笔记"}).getByRole("button",{name:"关闭",exact:true}).click();
     await trigger.focus();await page.keyboard.press("Enter");
-    await expect(dialog).toContainText("7 天");await expect(confirm).toBeEnabled();
+    await expect(dialog).toContainText("7 天");await expect(move).toBeEnabled();
+    await expect(dialog).not.toContainText(title);await expect(dialog).not.toContainText(source);
+    await expect(warning).toHaveCount(0);
     await expect(dialog.getByRole("button",{name:"取消"})).toBeFocused();
-    await page.keyboard.press("Shift+Tab");await expect(confirm).toBeFocused();
+    await page.keyboard.press("Shift+Tab");await expect(move).toBeFocused();
     await page.keyboard.press("Escape");await expect(trigger).toBeFocused();assert.equal(attempts,0);
-    await trigger.click();await expect(dialog).toContainText("整篇笔记");await confirm.click();
-    await expect(dialog.getByRole("alert")).toContainText("重新核对");await expect(confirm).toBeDisabled();
+    await trigger.click();await expect(warning).toContainText("已收藏");
+    await expect(dialog.getByRole("button",{name:"取消"})).toBeFocused();
+    await confirm.click();
+    await expect(warning).toContainText("重新核对");await expect(move).toBeDisabled();
     await dialog.getByRole("button",{name:"重新核对"}).click();
-    await expect(dialog).toContainText("2 处划线");await expect(dialog).toContainText("1 条选区笔记");
-    await expect(dialog).toContainText("1 条专题摘录");
+    await expect(warning).toContainText("整篇笔记");await expect(warning).toContainText("2 处划线");
+    await expect(warning).toContainText("1 条选区笔记");await expect(warning).toContainText("1 条专题摘录");
+    await expect(dialog).toContainText("独立的专题笔记会保留");
+    await expect(dialog).not.toContainText(title);await expect(dialog).not.toContainText(source);
     await confirm.click();
     await expect(page).toHaveURL(web.origin+"/admin/reader/trash");
     await expect(page.getByRole("heading",{name:"文章回收站"})).toBeVisible();
