@@ -2,6 +2,7 @@ import { readRaw, writeRaw } from "@agidawn/web/lib/local-state";
 import { annotationColors, annotationNoteLimit, annotationQuoteLimit, type AnnotationColor, type Passage, type ReaderNote } from "../contracts.ts";
 
 const prefix = "agidawn-note-draft-v1-";
+export const articleNoteLimit = 20000;
 const encode = (text: string) => new TextEncoder().encode(text);
 const digest = (text: string) => crypto.subtle.digest("SHA-256", encode(text));
 const binary = (bytes: Uint8Array) => Array.from(bytes, byte => String.fromCharCode(byte)).join("");
@@ -58,7 +59,7 @@ export async function openNoteDrafts(articleId: string, csrf: string, saved: Rea
         // nested selection envelope because it has no top-level text or version.
         const value = JSON.parse(new TextDecoder().decode(decoded));
         const { text, version, id, target } = value.passage ?? value;
-        if (typeof text !== "string" || text.length > 20000 || (version !== null && (!Number.isSafeInteger(version) || version < 0))) continue;
+        if (typeof text !== "string" || text.length > articleNoteLimit || (version !== null && (!Number.isSafeInteger(version) || version < 0))) continue;
         const current = () => readRaw(name) === raw;
         const remove = () => !current() || writeRaw(name, null);
         if (value.passage) {
@@ -77,10 +78,13 @@ export async function openNoteDrafts(articleId: string, csrf: string, saved: Rea
       let revision = 0;
       return {
         drafts,
-        async save(text: string, version: number | null, id?: string) {
+        async save(text: string, version: number | null, id?: string, color?: AnnotationColor) {
+          const limit = target ? annotationNoteLimit : articleNoteLimit;
+          if (text.length > limit) return false;
           const started = ++revision;
           try {
-            const value = target ? {passage: {target, id, text, version}} : {text, version};
+            const nextTarget = target && color ? {...target, color} : target;
+            const value = nextTarget ? {passage: {target: nextTarget, id, text, version}} : {text, version};
             const iv = crypto.getRandomValues(new Uint8Array(12));
             const data = await crypto.subtle.encrypt(
               {name: "AES-GCM", iv, additionalData: encode(slot)}, key, encode(JSON.stringify(value)),

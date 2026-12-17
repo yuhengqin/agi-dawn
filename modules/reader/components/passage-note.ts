@@ -1,7 +1,7 @@
 import { ownerRequest } from "../client.ts";
 import type { AnnotationColor, PassageAnnotation } from "../contracts.ts";
 import type { NoteSession } from "./article-note.ts";
-import { samePassage, type PassageTarget } from "./note-drafts.ts";
+import { samePassage, type PassageDraft, type PassageTarget } from "./note-drafts.ts";
 import { createNoteEditor, writeOptions, type NoteView } from "./note-editor.ts";
 
 export const colors: Record<AnnotationColor, string> = {
@@ -27,13 +27,12 @@ export async function writeMark(
 const savedNote = (mark?: PassageAnnotation) => ({
   mark, id: mark?.id, version: mark?.version ?? 0, text: mark?.note ?? "",
 });
-export type PassageNoteView = NoteView<ReturnType<typeof savedNote>> & { color: AnnotationColor };
+export type PassageNoteView = NoteView<ReturnType<typeof savedNote>> & { color: AnnotationColor; colorDirty: boolean };
 
 export interface Selection {
   target: PassageTarget;
   mark?: PassageAnnotation;
-  fromList?: boolean;
-  deleting?: boolean;
+  startDeleting?: boolean;
 }
 export function createPassageNote(
   base: string, session: NoteSession, {target, mark}: Selection,
@@ -41,44 +40,49 @@ export function createPassageNote(
   render: (view: PassageNoteView) => void,
 ) {
   let activeColor: AnnotationColor = mark?.color ?? target.color;
+  let createHighlight = false;
   let latest: PassageNoteView | null = null;
+  const isColorDirty = (current: { mark?: PassageAnnotation }) => current.mark
+    ? activeColor !== current.mark.color
+    : (createHighlight || activeColor !== target.color);
   const editor = createNoteEditor({
     kind: "passage", initial: savedNote(mark), storage: session.storage?.passage(target),
+    extraDirty: isColorDirty,
+    resetExtra: current => { createHighlight = false; activeColor = current.mark?.color ?? target.color; },
+    draftColor: () => activeColor,
+    applyDraft: (draft, current) => {
+      const color = (draft as PassageDraft).target?.color;
+      if (color && (!current.mark || (draft.id === current.id && draft.version === current.version))) {
+        activeColor = color;
+      }
+    },
+    draftMatchesSaved: (draft, current) => draft.text === current.text
+      && (!current.mark || (draft as PassageDraft).target.color === current.mark.color),
     render(view) {
-      latest = {...view, color: activeColor};
+      latest = {...view, color: activeColor, colorDirty: isColorDirty(view.saved)};
       render(latest);
     },
     async write(previous, text) {
       const next = await writeMark(base, session.csrf, {...(previous.mark ?? target), color: activeColor}, previous.mark, text);
+      createHighlight = false;
       if (!session.signal.aborted) saved(next);
       return savedNote(next);
     },
     async read() {
       const items = await reload();
       const match = items.find(item => samePassage(item, target));
-      if (match && (!latest?.dirty || activeColor === latest.saved.mark?.color)) activeColor = match.color;
       return savedNote(match);
     },
   });
   session.signal.addEventListener("abort", editor.dispose);
   return {
     ...editor,
-    changeColor(chosen: AnnotationColor) {
-      if (activeColor === chosen) return;
+    changeColor(chosen: AnnotationColor, createIfUnmarked = false) {
+      if (activeColor === chosen && !(createIfUnmarked && !latest?.saved.mark)) return;
       activeColor = chosen;
-      editor.refresh();
-      const currentMark = latest?.saved.mark;
-      if (!currentMark) return;
-      if (latest?.dirty && latest.text.trim()) {
-        editor.flush();
-      } else {
-        editor.syncMeta(async previous => {
-          if (!previous.mark) return previous;
-          const next = await writeMark(base, session.csrf, {...previous.mark, color: activeColor}, previous.mark, previous.text);
-          if (!session.signal.aborted) saved(next);
-          return savedNote(next);
-        });
-      }
+      if (createIfUnmarked && !latest?.saved.mark) createHighlight = true;
+      editor.touchExtra();
+      if ((latest?.saved.mark || createHighlight) && !latest?.problem) editor.flush();
     },
     dispose() {
       session.signal.removeEventListener("abort", editor.dispose);

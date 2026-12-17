@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {chromium,webkit,expect} from "./browser.ts";
-import {fakeApi,feedItem,itemDetail,readerPage,startWebServer,visit,type WebServer} from "./web-server.ts";
+import {fakeApi,feedItem,FIXTURE_AT,itemDetail,readerPage,startWebServer,visit,type WebServer} from "./web-server.ts";
+import {passageBodyKey} from "@agidawn/contracts/passage-key";
 import type {DataRouter} from "react-router";
 import type {SavedReaderView,ReaderPosition,PassageAnnotation} from "../../../modules/reader/contracts.ts";
 
@@ -2287,6 +2288,404 @@ test("unified note workspace avoids floating tools across viewports, switches ta
     await expect(share).toBeVisible();
   } finally {
     await browser.close();
+    await web?.stop();
+  }
+});
+
+test("passage editor preserves drafts on re-entry, serializes switches and color races, guards overwrite/delete, and restores list focus", async () => {
+  const browser = await chromium.launch();
+  let web: WebServer | undefined;
+  const id = "passage-safety", base = "/api/admin/reader/articles/" + id;
+  const bodyHtml = "<p>第一段可划线测试文字。这里还有后续。</p><p>第二段可划线测试文字。用于切换检验。</p>";
+  const marks = new Map<string, PassageAnnotation>();
+  let holdNextWrite: PromiseWithResolvers<void> | null = null;
+  let failNextWriteStatus = 0;
+  let failNextGetAnnotations = false;
+  let startedWrites = 0;
+  const writtenColors: string[] = [];
+  const writtenNotes: string[] = [];
+  try {
+    web = await startWebServer(fakeApi(async (url, res, req) => {
+      if (url.pathname === "/api/site/items/" + id) return itemDetail({ id, title: "选区并发保护", bodyHtml });
+      if (url.pathname === "/api/auth/session") return { authenticated: !!req.headers.cookie };
+      if (!url.pathname.startsWith("/api/admin/")) return;
+      if (!req.headers.cookie?.includes("testowner=1")) { res.statusCode = 401; return {}; }
+      if (url.pathname === "/api/admin/me") return { name: "Owner", csrf: "safety-csrf" };
+      if (url.pathname === base && req.method === "GET") return { state: { articleId: id, starred: false, status: "reading", version: 1, updatedAt: null }, note: { articleId: id, text: "", version: 0, updatedAt: null } };
+      if (url.pathname.startsWith(base + "/annotations")) {
+        if (req.method === "GET") {
+          if (failNextGetAnnotations) { failNextGetAnnotations = false; res.statusCode = 503; return {}; }
+          return { items: [...marks.values()] };
+        }
+        let raw = ""; for await (const chunk of req) raw += chunk;
+        const data = JSON.parse(raw);
+        startedWrites++;
+        if (holdNextWrite) { const p = holdNextWrite.promise; holdNextWrite = null; await p; }
+        if (failNextWriteStatus) { res.statusCode = failNextWriteStatus; failNextWriteStatus = 0; return {}; }
+        if (req.method === "POST") {
+          writtenColors.push(data.color); writtenNotes.push(data.note);
+          const created: PassageAnnotation = { ...data, id: "s-" + (marks.size + 1), version: 1 };
+          marks.set(created.id, created);
+          return created;
+        }
+        const markId = url.pathname.split("/").pop()!;
+        const prev = marks.get(markId);
+        if (!prev || prev.version !== data.expectedVersion) { res.statusCode = 409; return {}; }
+        if (req.method === "PATCH") {
+          writtenColors.push(data.color); writtenNotes.push(data.note);
+          const next = { ...prev, color: data.color, note: data.note, version: prev.version + 1 };
+          marks.set(markId, next);
+          return next;
+        }
+        if (req.method === "DELETE") { marks.delete(markId); return { deleted: true }; }
+      }
+    }));
+
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await context.addCookies([{ name: "testowner", value: "1", url: web.origin }]);
+    const page = await context.newPage();
+    await visit(page, web.origin + "/items/" + id);
+
+    const body = page.getByRole("region", { name: "文章正文" });
+    const toolbar = page.getByRole("group", { name: "选中文字操作" });
+    const selectP = async (idx: number, endOffset: number) => {
+      await body.locator("p").nth(idx).evaluate((el, end) => {
+        const r = new Range(); r.setStart(el.firstChild!, 0); r.setEnd(el.firstChild!, end);
+        const s = getSelection()!; s.removeAllRanges(); s.addRange(r);
+      }, endOffset);
+      await expect(toolbar).toBeVisible();
+    };
+
+    // P0-1: Re-opening same passage while dirty preserves draft.
+    await selectP(0, 8);
+    await toolbar.getByRole("button", { name: "笔记", exact: true }).click();
+    const win = page.getByRole("dialog", { name: "选区笔记", exact: true });
+    const field = win.getByLabel("笔记内容");
+    await field.fill("未保存草稿A");
+    await selectP(0, 8);
+    await toolbar.getByRole("button", { name: "笔记", exact: true }).click();
+    await expect(field).toHaveValue("未保存草稿A");
+
+    // P1-1: Color change during in-flight POST triggers follow-up PATCH and persists chosen color.
+    const postHold = Promise.withResolvers<void>();
+    holdNextWrite = postHold;
+    const beforePost = startedWrites;
+    await field.press("Control+s");
+    await expect.poll(() => startedWrites).toBe(beforePost + 1);
+    await win.getByRole("button", { name: "粉色下划线", exact: true }).click();
+    await expect(win.locator(".note-window-status")).toHaveText("保存中…");
+    postHold.resolve();
+    await expect.poll(() => writtenColors.length).toBe(2);
+    assert.deepEqual(writtenColors, ["yellow", "pink"]);
+    await expect.poll(() => [...marks.values()][0]?.color).toBe("pink");
+    await expect(win.locator(".note-window-status")).toHaveText("已保存");
+
+    // P1-2: Peek color change on active open passage routes through active editor without 409.
+    const m1Id = [...marks.keys()][0]!;
+    await body.locator("p").first().click({ position: { x: 20, y: 12 } });
+    const peek = page.getByRole("dialog", { name: "选区笔记预览", exact: true });
+    await expect(peek).toBeVisible();
+    await peek.getByRole("button", { name: "蓝色下划线", exact: true }).click();
+    await expect.poll(() => marks.get(m1Id)?.color).toBe("blue");
+    await peek.getByRole("button", { name: "关闭预览", exact: true }).click();
+
+    // P0-5: During conflict review, regular 立即保存 and Ctrl+S are blocked; only 用当前草稿覆盖 saves.
+    const conflictNote = "服务端冲突版本";
+    marks.set(m1Id, { ...marks.get(m1Id)!, note: conflictNote, version: 9 });
+    await field.fill("本地新草稿");
+    await win.getByRole("button", { name: "立即保存", exact: true }).click();
+    await expect(win.getByRole("alert")).toContainText("另一窗口变更");
+    await win.getByRole("button", { name: "重新载入", exact: true }).click();
+    await expect(win.getByText(conflictNote, { exact: true })).toBeVisible();
+    const saveBtn = win.getByRole("button", { name: "立即保存", exact: true });
+    await expect(saveBtn).toBeDisabled();
+    const countBeforeCtrlS = writtenNotes.length;
+    await field.press("Control+s");
+    await page.waitForTimeout(200);
+    assert.equal(writtenNotes.length, countBeforeCtrlS);
+    await win.getByRole("button", { name: "用当前草稿覆盖", exact: true }).click();
+    await expect.poll(() => marks.get(m1Id)?.note).toBe("本地新草稿");
+
+    // P0-2: Switching passage while save fails stays on current passage, then switches once save succeeds.
+    await field.fill("切换前失败草稿");
+    failNextWriteStatus = 503;
+    await selectP(1, 8);
+    await toolbar.getByRole("button", { name: "笔记", exact: true }).click();
+    await expect(win.getByRole("alert")).toContainText("保存结果未确认");
+    await expect(field).toHaveValue("切换前失败草稿");
+    await win.getByRole("button", { name: "重新载入", exact: true }).click();
+    await win.getByRole("button", { name: "用当前草稿覆盖", exact: true }).click();
+    await expect(win.locator(".note-window-status")).toHaveText("已保存");
+
+    const switchHold = Promise.withResolvers<void>();
+    holdNextWrite = switchHold;
+    await field.fill("切换前已排入保存");
+    await selectP(1, 8);
+    await toolbar.getByRole("button", { name: "笔记", exact: true }).click();
+    // Still shows p1 until its save settles.
+    await expect(win).toContainText("第一段可划线测试");
+    switchHold.resolve();
+    await expect(win).toContainText("第二段可划线测试");
+    await expect(field).toHaveValue("");
+
+    // P1-4: Delayed close after switching tab to 整篇笔记 must NOT close 整篇笔记.
+    await field.fill("第二段笔记");
+    await field.press("Control+s");
+    await expect.poll(() => marks.size).toBe(2);
+    const tabHold = Promise.withResolvers<void>();
+    holdNextWrite = tabHold;
+    await field.fill("第二段改写");
+    await win.getByRole("button", { name: "完成", exact: true }).click();
+    await page.getByRole("tab", { name: "整篇笔记", exact: true }).click();
+    const articleWin = page.getByRole("dialog", { name: "整篇笔记", exact: true });
+    await expect(articleWin).toBeVisible();
+    tabHold.resolve();
+    await page.waitForTimeout(200);
+    await expect(articleWin).toBeVisible();
+
+    // P2-3: Switching back to Passages resumes p2; returning to list & editing p1 then backing out restores list focus.
+    await page.getByRole("tab", { name: /划线与笔记/ }).click();
+    await expect(win).toContainText("第二段可划线测试");
+    await win.getByRole("button", { name: "返回划线列表", exact: true }).click();
+    await page.locator(`[data-passage-edit="${m1Id}"]`).click();
+    await win.getByRole("button", { name: "返回划线列表", exact: true }).click();
+    await expect(page.locator(`[data-passage-edit="${m1Id}"]`)).toBeFocused();
+
+    // P1-3a/b/c: Clear note confirms if unsaved edit exists; Peek delete failure reopen NoteWindow.
+    await page.locator(`[data-passage-edit="${m1Id}"]`).click();
+    await field.fill("未提交新想法");
+    await win.getByRole("button", { name: "更多操作", exact: true }).click();
+    page.once("dialog", d => d.dismiss());
+    await page.getByRole("menuitem", { name: "仅删除笔记（保留划线）", exact: true }).click();
+    await expect(field).toHaveValue("未提交新想法");
+    await win.getByRole("button", { name: "立即保存", exact: true }).click();
+    await expect(win.locator(".note-window-status")).toHaveText("已保存");
+    await win.getByRole("button", { name: "关闭", exact: true }).click();
+
+    // P1-3c: Peek delete fails + compare fails -> 重新载入 opens NoteWindow visibly.
+    await body.locator("p").first().click({ position: { x: 20, y: 12 } });
+    await expect(peek).toBeVisible();
+    await peek.getByRole("button", { name: "删除", exact: true }).click();
+    const delDlg = page.getByRole("dialog", { name: "删除划线和笔记", exact: true });
+    failNextWriteStatus = 503;
+    failNextGetAnnotations = true;
+    await delDlg.getByRole("button", { name: "确认删除", exact: true }).click();
+    await expect(delDlg.getByRole("alert")).toBeVisible();
+    await delDlg.getByRole("button", { name: "重新载入", exact: true }).click();
+    await expect(win).toBeVisible();
+    await expect(win.getByRole("alert")).toContainText("暂时无法载入");
+
+    // P0: After failed Peek delete reloads into editor, cancelling a 2nd delete keeps editor & unsaved edits open.
+    await win.getByRole("button", { name: "重新载入", exact: true }).click();
+    await expect(win.getByRole("alert")).toHaveCount(0);
+    await field.fill("取消二次删除应保留");
+    await win.getByRole("button", { name: "更多操作", exact: true }).click();
+    await page.getByRole("menuitem", { name: "删除划线和笔记", exact: true }).click();
+    await page.getByRole("dialog", { name: "删除划线和笔记", exact: true }).getByRole("button", { name: "取消", exact: true }).click();
+    await expect(win).toBeVisible();
+    await expect(field).toHaveValue("取消二次删除应保留");
+
+    // P0: Reverting B->A after an unconfirmed write enters conflict review instead of silently adopting server B.
+    await win.getByRole("button", { name: "立即保存", exact: true }).click();
+    await expect(win.locator(".note-window-status")).toHaveText("已保存");
+    failNextWriteStatus = 503;
+    await field.fill("服务端已落库B");
+    await win.getByRole("button", { name: "立即保存", exact: true }).click();
+    await expect(win.getByRole("alert")).toContainText("保存结果未确认");
+    marks.set(m1Id, { ...marks.get(m1Id)!, note: "服务端已落库B", version: marks.get(m1Id)!.version + 1 });
+    await field.fill("取消二次删除应保留");
+    await win.getByRole("button", { name: "重新载入", exact: true }).click();
+    await expect(win.getByText("服务端已落库B", { exact: true })).toBeVisible();
+    await expect(field).toHaveValue("取消二次删除应保留");
+    await win.getByRole("button", { name: "用当前草稿覆盖", exact: true }).click();
+    await expect(win.locator(".note-window-status")).toHaveText("已保存");
+
+    // P1-2: Clicking toolbar color swatch on an open blank new passage creates the highlight immediately.
+    await selectP(1, 3);
+    await body.locator("p").nth(1).evaluate(el => {
+      const r = new Range(); r.setStart(el.firstChild!, 10); r.setEnd(el.firstChild!, 14);
+      const s = getSelection()!; s.removeAllRanges(); s.addRange(r);
+    });
+    await expect(toolbar).toBeVisible();
+    await toolbar.getByRole("button", { name: "笔记", exact: true }).click();
+    await expect(field).toHaveValue("");
+    await body.locator("p").nth(1).evaluate(el => {
+      const r = new Range(); r.setStart(el.firstChild!, 10); r.setEnd(el.firstChild!, 14);
+      const s = getSelection()!; s.removeAllRanges(); s.addRange(r);
+    });
+    await expect(toolbar).toBeVisible();
+    const beforeToolbarColor = marks.size;
+    await toolbar.getByRole("button", { name: "粉色下划线", exact: true }).click();
+    await expect.poll(() => marks.size).toBe(beforeToolbarColor + 1);
+  } finally {
+    holdNextWrite?.resolve();
+    await browser.close();
+    await web?.stop();
+  }
+});
+
+test("workspace covers search isolation, tooltip/focus Escape, resize clamping, quote bounds/fences, conflict overflow at 519px, and snapshot flex pane", async () => {
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+  let web: WebServer | undefined;
+  const id = "ui-edge-cases", base = "/api/admin/reader/articles/" + id;
+  const quoteText = "[ref]: https://example.org\n含有```ts未闭合代码围栏的摘录文字，以及足够长的文本用于在矮屏窗口内验证折叠展开与冲突对照时输入框不会被裁剪。".repeat(2);
+  const bodyHtml = `<p>${quoteText}</p>` + "<p>普通对照段落内容。</p>".repeat(12);
+  const articleBody = { html: bodyHtml, parallel: [{ block: 0, original: "Original paragraph." }], outline: [], language: "translation" as const, contentLanguage: "zh" as const, complete: true, readingMinutes: 2 };
+  const bKey = passageBodyKey(articleBody)!;
+  const initialMark: PassageAnnotation = {
+    id: "m-edge", bodyKey: bKey, start: 0, end: quoteText.length, quote: quoteText,
+    color: "yellow", note: "仅私密预览可见词", version: 1,
+  };
+  let articleNote = { articleId: id, text: "", version: 0, updatedAt: null as string | null };
+  let failAnnotationSave = false;
+  try {
+    web = await startWebServer(fakeApi(async (url, res, req) => {
+      if (url.pathname === "/api/site/items/" + id) return itemDetail({ id, title: "边缘场景检验", body: articleBody });
+      if (url.pathname === "/api/auth/session") return { authenticated: !!req.headers.cookie };
+      if (!url.pathname.startsWith("/api/admin/")) return;
+      if (!req.headers.cookie?.includes("testowner=1")) { res.statusCode = 401; return {}; }
+      if (url.pathname === "/api/admin/me") return { name: "Owner", csrf: "edge-csrf" };
+      if (url.pathname === "/api/admin/reader/snapshots/snap-edge" && req.method === "GET") {
+        return {
+          id: "snap-edge", articleId: id, title: "边缘快照", sourceName: "Fixture", author: "Author",
+          originalUrl: "https://example.org/article", publishedAt: null, discoveredAt: FIXTURE_AT,
+          bodyRevision: 1, createdAt: FIXTURE_AT, status: "complete", quality: "ready",
+          issues: [], resources: [], contentLanguage: "zh", bodyHtml, outline: [],
+        };
+      }
+      if (url.pathname === base && req.method === "GET") return { state: { articleId: id, starred: false, status: "reading", version: 1, updatedAt: null }, note: articleNote };
+      if (url.pathname === base + "/note" && req.method === "PUT") {
+        let raw = ""; for await (const chunk of req) raw += chunk;
+        const b = JSON.parse(raw);
+        articleNote = { articleId: id, text: b.text, version: articleNote.version + 1, updatedAt: FIXTURE_AT };
+        return articleNote;
+      }
+      if (url.pathname === base + "/annotations" && req.method === "GET") return { items: [initialMark] };
+      if (url.pathname.startsWith(base + "/annotations/") && req.method === "PATCH") {
+        if (failAnnotationSave) { res.statusCode = 409; return {}; }
+      }
+    }));
+    browser = await chromium.launch();
+
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await context.addCookies([{ name: "testowner", value: "1", url: web.origin }]);
+    const page = await context.newPage();
+
+    // P1-7: Article search ignores margin preview text.
+    await visit(page, web.origin + "/items/" + id + "?q=" + encodeURIComponent("仅私密预览可见词"));
+    await expect(page.getByText("当前页面未找到关键词", { exact: true })).toBeVisible();
+
+    // P1-6: Permanent tooltip nodes do not block Escape from Focus Mode.
+    const focusBtn = page.getByRole("button", { name: "开启专注模式", exact: true });
+    await focusBtn.click();
+    await expect(page.getByRole("button", { name: "退出专注模式", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "开启专注模式", exact: true })).toBeVisible();
+
+    // P1-5: Hover margin marker shows tooltip, Escape dismisses; keyboard focus keeps tooltip across mouse leave.
+    const marker = page.getByRole("button", { name: /查看选区笔记/ });
+    const markerBox = (await marker.boundingBox())!;
+    await page.mouse.move(markerBox.x + markerBox.width / 2, markerBox.y + markerBox.height / 2);
+    const tooltip = page.getByRole("tooltip");
+    await expect(tooltip).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(tooltip).toHaveCount(0);
+    await page.mouse.move(0, 0);
+    await marker.focus();
+    await expect(tooltip).toBeVisible();
+    await page.mouse.move(markerBox.x + markerBox.width / 2, markerBox.y + markerBox.height / 2);
+    await page.mouse.move(0, 0);
+    await expect(tooltip).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(tooltip).toHaveCount(0);
+
+    // P1-12: Resize viewport 1440 -> 1024 and hard-right drag keep NoteWindow clear of .floating-tools.
+    const openBtn = page.getByRole("button", { name: /^笔记/ });
+    await openBtn.click();
+    await page.getByRole("tab", { name: "整篇笔记", exact: true }).click();
+    const articleWin = page.getByRole("dialog", { name: "整篇笔记", exact: true });
+    await expect(articleWin).toBeVisible();
+    await page.setViewportSize({ width: 1024, height: 680 });
+    const hb = (await articleWin.locator(".note-window-header").boundingBox())!;
+    await page.mouse.move(hb.x + 24, hb.y + hb.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(hb.x + 320, hb.y + hb.height / 2, { steps: 3 });
+    await page.mouse.up();
+    const winBox1024 = (await articleWin.boundingBox())!;
+    const toolsBox1024 = (await page.locator(".floating-tools").boundingBox())!;
+    assert.ok(winBox1024.x + winBox1024.width <= toolsBox1024.x, `Expected NoteWindow (${winBox1024.x + winBox1024.width}) left of floating-tools (${toolsBox1024.x})`);
+
+    // P0-3, P1-9b, P2-1, P2-2, P2-4, P2-6:
+    const articleField = articleWin.getByLabel("整篇笔记");
+    await articleField.fill("KEEP_SEL");
+    await articleField.evaluate(el => { (el as HTMLTextAreaElement).setSelectionRange(0, 8); });
+    // P2-4: Keyboard ArrowRight moves focus & switches tab.
+    const articleTab = page.getByRole("tab", { name: "整篇笔记", exact: true });
+    await articleTab.focus();
+    await page.keyboard.press("ArrowRight");
+    const passagesTab = page.getByRole("tab", { name: /划线与笔记/ });
+    await expect(passagesTab).toBeFocused();
+    await expect(passagesTab).toHaveAttribute("aria-selected", "true");
+    // P0-3 + P1-9b: Quote into article without replacing hidden selection; fence stays closed.
+    await page.getByRole("button", { name: "引用到整篇", exact: true }).click();
+    await expect(articleField).toBeFocused();
+    await expect(articleField).toHaveValue(/^KEEP_SEL/);
+    await expect(articleField).toHaveValue(/\[定位原文\]\(#passage-/);
+
+    // P2-1: Minimize and restore keeps caret position.
+    await articleField.evaluate(el => { (el as HTMLTextAreaElement).setSelectionRange(4, 4); });
+    await articleWin.getByRole("button", { name: "最小化", exact: true }).click();
+    await articleWin.getByRole("button", { name: "还原", exact: true }).click();
+    await expect(articleField).toBeFocused();
+    assert.equal(await articleField.evaluate(el => (el as HTMLTextAreaElement).selectionStart), 4);
+
+    // Check rendered [定位原文] and escaped [ref]: links survive Markdown rendering & bilingual toggle (P1-9b, P2-6).
+    await articleWin.getByRole("button", { name: "完成编辑", exact: true }).click();
+    await expect(articleWin).toContainText("[ref]: https://example.org");
+    const locateLink = articleWin.getByRole("link", { name: "定位原文", exact: true });
+    await expect(locateLink).toBeVisible();
+    await locateLink.click();
+    await expect.poll(() => page.evaluate(() => CSS.highlights.get("passage-shared")?.size ?? 0)).toBeGreaterThan(0);
+    await page.getByRole("button", { name: "逐段对照", exact: true }).click();
+    await expect(page.getByText("Original paragraph.", { exact: true })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => CSS.highlights.get("passage-shared")?.size ?? 0)).toBeGreaterThan(0);
+
+    // P0-4: Near-20000 note rejects over-limit quote cleanly.
+    await articleWin.getByRole("button", { name: "编辑", exact: true }).click();
+    const bigText = "a".repeat(19950);
+    await articleField.fill(bigText);
+    await passagesTab.click();
+    await page.getByRole("button", { name: "引用到整篇", exact: true }).click();
+    await expect(articleWin.getByText(/20,000 字上限/)).toBeVisible();
+    await expect(articleField).toHaveValue(bigText);
+
+    // P1-14: At 1024x519 with expanded quote + conflict review, textarea stays reachable inside scrollable pane.
+    await page.setViewportSize({ width: 1024, height: 519 });
+    await passagesTab.click();
+    await page.getByRole("dialog").locator('[data-passage-edit="m-edge"]').click();
+    const pWin = page.getByRole("dialog", { name: "选区笔记", exact: true });
+    await pWin.getByRole("button", { name: /展开全文/ }).click();
+    failAnnotationSave = true;
+    const pField = pWin.getByLabel("笔记内容");
+    await pField.fill("冲突草稿");
+    await pWin.getByRole("button", { name: "立即保存", exact: true }).click();
+    await expect(pWin.getByRole("alert")).toBeVisible();
+    await pField.scrollIntoViewIfNeeded();
+    await expect(pField).toBeVisible();
+    assert.ok(((await pField.boundingBox())?.height ?? 0) >= 120);
+    articleNote = { articleId: id, text: "来自快照测试 [定位原文](#passage-" + bKey + "-0-" + quoteText.length + ")", version: 1, updatedAt: FIXTURE_AT };
+
+    // P1-9a + P1-16: Direct visit to snapshot page has link href and flex pane layout.
+    const page2 = await context.newPage();
+    await visit(page2, web.origin + "/admin/reader/snapshots/snap-edge");
+    await expect(page2.getByRole("link", { name: "定位原文", exact: true })).toHaveAttribute("href", `/items/${id}#passage-${bKey}-0-${quoteText.length}`);
+    await page2.getByRole("button", { name: "编辑笔记", exact: true }).click();
+    const snapWin = page2.getByRole("dialog", { name: "整篇笔记", exact: true });
+    await expect(snapWin).toBeVisible();
+    const snapTa = snapWin.getByLabel("整篇笔记");
+    assert.ok(((await snapTa.boundingBox())?.height ?? 0) >= 140);
+  } finally {
+    await browser?.close();
     await web?.stop();
   }
 });

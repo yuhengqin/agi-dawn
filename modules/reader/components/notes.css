@@ -79,11 +79,12 @@
 }
 .note-window-lead:hover { background: var(--bg-sunk); color: var(--ink); }
 .note-window-status {
-  flex-shrink: 0;
+  flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
   color: var(--ink-3); font-size: 12px; white-space: nowrap;
 }
 .note-window-badge {
-  flex-shrink: 0; padding: 2px 7px; border-radius: 9999px;
+  flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  padding: 2px 7px; border-radius: 9999px;
   background: var(--amber-soft); color: var(--amber-ink);
   font-size: 12px; font-weight: 500; white-space: nowrap;
 }
@@ -119,6 +120,12 @@
   overflow: hidden;
   padding: 12px 14px 14px;
 }
+.note-window-pane {
+  flex: 1 1 auto; min-height: 0;
+  display: flex; flex-direction: column; gap: 10px;
+  overflow-y: auto; overscroll-behavior: contain;
+}
+.note-window-pane[hidden] { display: none; }
 .note-window-scroll {
   flex: 1 1 auto; min-height: 0;
   overflow-y: auto; overscroll-behavior: contain;
@@ -134,9 +141,9 @@
 .note-window-link {
   color: var(--accent); font-size: 12px; text-decoration: underline; text-underline-offset: 3px;
 }
-.note-window-hint { color: var(--ink-3); font-size: 12px; line-height: 1.5; }
+.note-window-hint { color: var(--ink-3); font-size: 12px; line-height: 1.5; flex-shrink: 0; }
 .note-window-field {
-  flex: 1 1 auto; min-height: 140px;
+  flex: 1 0 140px; min-height: 140px;
   display: flex; flex-direction: column; gap: 6px; font-size: 14px;
 }
 .note-window-textarea {
@@ -145,6 +152,7 @@
   background: var(--bg); color: var(--ink);
   font: inherit; font-size: 15px; line-height: 1.7; resize: none;
 }
+.note-window-textarea:focus { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: -1px; }
 
 .note-window-footer {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex-shrink: 0;
@@ -158,8 +166,10 @@
 }
 .note-window-btn:hover:not(:disabled) { background: var(--bg-sunk); }
 .note-window-btn:disabled { opacity: 0.55; cursor: default; }
-@container (max-width: 405px) {
-  .note-window-header { gap: 4px; padding-inline: 10px 6px; }
+@container (max-width: 440px) {
+  .note-window[data-unified="true"]:not([data-mode="minimized"]) .note-window-title { display: none; }
+  .note-tab-count { display: none; }
+  .note-window-header { gap: 4px; padding-inline: 8px 6px; }
   .note-window-title-group { gap: 5px; }
   .note-window-tabs button { padding-inline: 7px; }
   .note-window-footer { gap: 6px; padding-inline: 10px; }

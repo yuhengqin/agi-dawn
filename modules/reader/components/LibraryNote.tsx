@@ -50,7 +50,7 @@ export default function LibraryNote({articleId,snippet,updatedAt,returnSearch,hi
       <summary className="w-fit cursor-pointer py-1 text-sm font-medium text-accent">展开整篇笔记</summary>
       {open&&(error?<p role="alert" className="mt-2 text-hot">整篇笔记载入失败。 <button type="button" className="text-accent underline" onClick={()=>setAttempt(n=>n+1)}>重试</button></p>
         :!note?<p role="status" className="mt-2 text-ink-3">正在载入笔记…</p>
-        :note.text.trim()?<Suspense fallback={<p className="mt-2 text-ink-3">正在加载排版…</p>}><NoteMarkdown className="mt-2" text={note.text}/></Suspense>
+        :note.text.trim()?<Suspense fallback={<p className="mt-2 text-ink-3">正在加载排版…</p>}><NoteMarkdown className="mt-2" text={note.text} articleHref={"/items/"+articleId}/></Suspense>
         :<p className="mt-2 text-ink-3">这篇笔记已清空。</p>)}
     </details>
     <Link state={articleState} onClick={()=>remember(articleId)} className="mt-1 inline-block text-sm text-accent underline" to={withLibrarySearch("/admin/reader/articles/"+articleId,returnSearch)+"#note-editor"}>编辑笔记</Link>

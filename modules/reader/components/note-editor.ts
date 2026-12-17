@@ -1,4 +1,5 @@
 import { OwnerRequestError } from "../client.ts";
+import type { AnnotationColor } from "../contracts.ts";
 import type { DraftSlot, NoteDraft } from "./note-drafts.ts";
 
 interface SavedNote { text: string; version: number; id?: string }
@@ -22,7 +23,7 @@ export function writeOptions(csrf: string, body: unknown) {
 // Timers, explicit saves and navigation share one request and confirmed version
 // per editor. An annotation also has an identity which may change on recreation.
 export function createNoteEditor<T extends SavedNote>({
-  kind, initial, storage, write, read, render,
+  kind, initial, storage, write, read, render, extraDirty, resetExtra, draftColor, applyDraft, draftMatchesSaved,
 }: {
   kind: "article" | "passage";
   initial: T;
@@ -30,19 +31,30 @@ export function createNoteEditor<T extends SavedNote>({
   write: (saved: T, text: string) => Promise<T>;
   read: () => Promise<T>;
   render: (view: NoteView<T>) => void;
+  extraDirty?: (saved: T) => boolean;
+  resetExtra?: (saved: T) => void;
+  draftColor?: () => AnnotationColor | undefined;
+  applyDraft?: (draft: NoteDraft, saved: T) => void;
+  draftMatchesSaved?: (draft: NoteDraft, saved: T) => boolean;
 }) {
   let saved = initial, text = initial.text, active = true, composing = false, due = false;
   let saving = false, queued = false, comparing = false, review = false;
-  let queuedMeta: ((saved: T) => Promise<T>) | null = null;
   let problem: NoteView<T>["problem"] = null, localFailed = !storage, paused = false;
   let idle: number | undefined, deadline: number | undefined;
   let recovered: NoteDraft | undefined;
+  let textSeq = 0, extraSeq = 0, textEditedLocally = false, extraEditedLocally = false;
   const drafts = storage?.drafts ?? [];
   const blank = () => kind === "passage" && !text.trim();
-  const dirty = () => saving || !!problem || (blank() ? "" : text) !== saved.text;
+  const hasMetaDirty = () => !!extraDirty?.(saved);
+  const textNeedsWrite = () => kind === "article" ? text !== saved.text : (!!text.trim() && text !== saved.text);
+  const metaNeedsWrite = () => kind === "passage" && hasMetaDirty();
+  const needsWrite = () => textNeedsWrite() || metaNeedsWrite();
+  const dirty = () => saving || !!problem || (blank() ? "" : text) !== saved.text || metaNeedsWrite();
   function update() {
     if (!active) return;
-    const recovery = !dirty() ? drafts.find(draft => draft.current() && draft.text !== saved.text) : undefined;
+    const recovery = !dirty()
+      ? drafts.find(draft => draft.current() && !(draftMatchesSaved ? draftMatchesSaved(draft, saved) : draft.text === saved.text))
+      : undefined;
     render({saved, text, dirty: dirty(), saving, problem, comparing, review, recovery, localFailed});
   }
   function cancelTimers() {
@@ -62,7 +74,7 @@ export function createNoteEditor<T extends SavedNote>({
       return;
     }
     // A comparison alone must never authorize an overwrite after a reload.
-    void storage?.save(text, review ? null : saved.version, saved.id).then(ok => {
+    void storage?.save(text, review ? null : saved.version, saved.id, draftColor?.()).then(ok => {
       if (!active || ok === undefined) return;
       const failed = localFailed;
       localFailed = !ok;
@@ -72,7 +84,7 @@ export function createNoteEditor<T extends SavedNote>({
   }
   function schedule() {
     window.clearTimeout(idle);
-    if (paused || comparing || problem || !dirty() || blank()) {
+    if (paused || comparing || problem || !dirty() || (blank() && !metaNeedsWrite())) {
       cancelTimers();
       return;
     }
@@ -80,13 +92,22 @@ export function createNoteEditor<T extends SavedNote>({
     deadline ??= window.setTimeout(flush, 15000);
   }
   function edit(value: string) {
+    textSeq++;
+    textEditedLocally = true;
     text = value;
     backup();
     schedule();
     update();
   }
+  function touchExtra() {
+    extraSeq++;
+    extraEditedLocally = true;
+    backup();
+    schedule();
+    update();
+  }
   function flush() {
-    if (!active || paused || comparing || problem || blank()) return;
+    if (!active || paused || comparing || problem || (blank() && !metaNeedsWrite())) return;
     // Keep the deadline across successive IME conversions, but never send
     // partially composed characters. Save as soon as the final input arrives.
     if (composing) { due = true; return; }
@@ -94,60 +115,32 @@ export function createNoteEditor<T extends SavedNote>({
     if (saving) { queued = true; return; }
     persist();
   }
-  function persist() {
-    if (text === saved.text) {
-      if (queuedMeta && !saving) {
-        const meta = queuedMeta;
-        queuedMeta = null;
-        syncMeta(meta);
+  function persist(forceClear = false) {
+    if (!forceClear && !needsWrite()) return;
+    const payloadText = forceClear ? "" : (blank() ? (saved.id ? saved.text : "") : text);
+    const tSeq = textSeq, eSeq = extraSeq;
+    saving = true;
+    update();
+    void write(saved, payloadText).then(note => {
+      if (!active) return;
+      saved = note;
+      if (textSeq === tSeq) textEditedLocally = false;
+      if (extraSeq === eSeq) extraEditedLocally = false;
+    }).catch(error => {
+      if (!active) return;
+      problem = error instanceof OwnerRequestError && error.status === 409 ? "conflict" : "failed";
+    }).finally(() => {
+      if (!active) return;
+      saving = false;
+      const again = queued;
+      queued = false;
+      if (problem || !dirty()) cancelTimers();
+      backup();
+      update();
+      if (!problem && (again || needsWrite())) {
+        if (composing) due = true;
+        else flush();
       }
-      return;
-    }
-    saving = true;
-    update();
-    void write(saved, text).then(note => {
-      if (!active) return;
-      saved = note;
-    }).catch(error => {
-      if (!active) return;
-      problem = error instanceof OwnerRequestError && error.status === 409 ? "conflict" : "failed";
-    }).finally(() => {
-      if (!active) return;
-      saving = false;
-      const again = queued;
-      const meta = queuedMeta;
-      queued = false;
-      queuedMeta = null;
-      if (problem || !dirty()) cancelTimers();
-      backup();
-      update();
-      if (again && !problem) flush();
-      else if (meta && !problem) syncMeta(meta);
-    });
-  }
-  function syncMeta(work: (current: T) => Promise<T>) {
-    if (!active || paused || comparing || problem) return;
-    if (saving) { queuedMeta = work; return; }
-    saving = true;
-    update();
-    void work(saved).then(note => {
-      if (!active) return;
-      saved = note;
-    }).catch(error => {
-      if (!active) return;
-      problem = error instanceof OwnerRequestError && error.status === 409 ? "conflict" : "failed";
-    }).finally(() => {
-      if (!active) return;
-      saving = false;
-      const again = queued;
-      const meta = queuedMeta;
-      queued = false;
-      queuedMeta = null;
-      if (problem || !dirty()) cancelTimers();
-      backup();
-      update();
-      if (again && !problem) flush();
-      else if (meta && !problem) syncMeta(meta);
     });
   }
   async function compare() {
@@ -156,14 +149,28 @@ export function createNoteEditor<T extends SavedNote>({
     comparing = true;
     update();
     try {
+      const tBefore = textSeq, eBefore = extraSeq;
+      const tDirty = textEditedLocally || text !== saved.text;
+      const eDirty = extraEditedLocally || hasMetaDirty();
       const fresh = await read();
       if (!active) return;
-      // A failed delete may have started a reload with an untouched editor.
-      // Recheck after the read so newer typing is never replaced.
-      if (!dirty()) text = fresh.text;
+      // Only adopt fresh server fields independently when that field had no local edits
+      // before or during the read.
+      if (!tDirty && textSeq === tBefore) {
+        text = fresh.text;
+        textEditedLocally = false;
+      }
+      if (!eDirty && extraSeq === eBefore) {
+        resetExtra?.(fresh);
+        extraEditedLocally = false;
+      }
       saved = fresh;
-      review = text !== saved.text;
+      review = text !== saved.text || hasMetaDirty();
       problem = review ? "conflict" : null;
+      if (!review) {
+        if (textSeq === tBefore) textEditedLocally = false;
+        if (extraSeq === eBefore) extraEditedLocally = false;
+      }
       backup();
     } catch {
       if (active) problem = "compare";
@@ -173,12 +180,18 @@ export function createNoteEditor<T extends SavedNote>({
     }
   }
   function saveNow() {
-    if (!active || paused || composing || comparing || blank()) return;
+    if (!active || paused || composing || comparing || problem) return;
+    if (blank() && !metaNeedsWrite()) return;
+    flush();
+  }
+  function overwrite() {
+    if (!active || paused || composing || comparing) return;
+    if (blank() && !metaNeedsWrite()) return;
     if (problem && !review && (kind === "passage" || problem !== "failed")) return;
-    if (problem === "failed" && text === saved.text) { void compare(); return; }
+    if (problem === "failed" && !needsWrite()) { void compare(); return; }
     problem = null;
     review = false;
-    if (text === saved.text && !saving) { backup(); update(); return; }
+    if (!needsWrite() && !saving) { backup(); update(); return; }
     flush();
   }
   function hidden() {
@@ -188,7 +201,7 @@ export function createNoteEditor<T extends SavedNote>({
   window.addEventListener("pagehide", flush);
   update();
   return {
-    edit, flush, compare, saveNow, syncMeta,
+    edit, touchExtra, flush, compare, saveNow, overwrite,
     refresh() { update(); },
     pause(value: boolean) {
       paused = value;
@@ -199,7 +212,7 @@ export function createNoteEditor<T extends SavedNote>({
       text = "";
       problem = null;
       review = false;
-      persist();
+      persist(true);
     },
     composition(start: boolean) {
       composing = start;
@@ -212,6 +225,8 @@ export function createNoteEditor<T extends SavedNote>({
         problem = "conflict";
         review = true;
       }
+      applyDraft?.(draft, saved);
+      if (hasMetaDirty()) extraEditedLocally = true;
       edit(draft.text);
     },
     discard(draft: NoteDraft) {
@@ -222,7 +237,10 @@ export function createNoteEditor<T extends SavedNote>({
       if (saving || comparing) return;
       review = false;
       problem = null;
+      resetExtra?.(saved);
       edit(saved.text);
+      textEditedLocally = false;
+      extraEditedLocally = false;
     },
     dispose() {
       active = false;

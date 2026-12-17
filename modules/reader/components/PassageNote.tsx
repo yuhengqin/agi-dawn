@@ -19,8 +19,11 @@ export interface PassageEditorBridge {
   color:AnnotationColor;
   flush:()=>void;
   saveNow:()=>void;
+  changeColor:(color:AnnotationColor,createIfUnmarked?:boolean)=>void;
+  requestDelete:()=>void;
+  focus:()=>void;
   finish:(target?:'done'|'back'|'close')=>void;
-  abandon:()=>'closed'|'pending'|'cancelled';
+  abandon:(reason?:'close'|'switch')=>'closed'|'pending'|'cancelled';
 }
 
 interface Props {
@@ -35,8 +38,11 @@ interface Props {
   reload:()=>Promise<PassageAnnotation[]>;
   onSaved:(mark:PassageAnnotation)=>void;
   onDeleted:(mark:PassageAnnotation)=>void;
-  onClose:(reason:'done'|'back'|'close')=>void;
+  onClose:(reason:'done'|'back'|'close'|'switch')=>void;
   onDirtyChange:(dirty:boolean)=>void;
+  onDeletingChange:(deleting:boolean)=>void;
+  onEnsureVisible:()=>void;
+  onCancelPendingSwitch:()=>void;
   onBridgeChange:(bridge:PassageEditorBridge|null)=>void;
   onLocate:()=>void;
   onQuoteToArticle:(passage:Passage,bodyKey:string)=>void;
@@ -44,44 +50,76 @@ interface Props {
 
 export default function PassageNote({
   base,session,selection,body,portalHost,visible,canLocate,checking,reload,
-  onSaved,onDeleted,onClose,onDirtyChange,onBridgeChange,onLocate,onQuoteToArticle,
+  onSaved,onDeleted,onClose,onDirtyChange,onDeletingChange,onEnsureVisible,onCancelPendingSwitch,
+  onBridgeChange,onLocate,onQuoteToArticle,
 }:Props){
+  const initialSelection=useRef(selection);
+  const deleteOnlyRef=useRef(!!selection.startDeleting);
   const editor=useRef<ReturnType<typeof createPassageNote>|null>(null);
   const [view,setView]=useState<PassageNoteView|null>(null);
-  const [closingReason,setClosingReason]=useState<'done'|'back'|'close'|null>(null);
-  const [deleting,setDeleting]=useState(!!selection.deleting);
+  const [closingReason,setClosingReason]=useState<'done'|'back'|'close'|'switch'|null>(null);
+  const [deleting,setDeleting]=useState(!!selection.startDeleting);
+  const [pendingDelete,setPendingDelete]=useState(false);
   const [removing,setRemoving]=useState(false),[deleteError,setDeleteError]=useState(false);
   const [quoteExpanded,setQuoteExpanded]=useState(false),[quoteOverflow,setQuoteOverflow]=useState(false);
-  const [menuOpen,setMenuOpen]=useState(false);
-  const field=useRef<HTMLTextAreaElement>(null),quoteRef=useRef<HTMLQuoteElement>(null),menuRef=useRef<HTMLDivElement>(null);
+  const [menuOpen,setMenuOpen]=useState(false),[menuAbove,setMenuAbove]=useState(false);
+  const field=useRef<HTMLTextAreaElement>(null),quoteRef=useRef<HTMLQuoteElement>(null);
+  const menuRef=useRef<HTMLDivElement>(null),menuPanelRef=useRef<HTMLDivElement>(null);
   const caret=useRef<{start:number;end:number;scroll:number}|null>(null);
 
   useLayoutEffect(()=>{
-    const control=createPassageNote(base,session,selection,reload,onSaved,setView);
+    const sel=initialSelection.current;
+    const control=createPassageNote(base,session,sel,reload,onSaved,setView);
     editor.current=control;
-    setDeleting(!!selection.deleting);
+    deleteOnlyRef.current=!!sel.startDeleting;
+    setDeleting(!!sel.startDeleting);
+    setPendingDelete(false);
     setClosingReason(null);
     setDeleteError(false);
     setRemoving(false);
     setQuoteExpanded(false);
     setMenuOpen(false);
     return ()=>{control.dispose();editor.current=null;onBridgeChange(null);};
-  },[base,session,selection]);
+  },[base,session]);
+
+  useLayoutEffect(()=>{
+    onDeletingChange(deleting);
+    return ()=>onDeletingChange(false);
+  },[deleting,onDeletingChange]);
 
   useLayoutEffect(()=>{
     onDirtyChange(!!view?.dirty||removing);
     return ()=>onDirtyChange(false);
   },[view?.dirty,removing,onDirtyChange]);
 
+  useEffect(()=>{
+    if(!visible&&!deleting&&(closingReason||pendingDelete)){
+      setClosingReason(null);
+      setPendingDelete(false);
+      onCancelPendingSwitch();
+    }
+  },[visible,deleting,closingReason,pendingDelete,onCancelPendingSwitch]);
+
+  useLayoutEffect(()=>{
+    if(!pendingDelete||!view||view.saving)return;
+    setPendingDelete(false);
+    if(!view.problem&&view.saved.mark){
+      editor.current?.pause(true);
+      setDeleting(true);
+    }
+  },[pendingDelete,view?.saving,view?.problem,view?.saved.mark]);
+
   useLayoutEffect(()=>{
     if(!closingReason||!view||view.saving)return;
-    if(view.problem)setClosingReason(null);
-    else if(!view.dirty||!view.text.trim()){
+    if(view.problem){
+      setClosingReason(null);
+      onCancelPendingSwitch();
+    }else if(!view.dirty||(!view.text.trim()&&!view.colorDirty)){
       const reason=closingReason;
       setClosingReason(null);
       onClose(reason);
     }
-  },[closingReason,view,onClose]);
+  },[closingReason,view,onClose,onCancelPendingSwitch]);
 
   useLayoutEffect(()=>{
     const input=field.current;
@@ -122,6 +160,22 @@ export default function PassageNote({
     return ()=>{document.removeEventListener('pointerdown',onDown);document.removeEventListener('keydown',onKey,true);};
   },[menuOpen]);
 
+  useLayoutEffect(()=>{
+    if(!menuOpen){setMenuAbove(false);return;}
+    const updatePlacement=()=>{
+      const trigger=menuRef.current,panel=menuPanelRef.current;
+      if(!trigger||!panel)return;
+      const tRect=trigger.getBoundingClientRect(),pRect=panel.getBoundingClientRect();
+      setMenuAbove(tRect.bottom+pRect.height+8>window.innerHeight&&tRect.top-pRect.height-8>=8);
+    };
+    updatePlacement();
+    const observer=new ResizeObserver(updatePlacement);
+    if(menuPanelRef.current)observer.observe(menuPanelRef.current);
+    window.addEventListener('scroll',updatePlacement,true);
+    window.addEventListener('resize',updatePlacement);
+    return ()=>{observer.disconnect();window.removeEventListener('scroll',updatePlacement,true);window.removeEventListener('resize',updatePlacement);};
+  },[menuOpen]);
+
   const control=editor.current;
   const finish=(reason:'done'|'back'|'close')=>{
     if(!control||!view)return;
@@ -132,7 +186,7 @@ export default function PassageNote({
       onClose(reason);
       return;
     }
-    if(view.saving||(view.dirty&&view.text.trim())){
+    if(view.saving||(view.dirty&&(view.text.trim()||view.colorDirty))){
       setClosingReason(reason);
       control.flush();
       return;
@@ -142,10 +196,10 @@ export default function PassageNote({
 
   useLayoutEffect(()=>{
     if(!control||!view){onBridgeChange(null);return;}
-    const {saved,text,dirty,saving,problem,comparing,recovery,color}=view;
+    const {saved,text,dirty,saving,problem,comparing,recovery,color,colorDirty}=view;
     const clearing=!!saved.text.trim()&&!text.trim();
     const status=comparing?'载入中…':problem?'待核对':saving?'保存中…':clearing?'保留原笔记':dirty?'未保存':
-      recovery?'有草稿':saved.text?'已保存':saved.version>(selection.mark?.version??0)?'已清除笔记':'自动保存';
+      recovery?'有草稿':saved.text?'已保存':saved.version>(initialSelection.current.mark?.version??0)?'已清除笔记':'自动保存';
     onBridgeChange({
       status,
       attention:!!problem||!!recovery,
@@ -156,26 +210,33 @@ export default function PassageNote({
       color,
       flush:()=>{if(!problem)control.flush();},
       saveNow:()=>{if(!problem)control.saveNow();},
+      changeColor:(nextColor,createIfUnmarked)=>{if(!comparing&&!problem)control.changeColor(nextColor,createIfUnmarked);},
+      requestDelete:()=>{
+        if(view.comparing)return;
+        if(view.saving){setPendingDelete(true);return;}
+        if(view.saved.mark){control.pause(true);setDeleting(true);}
+      },
+      focus:()=>{setClosingReason(null);setPendingDelete(false);field.current?.focus({preventScroll:true});},
       finish:(target='done')=>finish(target==='back'?'back':target==='close'?'close':'done'),
-      abandon:()=>{
+      abandon:(reason='close')=>{
         if(view.comparing)return 'cancelled';
         if(view.problem){
           if(!window.confirm('笔记尚未保存，确定放弃当前修改并关闭？'))return 'cancelled';
           control.adopt();
           return 'closed';
         }
-        if(view.saving||(view.dirty&&view.text.trim())){
-          setClosingReason('close');
+        if(view.saving||(view.dirty&&(view.text.trim()||colorDirty))){
+          setClosingReason(reason);
           control.flush();
           return 'pending';
         }
         return 'closed';
       },
     });
-  },[control,view,selection.mark?.version]);
+  },[control,view]);
 
   if(!control||!view||checking)return null;
-  const {saved,text,dirty,saving,problem,comparing,review,recovery,color}=view;
+  const {saved,text,dirty,saving,problem,comparing,review,recovery,color,colorDirty}=view;
   const {mark}=saved;
   const clearing=!!saved.text.trim()&&!text.trim();
   const message=problem==='compare'?'暂时无法载入，请重试。':review?'请核对后选择保留哪份内容。':
@@ -183,8 +244,9 @@ export default function PassageNote({
 
   const cancelDelete=()=>{
     if(removing)return;
-    if(selection.deleting&&!deleteError){onClose('close');return;}
-    if(deleteError)void control.compare();
+    if(deleteOnlyRef.current&&!deleteError){onClose('close');return;}
+    deleteOnlyRef.current=false;
+    if(deleteError){onEnsureVisible();void control.compare();}
     control.pause(false);
     setDeleting(false);
     setDeleteError(false);
@@ -239,24 +301,26 @@ export default function PassageNote({
         </Fragment>)}
       </div>
       <div className="passage-editor-bar-end">
-        <button type="button" className="note-window-btn" disabled={!dirty||saving||comparing||(!!problem&&!review)||!text.trim()}
-          title="立即保存 (Ctrl+S / ⌘S)" aria-keyshortcuts="Control+s Meta+s" onClick={()=>{if(!problem||review)control.saveNow();}}>立即保存</button>
+        <button type="button" className="note-window-btn" disabled={!dirty||saving||comparing||!!problem||(!text.trim()&&!colorDirty)}
+          title="立即保存 (Ctrl+S / ⌘S)" aria-keyshortcuts="Control+s Meta+s" onClick={control.saveNow}>立即保存</button>
         <span className="passage-counter">{text.length} / {annotationNoteLimit}</span>
         <div ref={menuRef} className="passage-more">
           <button type="button" className="passage-more-btn" aria-label="更多操作" title="更多操作"
             aria-haspopup="menu" aria-expanded={menuOpen} onClick={()=>setMenuOpen(v=>!v)}><IconMore size={16}/></button>
-          {menuOpen&&<div role="menu" className="passage-menu">
-            <button type="button" role="menuitem" onClick={()=>{setMenuOpen(false);onQuoteToArticle({...selection.target},selection.target.bodyKey);}}>引用到整篇笔记</button>
+          {menuOpen&&<div ref={menuPanelRef} role="menu" className="passage-menu" data-placement={menuAbove?'top':undefined}>
+            <button type="button" role="menuitem" onClick={()=>{setMenuOpen(false);onQuoteToArticle({...initialSelection.current.target},initialSelection.current.target.bodyKey);}}>引用到整篇笔记</button>
             <Link role="menuitem" to={noteReviewHref()} onClick={()=>setMenuOpen(false)}>笔记回顾</Link>
             {mark&&!problem&&<>
               <div className="passage-menu-sep" role="separator"/>
               {saved.text.trim()&&<button type="button" role="menuitem" disabled={saving||comparing} onClick={()=>{
                 setMenuOpen(false);
+                if(dirty&&text.trim()&&text!==saved.text&&!window.confirm('当前还有未保存的笔记修改，确定清除已保存的选区笔记（仅保留划线）？'))return;
                 control.edit('');
                 control.clearPassage();
               }}>仅删除笔记（保留划线）</button>}
               <button type="button" role="menuitem" className="passage-menu-danger" disabled={saving||comparing} onClick={()=>{
                 setMenuOpen(false);
+                if(saving){setPendingDelete(true);return;}
                 control.pause(true);
                 setDeleting(true);
               }}>{deleteLabel(mark)}</button>
@@ -287,7 +351,7 @@ export default function PassageNote({
         <button type="button" className="note-window-btn" onClick={()=>{
           if(window.confirm('放弃当前草稿，采用已保存的内容？'))control.adopt();
         }}>{mark?'采用已保存的笔记':'放弃修改'}</button>
-        <button type="button" className="note-window-btn primary" disabled={!text.trim()} onClick={control.saveNow}>
+        <button type="button" className="note-window-btn primary" disabled={(!text.trim()&&!(mark&&colorDirty))||saving||comparing} onClick={control.overwrite}>
           {mark?'用当前草稿覆盖':'重新创建划线并保存'}
         </button>
       </div>
@@ -296,7 +360,7 @@ export default function PassageNote({
       <textarea ref={field} data-initial-focus maxLength={annotationNoteLimit} value={text}
         placeholder="写下针对这段文字的想法…（停笔 1 秒自动保存）"
         onCompositionStart={()=>control.composition(true)} onCompositionEnd={()=>control.composition(false)}
-        onChange={event=>{setClosingReason(null);control.edit(event.target.value);}}/>
+        onChange={event=>{setClosingReason(null);setPendingDelete(false);onCancelPendingSwitch();control.edit(event.target.value);}}/>
     </label>
   </div>,portalHost);
 }

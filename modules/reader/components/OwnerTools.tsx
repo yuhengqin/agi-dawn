@@ -1,4 +1,4 @@
-import {lazy,Suspense,useCallback,useEffect,useLayoutEffect,useRef,useState} from "react";
+import {lazy,Suspense,useCallback,useEffect,useId,useLayoutEffect,useRef,useState} from "react";
 import {createPortal} from "react-dom";
 import type {ArticlePassages,RecommendationStatus} from '@agidawn/web/modules';
 import {Link,useBlocker,useLocation} from "react-router";
@@ -9,7 +9,7 @@ import type {ReaderState,PersonalReading,ReadArticles,ReaderNote,Passage} from "
 import {beijingTime} from "@agidawn/contracts/time";
 import {createArticleNote} from "./article-note.ts";
 import type {NoteView} from "./note-editor.ts";
-import {openNoteDrafts} from "./note-drafts.ts";
+import {articleNoteLimit,openNoteDrafts} from "./note-drafts.ts";
 import {libraryReturn,noteReviewHref,withLibrarySearch} from "../library-navigation.ts";
 import {formatPassageQuote} from "./passage-text.ts";
 import type {PassageWorkspaceActions,PassageWorkspaceState} from "./PassageTools.tsx";
@@ -33,6 +33,7 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
   const [windowMode,setWindowMode]=useState<NoteWindowMode|"closed">("closed");
   const [activeTab,setActiveTab]=useState<"article"|"passages">("article");
   const [view,setView]=useState<"read"|"edit">("read");
+  const [focusTick,setFocusTick]=useState(0);
   const [passageHost,setPassageHost]=useState<HTMLDivElement|null>(null);
   const articleNote=useRef<HTMLTextAreaElement>(null);
   const caret=useRef<{start:number;end:number;scroll:number}|null>(null);
@@ -40,6 +41,8 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
   const hasOpenedTab=useRef(false);
   const passageActions=useRef<PassageWorkspaceActions|null>(null);
   const locateHashRef=useRef<((hash:string)=>boolean)|null>(null);
+  const articlePanelId=useId(),passagesPanelId=useId();
+  const articleTabRef=useRef<HTMLButtonElement>(null),passagesTabRef=useRef<HTMLButtonElement>(null);
   const location=useLocation();
   const base="/api/admin/reader/articles/"+articleId;
   const downloadUrl=useRef<string|null>(null),generation=useRef(0);
@@ -159,7 +162,7 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
         caret.current=null;
       }
     }
-  },[windowMode,view,activeTab,checking,!!passages]);
+  },[windowMode,view,activeTab,checking,!!passages,focusTick]);
   const command=async(work:()=>Promise<void>)=>{
     setBusy(true);setError("");setMessage("");
     try{await work();}catch(error){if(error instanceof OwnerRequestError&&error.status===401)clear();
@@ -225,6 +228,10 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
     if(windowMode==="closed"){
       openWindow(undefined,true);
     }else if(windowMode==="minimized"){
+      if((!passages||activeTab==="article")&&view==="edit"){
+        focusEditor.current=true;
+        setFocusTick(t=>t+1);
+      }
       setWindowMode("normal");
     }else{
       closeWindow();
@@ -236,14 +243,29 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
     const snippet=formatPassageQuote(targetBodyKey,passage);
     const current=note?.text??"";
     const field=articleNote.current;
-    const canInsertAtCaret=!!field&&windowMode!=="closed"&&windowMode!=="minimized"&&view==="edit";
-    const start=canInsertAtCaret?field.selectionStart:current.length;
-    const end=canInsertAtCaret?field.selectionEnd:current.length;
+    const canInsertAtCaret=!!field&&(!passages||activeTab==="article")&&windowMode!=="closed"&&windowMode!=="minimized"&&view==="edit";
+    let start=current.length,end=current.length;
+    if(canInsertAtCaret&&field){
+      if(field.selectionStart!==field.selectionEnd&&document.activeElement!==field){
+        const endPos=Math.max(field.selectionStart,field.selectionEnd);
+        start=endPos;end=endPos;
+      }else{
+        start=field.selectionStart;end=field.selectionEnd;
+      }
+    }
     const before=current.slice(0,start);
     const after=current.slice(end);
     const prefix=before.length===0?"":before.endsWith("\n\n")?"":before.endsWith("\n")?"\n":"\n\n";
     const suffix=after.length===0?"\n":after.startsWith("\n\n")?"":after.startsWith("\n")?"\n":"\n\n";
     const next=before+prefix+snippet+suffix+after;
+    if(next.length>articleNoteLimit){
+      setError(`引用后将超出整篇笔记 ${articleNoteLimit.toLocaleString()} 字上限，请先精简内容或缩短摘录。`);
+      hasOpenedTab.current=true;
+      setActiveTab("article");
+      setWindowMode(prev=>(prev==="closed"||prev==="minimized"?"normal":prev));
+      return;
+    }
+    setError("");
     const pos=(before+prefix+snippet).length;
     caret.current={start:pos,end:pos,scroll:field?.scrollTop??0};
     control.edit(next);
@@ -251,9 +273,10 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
     setActiveTab("article");
     setView("edit");
     focusEditor.current=true;
+    setFocusTick(t=>t+1);
     setWindowMode(prev=>(prev==="closed"||prev==="minimized"?"normal":prev));
     setMessage("已引用到整篇笔记");
-  },[note?.text,windowMode,view]);
+  },[note?.text,windowMode,view,activeTab,!!passages]);
   const locatePassageInNote=useCallback((hash:string)=>{
     if(!locateHashRef.current)return;
     const ok=locateHashRef.current(hash);
@@ -334,10 +357,19 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
       hasFloatingTools={!!passages?.actionHost}
       headerLead={unified&&activeTab==="passages"&&passageState.view==="edit"?<button type="button" className="note-window-lead"
         aria-label="返回划线列表" title="返回划线列表" onClick={()=>passageActions.current?.backToList()}><IconArrowLeft size={16}/></button>:undefined}
-      tabs={unified?<div className="note-window-tabs" role="tablist" aria-label="笔记工作区">
-        <button type="button" role="tab" aria-selected={activeTab==="article"} onClick={()=>switchTab("article")}>整篇笔记</button>
-        <button type="button" role="tab" aria-selected={activeTab==="passages"} onClick={()=>switchTab("passages")}>
-          划线与笔记{passageState.count>0?` (${passageState.count})`:""}
+      tabs={unified?<div className="note-window-tabs" role="tablist" aria-label="笔记工作区"
+        onKeyDown={event=>{
+          if(event.key!=="ArrowLeft"&&event.key!=="ArrowRight"&&event.key!=="Home"&&event.key!=="End")return;
+          event.preventDefault();
+          const next=event.key==="Home"?"article":event.key==="End"?"passages":activeTab==="article"?"passages":"article";
+          switchTab(next);
+          (next==="article"?articleTabRef:passagesTabRef).current?.focus();
+        }}>
+        <button ref={articleTabRef} type="button" role="tab" aria-selected={activeTab==="article"}
+          aria-controls={articlePanelId} tabIndex={activeTab==="article"?0:-1} onClick={()=>switchTab("article")}>整篇笔记</button>
+        <button ref={passagesTabRef} type="button" role="tab" aria-selected={activeTab==="passages"}
+          aria-controls={passagesPanelId} tabIndex={activeTab==="passages"?0:-1} onClick={()=>switchTab("passages")}>
+          划线与笔记{passageState.count>0&&<span className="note-tab-count"> ({passageState.count})</span>}
         </button>
       </div>:undefined}
       headerActions={unified&&activeTab==="passages"&&passageState.view==="edit"?<button type="button" className="note-window-btn primary"
@@ -345,15 +377,22 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
         onClick={()=>passageActions.current?.done()}>完成</button>:undefined}
       onModeChange={mode=>{
         if(mode==="minimized"){
+          const field=articleNote.current;
+          if((!unified||activeTab==="article")&&view==="edit"&&field){
+            caret.current={start:field.selectionStart,end:field.selectionEnd,scroll:field.scrollTop};
+          }
           editor.current?.flush();
           passageActions.current?.flush();
+        }else if(windowMode==="minimized"&&(!unified||activeTab==="article")&&view==="edit"){
+          focusEditor.current=true;
+          setFocusTick(t=>t+1);
         }
         setWindowMode(mode);
       }}
       onClose={closeWindow}
       onSave={()=>{
         if(unified&&activeTab==="passages")passageActions.current?.saveNow();
-        else if(!review)control.saveNow();
+        else if(!problem)control.saveNow();
       }}
       onDone={()=>{
         if(unified&&activeTab==="passages"){
@@ -363,7 +402,8 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
         }
       }}
     >
-      <div className="passage-editor-pane" hidden={unified&&activeTab!=="article"}>
+      <div className="note-window-pane" id={unified?articlePanelId:undefined} role={unified?"tabpanel":undefined}
+        aria-label={unified?"全文批注面板":undefined} hidden={unified&&activeTab!=="article"}>
         <div className="note-window-subbar">
           <div className="note-window-tabs" role="group" aria-label="笔记模式">
             <button type="button" aria-pressed={view==="read"} onClick={finish}>阅读</button>
@@ -390,16 +430,16 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
           {review?<>
             <p className="font-medium">已保存的笔记</p>
             <p className="note-window-copy" tabIndex={0}>{saved.text||"（空笔记）"}</p>
-            <button type="button" className="note-window-btn" onClick={control.saveNow}>用当前草稿覆盖</button>
+            <button type="button" className="note-window-btn" onClick={control.overwrite}>用当前草稿覆盖</button>
             <button type="button" className="note-window-btn" onClick={()=>{if(window.confirm("放弃当前草稿，采用已保存的笔记？"))control.adopt();}}>采用已保存的笔记</button>
           </>:<>
-            {problem==="failed"&&<button type="button" className="note-window-btn" disabled={note.comparing} onClick={control.saveNow}>重试</button>}
+            {problem==="failed"&&<button type="button" className="note-window-btn" disabled={note.comparing} onClick={control.overwrite}>重试</button>}
             <button type="button" className="note-window-btn" disabled={note.comparing} onClick={control.compare}>{note.comparing?"载入中…":"查看差异"}</button>
           </>}
         </div>}
         {view==="read"?<div className="note-window-scroll">
           {dirty&&<p className="text-sm text-amber-ink">正在预览未保存的草稿</p>}
-          {draft.trim()?<Suspense fallback={<p className="text-sm text-ink-3">正在加载排版…</p>}><NoteMarkdown text={draft} onLocatePassage={unified?locatePassageInNote:undefined}/></Suspense>:<p className="text-sm text-ink-3">还没有整篇笔记。</p>}
+          {draft.trim()?<Suspense fallback={<p className="text-sm text-ink-3">正在加载排版…</p>}><NoteMarkdown text={draft} articleHref={"/items/"+articleId} onLocatePassage={unified?locatePassageInNote:undefined}/></Suspense>:<p className="text-sm text-ink-3">还没有整篇笔记。</p>}
         </div>:<label className="note-window-field"><span className="sr-only">整篇笔记</span>
           <textarea ref={articleNote} className="note-window-textarea" maxLength={20000} value={draft}
             onCompositionStart={()=>control.composition(true)} onCompositionEnd={()=>control.composition(false)}
@@ -412,7 +452,7 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
         {error&&<p role="alert" className="text-sm text-hot">{error}</p>}
         {message&&<p role="status" className="text-sm text-ink-3">{message}</p>}
       </div>
-      {unified&&<div className="passage-editor-pane" ref={setPassageHost} hidden={activeTab!=="passages"}/>}
+      {unified&&<div className="note-window-pane" id={passagesPanelId} role="tabpanel" aria-label="选段批注面板" ref={setPassageHost} hidden={activeTab!=="passages"}/>}
     </NoteWindow>}
     <section id="private-tools" tabIndex={-1} aria-label="站主私人阅读" className="my-8 border-y border-line py-5">
       <div className="mb-4 flex flex-wrap items-center gap-3"><h2 className="mr-auto text-lg font-semibold">私人阅读</h2><Link state={libraryReturn(location.state)} to={"/admin/reader"+libraryReturnSearch} className="text-sm text-accent">私人书库</Link>{!location.pathname.startsWith("/admin/reader/")&&<Link to={articleHref} className="text-sm text-accent">私人阅读全文</Link>}</div>
@@ -431,7 +471,7 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
           <h3 className="text-sm font-medium">整篇笔记</h3>
           {(dirty||recovery)&&<span className="text-sm text-amber-ink">{articleStatus}</span>}
         </div>
-        {hasSavedNote?<Suspense fallback={<p className="text-sm text-ink-3">正在加载排版…</p>}><NoteMarkdown text={saved.text} onLocatePassage={unified?locatePassageInNote:undefined}/></Suspense>:<p className="text-sm text-ink-3">还没有整篇笔记。</p>}
+        {hasSavedNote?<Suspense fallback={<p className="text-sm text-ink-3">正在加载排版…</p>}><NoteMarkdown text={saved.text} articleHref={"/items/"+articleId} onLocatePassage={unified?locatePassageInNote:undefined}/></Suspense>:<p className="text-sm text-ink-3">还没有整篇笔记。</p>}
         <div className="flex flex-wrap gap-3">
           {hasSavedNote&&<button type="button" className={button} disabled={busy} onClick={()=>openWindow(dirty?"edit":"read",dirty,"article")}>打开笔记窗口</button>}
           <button type="button" className={button} disabled={busy} onClick={()=>openWindow("edit",true,"article")}>编辑笔记</button>

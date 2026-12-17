@@ -6,7 +6,7 @@ import {IconClose,IconMessage,IconMore,IconShare} from '../../../apps/web/app/co
 import {ownerRequest,OwnerRequestError} from '../client.ts';
 import {annotationColors,annotationNoteLimit,annotationQuoteLimit,type AnnotationColor,type ArticleAnnotations,type Passage,type PassageAnnotation} from '../contracts.ts';
 import type {NoteSession} from './article-note.ts';
-import {samePassage,validTarget} from './note-drafts.ts';
+import {samePassage,validTarget,type PassageTarget} from './note-drafts.ts';
 import {colors,deleteLabel,writeMark,type Selection} from './passage-note.ts';
 import PassageNote,{type PassageEditorBridge} from './PassageNote.tsx';
 import PassageDialog from './PassageDialog.tsx';
@@ -39,6 +39,9 @@ export interface PassageWorkspaceActions {
 const empty:PassageAnnotation[]=[];
 type ModalPanel={kind:'share';passage:Passage};
 type ListFilter='all'|'noted'|'highlight';
+type EditingEntry={key:string;target:PassageTarget;mark?:PassageAnnotation;startDeleting?:boolean};
+type PendingSwitch={passage:Passage;mark?:PassageAnnotation;fromList:boolean;deleting:boolean};
+const passageKey=(target:Passage&{bodyKey:string})=>`${target.bodyKey}:${target.start}:${target.end}:${target.quote}`;
 type Props=ArticlePassages&{
   articleId:string;base:string;session?:NoteSession;checking:boolean;
   workspaceOpen:boolean;portalHost:HTMLElement|null;
@@ -58,11 +61,18 @@ export default function PassageTools({
 }:Props){
   const owner=!!session;
   const [marks,setMarks]=useState<PassageAnnotation[]>(empty),[loading,setLoading]=useState(owner),[loadError,setLoadError]=useState('');
-  const [editing,setEditing]=useState<Selection|null>(null);
+  const [editing,setEditing]=useState<EditingEntry|null>(null);
+  const [inDeleteDialog,setInDeleteDialog]=useState(false);
   const [modal,setModal]=useState<ModalPanel|null>(null);
   const [peek,setPeek]=useState<{mark:PassageAnnotation;ranges:Range[]}|null>(null);
   const [openCluster,setOpenCluster]=useState<string|null>(null);
+  const [hoveredCluster,setHoveredCluster]=useState<string|null>(null);
+  const [dismissedClusterKey,setDismissedClusterKey]=useState<string|null>(null);
+  const [hoveredPreviewKey,setHoveredPreviewKey]=useState<string|null>(null);
+  const [focusedPreviewKey,setFocusedPreviewKey]=useState<string|null>(null);
+  const [dismissedPreviewKey,setDismissedPreviewKey]=useState<string|null>(null);
   const [toolbarMenuOpen,setToolbarMenuOpen]=useState(false);
+  const [toolbarMenuAbove,setToolbarMenuAbove]=useState(false);
   const [listFilter,setListFilter]=useState<ListFilter>('all');
   const [listIssue,setListIssue]=useState('');
   const [busy,setBusy]=useState(false);
@@ -71,10 +81,16 @@ export default function PassageTools({
   const [bridge,setBridge]=useState<PassageEditorBridge|null>(null);
   const alive=useRef(true),working=useRef(false);
   const bridgeRef=useRef<PassageEditorBridge|null>(null);bridgeRef.current=bridge;
+  const marksRef=useRef(marks);marksRef.current=marks;
+  const workspaceOpenRef=useRef(workspaceOpen);workspaceOpenRef.current=workspaceOpen;
+  const editingFromListRef=useRef(false);
+  const lastListFocusIdRef=useRef<string|null>(null);
+  const pendingSwitchRef=useRef<PendingSwitch|null>(null);
   const peekRef=useRef<HTMLDivElement>(null);
+  const toolbarMoreRef=useRef<HTMLDivElement>(null),toolbarMenuRef=useRef<HTMLDivElement>(null);
   const visible=owner&&!checking?marks:empty;
 
-  const activeEditingPassage=editing&&!editing.deleting?{
+  const activeEditingPassage=editing&&!inDeleteDialog?{
     start:editing.target.start,end:editing.target.end,quote:editing.target.quote,
     bodyKey:editing.target.bodyKey,color:bridge?.color??editing.target.color,
   }:null;
@@ -86,13 +102,16 @@ export default function PassageTools({
       if(hit.mark.note.trim()){
         setToolbarMenuOpen(false);
         setOpenCluster(null);
+        setHoveredCluster(null);
+        setHoveredPreviewKey(null);
+        setFocusedPreviewKey(null);
         setPeek(hit);
         return true;
       }
       setPeek(null);
       return false;
     },
-    ()=>{setPeek(null);setOpenCluster(null);setToolbarMenuOpen(false);},
+    ()=>{setPeek(null);setOpenCluster(null);setHoveredCluster(null);setHoveredPreviewKey(null);setFocusedPreviewKey(null);setToolbarMenuOpen(false);},
   );
   const showBar=!!pick&&!modal;
   usePassageToolbar(toolbar,pick,showBar);
@@ -105,6 +124,22 @@ export default function PassageTools({
   useEffect(()=>{
     if(!pick)setToolbarMenuOpen(false);
   },[pick]);
+
+  useLayoutEffect(()=>{
+    if(!toolbarMenuOpen){setToolbarMenuAbove(false);return;}
+    const updatePlacement=()=>{
+      const trigger=toolbarMoreRef.current,panel=toolbarMenuRef.current;
+      if(!trigger||!panel)return;
+      const tRect=trigger.getBoundingClientRect(),pRect=panel.getBoundingClientRect();
+      setToolbarMenuAbove(tRect.bottom+pRect.height+8>window.innerHeight&&tRect.top-pRect.height-8>=8);
+    };
+    updatePlacement();
+    const observer=new ResizeObserver(updatePlacement);
+    if(toolbarMenuRef.current)observer.observe(toolbarMenuRef.current);
+    window.addEventListener('scroll',updatePlacement,true);
+    window.addEventListener('resize',updatePlacement);
+    return ()=>{observer.disconnect();window.removeEventListener('scroll',updatePlacement,true);window.removeEventListener('resize',updatePlacement);};
+  },[toolbarMenuOpen]);
 
   useEffect(()=>{
     if(!peek)return;
@@ -131,20 +166,35 @@ export default function PassageTools({
   },[peek]);
 
   useEffect(()=>{
-    if(!peek&&!toolbarMenuOpen&&!openCluster)return;
+    const visiblePreviewKey=(hoveredPreviewKey||focusedPreviewKey)&&((hoveredPreviewKey&&dismissedPreviewKey!==hoveredPreviewKey)?hoveredPreviewKey:(focusedPreviewKey&&dismissedPreviewKey!==focusedPreviewKey)?focusedPreviewKey:null);
+    if(!peek&&!toolbarMenuOpen&&!openCluster&&!hoveredCluster&&!visiblePreviewKey)return;
     const onKey=(event:KeyboardEvent)=>{
       if(event.key!=='Escape'||event.isComposing)return;
       if(toolbarMenuOpen){event.preventDefault();event.stopPropagation();setToolbarMenuOpen(false);return;}
-      if(openCluster){event.preventDefault();event.stopPropagation();setOpenCluster(null);return;}
+      if(openCluster||hoveredCluster){
+        event.preventDefault();event.stopPropagation();
+        const key=openCluster??hoveredCluster;
+        if(key)setDismissedClusterKey(key);
+        setOpenCluster(null);
+        setHoveredCluster(null);
+        return;
+      }
+      if(visiblePreviewKey){
+        event.preventDefault();event.stopPropagation();
+        setDismissedPreviewKey(visiblePreviewKey);
+        setHoveredPreviewKey(null);
+        setFocusedPreviewKey(null);
+        return;
+      }
       if(peek){event.preventDefault();event.stopPropagation();setPeek(null);}
     };
     document.addEventListener('keydown',onKey,true);
     return ()=>document.removeEventListener('keydown',onKey,true);
-  },[peek,toolbarMenuOpen,openCluster]);
+  },[peek,toolbarMenuOpen,openCluster,hoveredCluster,hoveredPreviewKey,focusedPreviewKey,dismissedPreviewKey]);
 
   const forgetSynced=(items:PassageAnnotation[])=>{
     for(const draft of session?.storage?.passages??[]){
-      if(items.some(item=>samePassage(item,draft.target)&&item.note===draft.text))draft.remove();
+      if(items.some(item=>samePassage(item,draft.target)&&item.note===draft.text&&item.color===draft.target.color))draft.remove();
     }
   };
   const read=async(signal=AbortSignal.timeout(15000))=>{
@@ -165,7 +215,13 @@ export default function PassageTools({
     if(session)read(abort.signal)
       .catch(err=>{if(!abort.signal.aborted&&!expired(err))setLoadError('私人划线暂时无法载入。');})
       .finally(()=>{if(!abort.signal.aborted)setLoading(false);});
-    else{setMarks(empty);setEditing(null);setPeek(null);setOpenCluster(null);setLoadError('');}
+    else{
+      setMarks(empty);setEditing(null);setInDeleteDialog(false);
+      setPeek(null);setOpenCluster(null);setHoveredCluster(null);
+      setHoveredPreviewKey(null);setFocusedPreviewKey(null);
+      setDismissedPreviewKey(null);setDismissedClusterKey(null);
+      pendingSwitchRef.current=null;setLoadError('');
+    }
     return ()=>{alive.current=false;abort.abort();};
   },[base,session]);
 
@@ -199,10 +255,16 @@ export default function PassageTools({
   const saveColor=async(chosen:AnnotationColor,targetOverride?:{passage:Passage;mark?:PassageAnnotation})=>{
     const source=targetOverride??pick;
     if(!session||!source||working.current||!valid(source.passage))return;
+    const sourceBodyKey=source.mark?.bodyKey??bodyKey;
+    if(editing&&!inDeleteDialog&&samePassage(editing.target,{...source.passage,bodyKey:sourceBodyKey})){
+      bridgeRef.current?.changeColor(chosen,!targetOverride);
+      if(!targetOverride)clear();
+      return;
+    }
     working.current=true;setBusy(true);setFeedback(null);
     const {mark,passage}=source;
     try{
-      const next=await writeMark(base,session.csrf,{...passage,bodyKey:mark?.bodyKey??bodyKey,color:chosen},mark,mark?.note??'');
+      const next=await writeMark(base,session.csrf,{...passage,bodyKey:sourceBodyKey,color:chosen},mark,mark?.note??'');
       if(!alive.current||session.signal.aborted)return;
       saved(next);
       if(!targetOverride)clear();
@@ -216,30 +278,85 @@ export default function PassageTools({
     }finally{working.current=false;if(alive.current)setBusy(false);}
   };
 
-  const openNote=({start,end,quote}:Passage,mark?:PassageAnnotation,fromList=false,deleting=false)=>{
-    if(!owner||busy||loadError||!valid({start,end,quote}))return;
-    const target={start,end,quote,bodyKey:mark?.bodyKey??bodyKey,color:mark?.color??color};
-    if(editing&&!editing.deleting&&!deleting&&samePassage(editing.target,target)){
-      setEditing(prev=>prev?{...prev,fromList:fromList||prev.fromList}:null);
-      clear();
-      onOpenPassages();
-      return;
-    }
-    if(editing&&!editing.deleting&&bridgeRef.current&&bridgeRef.current.abandon()==='cancelled')return;
+  const applyOpen=(passage:Passage,mark:PassageAnnotation|undefined,fromList:boolean,deleting:boolean)=>{
+    const target={start:passage.start,end:passage.end,quote:passage.quote,bodyKey:mark?.bodyKey??bodyKey,color:mark?.color??color};
     const draft=drafts.find(item=>samePassage(item.target,target));
-    setFeedback(null);setListIssue('');setPeek(null);setOpenCluster(null);
-    setEditing({target:mark?target:draft?.target??target,mark,fromList,deleting});
+    const entryId=mark?.id??`${target.bodyKey}:${target.start}:${target.end}`;
+    editingFromListRef.current=fromList;
+    lastListFocusIdRef.current=fromList?entryId:null;
+    setFeedback(null);setListIssue('');setPeek(null);setOpenCluster(null);setHoveredCluster(null);setHoveredPreviewKey(null);setFocusedPreviewKey(null);
+    setInDeleteDialog(deleting);
+    setEditing({key:passageKey(target),target:mark?target:draft?.target??target,mark,startDeleting:deleting});
     clear();
     if(!deleting)onOpenPassages();
   };
 
-  const closePassageEditor=(reason:'done'|'back'|'close')=>{
-    const wasFromList=!!editing?.fromList;
-    const wasDeleting=!!editing?.deleting;
+  const openNote=(passage:Passage,mark?:PassageAnnotation,fromList=false,deleting=false)=>{
+    if(!owner||busy||loadError||!valid(passage))return;
+    const key=passageKey({...passage,bodyKey:mark?.bodyKey??bodyKey});
+    if(editing&&editing.key===key){
+      if(inDeleteDialog)return;
+      pendingSwitchRef.current=null;
+      if(fromList){
+        editingFromListRef.current=true;
+        lastListFocusIdRef.current=mark?.id??`${mark?.bodyKey??bodyKey}:${passage.start}:${passage.end}`;
+      }
+      setPeek(null);setOpenCluster(null);setHoveredCluster(null);setHoveredPreviewKey(null);setFocusedPreviewKey(null);
+      clear();
+      if(deleting){
+        bridgeRef.current?.requestDelete();
+      }else{
+        onOpenPassages();
+        bridgeRef.current?.focus();
+      }
+      return;
+    }
+    if(editing){
+      if(inDeleteDialog)return;
+      const outcome=bridgeRef.current?bridgeRef.current.abandon('switch'):'closed';
+      if(outcome==='cancelled')return;
+      if(outcome==='pending'){
+        pendingSwitchRef.current={passage,mark,fromList,deleting};
+        onOpenPassages();
+        return;
+      }
+    }
+    applyOpen(passage,mark,fromList,deleting);
+  };
+
+  const restoreListFocus=()=>{
+    const targetId=lastListFocusIdRef.current;
+    requestAnimationFrame(()=>{
+      if(!portalHost)return;
+      const el=(targetId?portalHost.querySelector<HTMLElement>(`[data-passage-edit="${CSS.escape(targetId)}"],[data-passage-draft="${CSS.escape(targetId)}"]`):null)
+        ??portalHost.querySelector<HTMLElement>('[data-passage-edit],[data-passage-draft],.passage-filter-pills button');
+      el?.focus({preventScroll:true});
+    });
+  };
+
+  const closePassageEditor=(reason:'done'|'back'|'close'|'switch')=>{
+    if(reason==='switch'){
+      const next=pendingSwitchRef.current;
+      pendingSwitchRef.current=null;
+      if(next){
+        const nextBodyKey=next.mark?.bodyKey??bodyKey;
+        const latestMark=marksRef.current.find(m=>samePassage(m,{...next.passage,bodyKey:nextBodyKey}));
+        applyOpen(next.passage,latestMark??next.mark,next.fromList,next.deleting);
+      }else{
+        setEditing(null);
+        setInDeleteDialog(false);
+      }
+      return;
+    }
+    pendingSwitchRef.current=null;
+    const wasFromList=editingFromListRef.current;
+    const wasDeleteOnly=!!editing?.startDeleting&&inDeleteDialog;
     setEditing(null);
-    if(reason==='back'){onOpenPassages();return;}
-    if(reason==='close'||(reason==='done'&&!wasFromList&&!wasDeleting)){onCloseWorkspace();return;}
-    if(reason==='done'&&wasFromList){onOpenPassages();return;}
+    setInDeleteDialog(false);
+    if(reason==='back'){onOpenPassages();restoreListFocus();return;}
+    if(!workspaceOpenRef.current)return;
+    if(reason==='close'||(reason==='done'&&!wasFromList&&!wasDeleteOnly)){onCloseWorkspace();return;}
+    if(reason==='done'&&wasFromList){onOpenPassages();restoreListFocus();return;}
   };
 
   useLayoutEffect(()=>{
@@ -249,17 +366,17 @@ export default function PassageTools({
       done:()=>bridgeRef.current?.finish('done'),
       backToList:()=>bridgeRef.current?.finish('back'),
       tryClose:()=>{
-        if(!editing||editing.deleting)return 'closed';
-        const outcome=bridgeRef.current?bridgeRef.current.abandon():'closed';
-        if(outcome==='closed')setEditing(null);
+        if(!editing||inDeleteDialog)return 'closed';
+        const outcome=bridgeRef.current?bridgeRef.current.abandon('close'):'closed';
+        if(outcome==='closed'){setEditing(null);setInDeleteDialog(false);}
         return outcome;
       },
     });
     return ()=>onRegisterActions(null);
-  },[editing,onRegisterActions]);
+  },[editing,inDeleteDialog,onRegisterActions]);
 
   useLayoutEffect(()=>{
-    const isEdit=!!editing&&!editing.deleting;
+    const isEdit=!!editing&&!inDeleteDialog;
     const status=isEdit&&bridge?bridge.status:loading?'载入中…':loadError?'载入失败':pending?'有草稿':`${visible.length} 条`;
     const attention=isEdit&&bridge?bridge.attention:!!loadError||pending;
     onStateChange({
@@ -272,14 +389,14 @@ export default function PassageTools({
       view:isEdit?'edit':'list',
       comparing:!!bridge?.comparing,
     });
-  },[visible.length,editing,bridge,loading,loadError,pending,onStateChange]);
+  },[visible.length,editing,inDeleteDialog,bridge,loading,loadError,pending,onStateChange]);
 
   const disabled=busy||checking||loading||!!loadError;
   const notedCount=visible.filter(m=>m.note.trim()).length;
   const highlightOnlyCount=visible.length-notedCount;
   const filteredMarks=listFilter==='noted'?visible.filter(m=>m.note.trim())
     :listFilter==='highlight'?visible.filter(m=>!m.note.trim()):visible;
-  const currentEditing=!!editing&&!editing.deleting;
+  const currentEditing=!!editing&&!inDeleteDialog;
 
   return <>
     {owner&&!checking&&<div role="status" aria-live="polite" aria-atomic="true" className="passage-feedback">
@@ -288,29 +405,52 @@ export default function PassageTools({
       <div className="passage-margin-rail" aria-label="段落笔记标记">
         {markerClusters.map(cluster=>cluster.marks.length===1?(()=>{
           const mark=cluster.marks[0]!;
-          return <div key={cluster.key} className="passage-margin-cluster" style={{top:cluster.top}}>
+          const previewOpen=(hoveredPreviewKey===cluster.key||focusedPreviewKey===cluster.key)&&dismissedPreviewKey!==cluster.key;
+          return <div key={cluster.key} className="passage-margin-cluster" style={{top:cluster.top}}
+            onMouseEnter={()=>{if(dismissedPreviewKey!==cluster.key)setHoveredPreviewKey(cluster.key);}}
+            onMouseLeave={()=>{
+              setHoveredPreviewKey(prev=>prev===cluster.key?null:prev);
+              if(focusedPreviewKey!==cluster.key)setDismissedPreviewKey(prev=>prev===cluster.key?null:prev);
+            }}
+            onFocus={()=>{if(dismissedPreviewKey!==cluster.key)setFocusedPreviewKey(cluster.key);}}
+            onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node)){
+              setFocusedPreviewKey(prev=>prev===cluster.key?null:prev);
+              if(hoveredPreviewKey!==cluster.key)setDismissedPreviewKey(prev=>prev===cluster.key?null:prev);
+            }}}>
             <button type="button" className="passage-margin-marker" data-color={mark.color}
-              aria-label={'查看选区笔记：'+mark.quote.slice(0,32)} onClick={()=>{setPeek(null);openNote(mark,mark);}}>
+              aria-label={'查看选区笔记：'+mark.quote.slice(0,32)} onClick={()=>{setPeek(null);setHoveredPreviewKey(null);setFocusedPreviewKey(null);openNote(mark,mark);}}>
               <IconMessage size={13}/>
             </button>
-            <div className="passage-margin-preview" role="tooltip">
+            {previewOpen&&<div className="passage-margin-preview" role="tooltip">
               <div className="passage-margin-preview-quote" data-color={mark.color}>{mark.quote}</div>
               <div className="passage-margin-preview-note">{mark.note}</div>
-            </div>
+            </div>}
           </div>;
-        })():<div key={cluster.key} className="passage-margin-cluster" style={{top:cluster.top}} data-open={openCluster===cluster.key||undefined}>
-          <button type="button" className="passage-margin-marker is-cluster"
-            aria-label={`查看此处 ${cluster.marks.length} 条选区笔记`} aria-expanded={openCluster===cluster.key}
-            onClick={()=>setOpenCluster(prev=>prev===cluster.key?null:cluster.key)}>
-            <span>{cluster.marks.length}</span>
-          </button>
-          <div className="passage-margin-chooser">
-            {cluster.marks.map(mark=><button key={mark.id} type="button" onClick={()=>{setOpenCluster(null);openNote(mark,mark);}}>
-              <i data-color={mark.color} aria-hidden="true"/>
-              <span><strong>{mark.quote.slice(0,26)}{mark.quote.length>26?'…':''}</strong><em>{mark.note}</em></span>
-            </button>)}
-          </div>
-        </div>)}
+        })():(()=>{
+          const chooserOpen=openCluster===cluster.key||(hoveredCluster===cluster.key&&dismissedClusterKey!==cluster.key);
+          return <div key={cluster.key} className="passage-margin-cluster" style={{top:cluster.top}} data-open={chooserOpen||undefined}
+            onMouseEnter={()=>{if(dismissedClusterKey!==cluster.key)setHoveredCluster(cluster.key);}}
+            onMouseLeave={()=>{setHoveredCluster(prev=>prev===cluster.key?null:prev);setDismissedClusterKey(prev=>prev===cluster.key?null:prev);}}
+            onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node)){setOpenCluster(prev=>prev===cluster.key?null:prev);setHoveredCluster(prev=>prev===cluster.key?null:prev);}}}>
+            <button type="button" className="passage-margin-marker is-cluster"
+              aria-label={`查看此处 ${cluster.marks.length} 条选区笔记`} aria-expanded={chooserOpen}
+              onClick={()=>{
+                setDismissedClusterKey(null);
+                setOpenCluster(prev=>{
+                  if(prev===cluster.key){setHoveredCluster(null);return null;}
+                  return cluster.key;
+                });
+              }}>
+              <span>{cluster.marks.length}</span>
+            </button>
+            {chooserOpen&&<div className="passage-margin-chooser">
+              {cluster.marks.map(mark=><button key={mark.id} type="button" onClick={()=>{setOpenCluster(null);setHoveredCluster(null);openNote(mark,mark);}}>
+                <i data-color={mark.color} aria-hidden="true"/>
+                <span><strong>{mark.quote.slice(0,26)}{mark.quote.length>26?'…':''}</strong><em>{mark.note}</em></span>
+              </button>)}
+            </div>}
+          </div>;
+        })())}
       </div>,
       body.current,
     )}
@@ -327,10 +467,10 @@ export default function PassageTools({
         </Fragment>)}
       </div>}
       {owner&&!checking&&<button type="button" disabled={disabled} onClick={()=>openNote(pick.passage,pick.mark)}><IconMessage size={15}/>笔记</button>}
-      {owner&&!checking?<div className="passage-more">
+      {owner&&!checking?<div ref={toolbarMoreRef} className="passage-more">
         <button type="button" aria-label="更多操作" title="更多操作" aria-haspopup="menu" aria-expanded={toolbarMenuOpen}
           onClick={()=>setToolbarMenuOpen(v=>!v)}><IconMore size={15}/></button>
-        {toolbarMenuOpen&&<div role="menu" className="passage-menu">
+        {toolbarMenuOpen&&<div ref={toolbarMenuRef} role="menu" className="passage-menu" data-placement={toolbarMenuAbove?'top':undefined}>
           <button type="button" role="menuitem" onClick={()=>{
             const target=pick.passage;
             setToolbarMenuOpen(false);
@@ -390,7 +530,7 @@ export default function PassageTools({
             .map(({target})=><li key={target.bodyKey+':'+target.start+':'+target.end} data-color={target.color}>
               <blockquote>{target.quote}</blockquote>
               <div className="passage-entry-actions">{target.bodyKey!==bodyKey&&<span className="passage-entry-badge">早前版本</span>}
-                <button type="button" onClick={()=>openNote(target,marks.find(item=>samePassage(item,target)),true)}>查看草稿</button>
+                <button type="button" data-passage-draft={target.bodyKey+':'+target.start+':'+target.end} onClick={()=>openNote(target,marks.find(item=>samePassage(item,target)),true)}>查看草稿</button>
               </div>
             </li>)}</ul>
         </section>}
@@ -400,7 +540,7 @@ export default function PassageTools({
               if(locateMark(mark,false))setListIssue('');
               else setListIssue(mark.bodyKey===bodyKey?'这段文字目前无法定位，可展开正文中的代码块后重试。':'新版正文中未找到唯一可见的相同选段，已保留早前摘录。');
             }}>{mark.bodyKey===bodyKey?'定位原文':'在新版中查找'}</button>
-            <button type="button" onClick={()=>openNote(mark,mark,true)}>{mark.note.trim()?'编辑笔记':'添加笔记'}</button>
+            <button type="button" data-passage-edit={mark.id} onClick={()=>openNote(mark,mark,true)}>{mark.note.trim()?'编辑笔记':'添加笔记'}</button>
             <button type="button" onClick={()=>onQuoteToArticle(mark,mark.bodyKey)}>引用到整篇</button>
           </>}/>:<p className="note-window-hint">{visible.length?'当前筛选下没有内容。':'本文还没有划线。选中正文即可高亮、写笔记或引用到整篇笔记。'}</p>}
         {listIssue&&<p role="status" className="passage-hint">{listIssue}</p>}
@@ -409,10 +549,12 @@ export default function PassageTools({
     {modal?.kind==='share'&&<PassageDialog title="分享这段文字" returnTo={body} onClose={()=>{setModal(null);resume();}}>
       <PassageShare quote={modal.passage.quote} title={title} credit={credit} url={passageUrl(bodyKey,modal.passage)}/>
     </PassageDialog>}
-    {editing&&session&&<PassageNote base={base} session={session} selection={editing} body={body}
+    {editing&&session&&<PassageNote key={editing.key} base={base} session={session} selection={editing} body={body}
       portalHost={portalHost} visible={workspaceOpen&&currentEditing}
       canLocate={editing.target.bodyKey===bodyKey} checking={checking} reload={read} onSaved={saved}
-      onDirtyChange={onDirtyChange} onBridgeChange={setBridge} onClose={closePassageEditor}
+      onDirtyChange={onDirtyChange} onDeletingChange={setInDeleteDialog} onEnsureVisible={onOpenPassages}
+      onCancelPendingSwitch={()=>{pendingSwitchRef.current=null;}}
+      onBridgeChange={setBridge} onClose={closePassageEditor}
       onLocate={()=>{
         const targetMark=editing.mark??visible.find(m=>samePassage(m,editing.target));
         if(targetMark){locateMark(targetMark,false);}
@@ -423,6 +565,8 @@ export default function PassageTools({
         setMarks(items=>items.filter(item=>item.id!==mark.id));
         setFeedback({text:mark.note.trim()?'划线及笔记已删除':'划线已删除'});
         setEditing(null);
+        setInDeleteDialog(false);
+        if(editingFromListRef.current&&workspaceOpenRef.current)restoreListFocus();
       }}/>}
   </>;
 }

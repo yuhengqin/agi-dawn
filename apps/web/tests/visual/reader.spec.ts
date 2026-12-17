@@ -17,7 +17,7 @@ async function pinFonts(page: Page) {
     @font-face { font-family: VisualSans; font-weight: 400; src: url("/visual-400.ttf"); }
     @font-face { font-family: VisualSans; font-weight: 700; src: url("/visual-700.ttf"); }
     :root { --font-sans: VisualSans; --font-mono: KaTeX_Typewriter, VisualSans; }
-    :root dialog blockquote { font-family: VisualSans; }
+    :root :is(dialog, .note-window) blockquote { font-family: VisualSans; }
   ` });
   await page.evaluate(async () => {
     for (const font of ["400 16px VisualSans", "700 16px VisualSans", "13px KaTeX_Typewriter", "18px KaTeX_Main"]) {

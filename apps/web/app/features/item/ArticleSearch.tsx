@@ -7,7 +7,7 @@ import {revealRangeHorizontally} from '../../lib/reading-position';
 
 const fields={title:'标题',summary:'摘要',source:'来源',topic:'主题',body:'正文'};
 const blocks='address,article,aside,blockquote,br,caption,dd,details,div,dl,dt,figcaption,figure,footer,h1,h2,h3,h4,h5,h6,header,hr,li,main,nav,ol,p,pre,section,summary,table,tbody,td,tfoot,th,thead,tr,ul,[data-parallel]';
-const excluded='[hidden],[aria-hidden="true"],button,script,style,svg,.code-block-head,.code-block-lines';
+const excluded='[hidden],[aria-hidden="true"],button,script,style,svg,.code-block-head,.code-block-lines,.passage-margin-rail';
 
 /** Keep inline markup continuous, but never join words across block boundaries or toolbars. */
 function textMatches(root:HTMLElement,words:string[]):Range[]{

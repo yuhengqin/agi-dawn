@@ -42,12 +42,12 @@ function viewportSize() {
   };
 }
 
-function clampRect(rect: WindowRect, vw: number, vh: number): WindowRect {
-  const maxW = Math.max(240, vw - MARGIN * 2);
+function clampRect(rect: WindowRect, vw: number, vh: number, rightSafe = MARGIN): WindowRect {
+  const maxW = Math.max(240, vw - rightSafe - MARGIN);
   const maxH = Math.max(200, vh - MARGIN * 2);
   const width = Math.min(Math.max(rect.width, Math.min(MIN_W, maxW)), maxW);
   const height = Math.min(Math.max(rect.height, Math.min(MIN_H, maxH)), maxH);
-  const x = Math.min(Math.max(rect.x, MARGIN), Math.max(MARGIN, vw - width - MARGIN));
+  const x = Math.min(Math.max(rect.x, MARGIN), Math.max(MARGIN, vw - width - rightSafe));
   const y = Math.min(Math.max(rect.y, MARGIN), Math.max(MARGIN, vh - height - MARGIN));
   return {x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height)};
 }
@@ -81,10 +81,12 @@ function loadRect(hasFloatingTools: boolean): WindowRect {
         typeof parsed.height === "number" && Number.isFinite(parsed.height)
       ) {
         const {vw, vh} = viewportSize();
+        const rightSafe = hasFloatingTools ? 80 : MARGIN;
         return clampRect(
           {x: parsed.x, y: parsed.y, width: parsed.width, height: parsed.height},
           vw,
           vh,
+          rightSafe,
         );
       }
     }
@@ -163,17 +165,18 @@ export default function NoteWindow({
   const interaction = useRef<Interaction | null>(null);
 
   useEffect(() => {
+    const rightSafe = hasFloatingTools ? 80 : MARGIN;
     const onResize = () => {
       const {vw, vh} = viewportSize();
       setRect(prev => {
-        const clamped = clampRect(prev, vw, vh);
+        const clamped = clampRect(prev, vw, vh, rightSafe);
         latestRect.current = clamped;
         return clamped;
       });
     };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
-  }, []);
+  }, [hasFloatingTools]);
 
   useEffect(() => {
     if (mode !== "minimized" && windowRef.current && !windowRef.current.contains(document.activeElement)) {
@@ -217,23 +220,24 @@ export default function NoteWindow({
     const dx = event.clientX - current.startX;
     const dy = event.clientY - current.startY;
     const {vw, vh} = viewportSize();
+    const rightSafe = hasFloatingTools ? 80 : MARGIN;
 
     if (current.kind === "drag") {
-      const next = clampRect({...current.origin, x: current.origin.x + dx, y: current.origin.y + dy}, vw, vh);
+      const next = clampRect({...current.origin, x: current.origin.x + dx, y: current.origin.y + dy}, vw, vh, rightSafe);
       latestRect.current = next;
       setRect(next);
       return;
     }
 
     const {dir, origin} = current;
-    const minW = Math.min(MIN_W, Math.max(240, vw - MARGIN * 2));
+    const minW = Math.min(MIN_W, Math.max(240, vw - rightSafe - MARGIN));
     const minH = Math.min(MIN_H, Math.max(200, vh - MARGIN * 2));
     let left = origin.x;
     let top = origin.y;
     let right = origin.x + origin.width;
     let bottom = origin.y + origin.height;
 
-    if (dir.includes("e")) right = Math.min(vw - MARGIN, Math.max(left + minW, origin.x + origin.width + dx));
+    if (dir.includes("e")) right = Math.min(vw - rightSafe, Math.max(left + minW, origin.x + origin.width + dx));
     if (dir.includes("s")) bottom = Math.min(vh - MARGIN, Math.max(top + minH, origin.y + origin.height + dy));
     if (dir.includes("w")) left = Math.max(MARGIN, Math.min(right - minW, origin.x + dx));
     if (dir.includes("n")) top = Math.max(MARGIN, Math.min(bottom - minH, origin.y + dy));
@@ -306,6 +310,7 @@ export default function NoteWindow({
       tabIndex={-1}
       className="note-window"
       data-mode={mode}
+      data-unified={tabs ? "true" : undefined}
       data-dragging={dragging ? "true" : undefined}
       data-reading-controls
       style={style}

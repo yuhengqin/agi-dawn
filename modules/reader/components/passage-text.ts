@@ -55,8 +55,10 @@ export function passageHash(bodyKey:string,{start,end}:Passage){
 }
 
 export function formatPassageQuote(bodyKey:string,passage:Passage){
-  const lines=passage.quote.trim().split(/\r?\n/).map(line=>`> ${line}`).join('\n');
-  return `${lines}\n>\n> —— [定位原文](${passageHash(bodyKey,passage)})`;
+  const lines=passage.quote.trim().split(/\r?\n/)
+    .map(line=>`> ${line.replace(/^(\s*(?:>\s*)*)\[(?=[^\]]+\]:)/,'$1\\[')}`)
+    .join('\n');
+  return `${lines}\n\n—— [定位原文](${passageHash(bodyKey,passage)})`;
 }
 
 export function passageUrl(bodyKey:string,passage:Passage){

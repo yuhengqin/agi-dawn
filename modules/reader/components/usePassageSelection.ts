@@ -30,6 +30,7 @@ export function usePassageSelection(
   const toolbar=useRef<HTMLDivElement>(null);
   const index=useRef<ReturnType<typeof indexPassages>|null>(null);
   const painted=useRef<Array<{mark:PassageAnnotation;ranges:Range[]}>>([]);
+  const locatedHash=useRef('');
   const readIndex=()=>index.current??=indexPassages(body.current!);
   const clear=()=>{
     const selection=document.getSelection();
@@ -43,34 +44,38 @@ export function usePassageSelection(
       const range=pick.ranges[0],selection=document.getSelection();
       if(!toolbar.current||!range||!body.current?.contains(range.commonAncestorContainer))return;
       if(!pick.pinned&&selection){selection.removeAllRanges();selection.addRange(range);}
-      toolbar.current.querySelector<HTMLButtonElement>('[data-passage-share]')?.focus({preventScroll:true});
+      (toolbar.current.querySelector<HTMLButtonElement>('[data-passage-share]')??toolbar.current.querySelector<HTMLButtonElement>('.passage-more button'))?.focus({preventScroll:true});
     });
   };
   const computeMarkers=useEffectEvent(()=>{
     const root=body.current;
     if(!root){setMarkerClusters([]);return;}
     const rootRect=root.getBoundingClientRect();
-    const raw:Array<{mark:PassageAnnotation;top:number}>=[];
+    const raw:Array<{mark:PassageAnnotation;top:number;lineTop:number;lineBottom:number}>=[];
     for(const {mark,ranges} of painted.current){
       if(!mark.note.trim())continue;
       const rects=ranges.flatMap(range=>[...range.getClientRects()]).filter(r=>r.width>0&&r.height>0);
       const anchor=rects.at(-1)??ranges.at(-1)?.endContainer.parentElement?.closest('.code-block')?.getBoundingClientRect();
       if(!anchor)continue;
       const top=Math.max(0,Math.round(anchor.top-rootRect.top+(anchor.height-24)/2));
-      raw.push({mark,top});
+      raw.push({mark,top,lineTop:anchor.top-rootRect.top,lineBottom:anchor.bottom-rootRect.top});
     }
     raw.sort((a,b)=>a.top-b.top||a.mark.start-b.mark.start);
-    const groups:MarginMarkerCluster[]=[];
+    const groups:Array<MarginMarkerCluster&{lineTop:number;lineBottom:number}>=[];
     for(const item of raw){
       const prev=groups.at(-1);
-      if(prev&&Math.abs(item.top-prev.top)<26){
+      if(prev&&item.lineTop<prev.lineBottom-2&&item.lineBottom>prev.lineTop+2){
         prev.marks.push(item.mark);
         prev.key+='+'+item.mark.id;
+        prev.lineTop=Math.min(prev.lineTop,item.lineTop);
+        prev.lineBottom=Math.max(prev.lineBottom,item.lineBottom);
       }else{
-        groups.push({key:item.mark.id,top:item.top,marks:[item.mark]});
+        const top=prev?Math.max(item.top,prev.top+26):item.top;
+        groups.push({key:item.mark.id,top,marks:[item.mark],lineTop:item.lineTop,lineBottom:item.lineBottom});
       }
     }
-    setMarkerClusters(previous=>clustersEqual(previous,groups)?previous:groups);
+    const next=groups.map(({key,top,marks})=>({key,top,marks}));
+    setMarkerClusters(previous=>clustersEqual(previous,next)?previous:next);
   });
   const paint=useEffectEvent(()=>{
     if(!body.current)return;
@@ -127,6 +132,7 @@ export function usePassageSelection(
   };
   const locateHash=(hash:string,scroll=true)=>{
     const match=/^#passage-([0-9a-f]{64})-(\d{1,10})-(\d{1,10})$/.exec(hash);
+    locatedHash.current=match?hash:'';
     const ranges=match&&match[1]===bodyKey?passageRanges(readIndex(),Number(match[2]),Number(match[3])):[];
     paintRanges('passage-shared',ranges);
     setLinkMessage(match&&!ranges.length?'正文已更新或选段已折叠，暂时无法定位这段摘录。':'');
@@ -134,7 +140,7 @@ export function usePassageSelection(
     return ranges.length>0;
   };
   const shared=useEffectEvent((scroll:boolean)=>{
-    locateHash(location.hash,scroll);
+    locateHash(scroll?location.hash:(locatedHash.current||location.hash),scroll);
   });
   const readSelection=useEffectEvent(()=>{
     if(locked||!body.current||toolbar.current?.contains(document.activeElement))return;
@@ -228,8 +234,18 @@ export function anchorPosition(ranges:Range[],width:number,height:number){
   let left=Math.max(8,Math.min(vw-width-8,line.left+(line.width-width)/2));
   const noteWin=document.querySelector<HTMLElement>('.note-window:not([data-mode="minimized"])')?.getBoundingClientRect();
   if(noteWin&&top<noteWin.bottom&&top+height>noteWin.top&&left+width>noteWin.left-8&&left<noteWin.right+8){
-    if(noteWin.left-width-12>=8)left=Math.min(left,noteWin.left-width-12);
-    else if(noteWin.top-height-8>=safeTop)top=noteWin.top-height-8;
+    const leftCand=noteWin.left-width-12;
+    const rightCand=noteWin.right+12;
+    const horizontal:number[]=[];
+    if(leftCand>=8)horizontal.push(leftCand);
+    if(rightCand<=vw-width-8)horizontal.push(rightCand);
+    if(horizontal.length){
+      left=horizontal.sort((a,b)=>Math.abs(a-left)-Math.abs(b-left))[0]!;
+    }else if(noteWin.top-height-8>=safeTop){
+      top=noteWin.top-height-8;
+    }else if(noteWin.bottom+8<=vh-height-8){
+      top=noteWin.bottom+8;
+    }
   }
   return {left:Math.round(left),top:Math.round(top)};
 }

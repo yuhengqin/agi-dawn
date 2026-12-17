@@ -3,11 +3,13 @@
   --passage-pink: #ba526e;
   --passage-blue: #3e75b5;
   --passage-ink: var(--ink);
+  --passage-danger: var(--hot);
 }
 [data-theme="dark"] {
-  --passage-yellow: #81672d;
+  --passage-yellow: #6d5622;
   --passage-pink: #ef99af;
   --passage-blue: #8db9ee;
+  --passage-danger: #f38f79;
 }
 ::highlight(passage-yellow) { background-color: var(--passage-yellow); color: var(--ink); }
 ::highlight(passage-pink) { text-decoration: underline solid var(--passage-pink) 2px; }
@@ -63,10 +65,12 @@
 .passage-more-btn:hover { background: var(--bg-sunk); color: var(--ink); }
 .passage-menu {
   position: absolute; top: calc(100% + 6px); right: 0; z-index: 60;
-  display: flex; flex-direction: column; min-width: 172px; padding: 4px;
+  display: flex; flex-direction: column; min-width: 172px;
+  max-height: calc(100dvh - 24px); overflow-y: auto; padding: 4px;
   border: 1px solid var(--line-strong); border-radius: var(--radius-control);
   background: var(--raised); box-shadow: var(--shadow-pop);
 }
+.passage-menu[data-placement="top"] { top: auto; bottom: calc(100% + 6px); }
 .passage-menu :is(button,a) {
   display: flex; align-items: center; justify-content: flex-start; gap: 7px;
   width: 100%; min-height: 34px; padding: 0 10px; border-radius: var(--radius-mark);
@@ -74,11 +78,11 @@
 }
 .passage-menu :is(button,a):hover { background: var(--bg-sunk); }
 .passage-menu-sep { height: 1px; margin: 4px 6px; background: var(--line); }
-.passage-menu .passage-menu-danger { color: var(--hot); }
+.passage-menu .passage-menu-danger { color: var(--passage-danger); }
 .passage-menu .passage-menu-danger:hover { background: var(--hot-soft); }
 
 .passage-peek {
-  position: fixed; z-index: 54; width: min(360px, calc(100vw - 24px));
+  position: fixed; z-index: 56; width: min(360px, calc(100vw - 24px));
   border: 1px solid var(--line-strong); border-radius: var(--radius-panel);
   background: var(--surface); color: var(--ink); box-shadow: var(--shadow-pop);
   overflow: hidden;
@@ -95,7 +99,7 @@
   display: flex; align-items: center; gap: 6px;
   padding: 8px 10px; border-top: 1px solid var(--line); background: var(--surface-2);
 }
-.passage-peek-danger { margin-inline-start: auto; color: var(--hot); border-color: color-mix(in srgb, var(--hot) 35%, var(--line)); }
+.passage-peek-danger { margin-inline-start: auto; color: var(--passage-danger); border-color: color-mix(in srgb, var(--passage-danger) 35%, var(--line)); }
 .passage-peek-danger:hover:not(:disabled) { background: var(--hot-soft); }
 
 .passage-margin-rail {
@@ -122,16 +126,14 @@
 .passage-margin-marker:is(:hover,:focus-visible) { color: var(--accent); border-color: var(--accent); background: var(--raised); }
 
 .passage-margin-preview, .passage-margin-chooser {
-  display: none; position: absolute; right: calc(100% + 8px); top: 0; z-index: 52;
+  display: grid; gap: 6px; position: absolute; right: calc(100% + 8px); top: 0; z-index: 52;
   width: min(290px, calc(100vw - 48px)); padding: 10px 12px;
   border: 1px solid var(--line-strong); border-radius: var(--radius-control);
   background: var(--raised); box-shadow: var(--shadow-pop);
   font-size: 13px; line-height: 1.5; text-align: left;
 }
-.passage-margin-cluster:is(:hover,:focus-within) > .passage-margin-preview,
-.passage-margin-cluster[data-open="true"] > .passage-margin-chooser,
-.passage-margin-cluster:hover > .passage-margin-chooser {
-  display: grid; gap: 6px;
+.passage-margin-preview::after, .passage-margin-chooser::after {
+  content: ""; position: absolute; top: 0; bottom: 0; right: -12px; width: 12px;
 }
 .passage-margin-preview-quote {
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
@@ -168,6 +170,7 @@
 .passage-editor-pane, .passage-list-pane {
   flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 10px;
 }
+.passage-editor-pane { overflow-y: auto; overscroll-behavior: contain; }
 .passage-editor-pane[hidden], .passage-list-pane[hidden] { display: none; }
 .passage-quote-card {
   position: relative; flex-shrink: 0; padding: 8px 10px 8px 12px;
@@ -187,7 +190,7 @@
   mask-image: linear-gradient(to bottom, #000 58%, transparent);
 }
 .passage-quote-card[data-expanded="true"] blockquote {
-  display: block; max-height: 28dvh; overflow-y: auto; mask-image: none;
+  display: block; max-height: min(140px, 22dvh); overflow-y: auto; mask-image: none;
 }
 .passage-quote-actions {
   display: flex; align-items: center; gap: 12px; margin-top: 4px;
@@ -205,16 +208,16 @@
   padding: 6px 10px; border-radius: var(--radius-control); background: var(--bg-sunk);
   font-size: 12px; color: var(--ink-2);
 }
-.passage-alert { color: var(--hot); font-size: 13px; flex-shrink: 0; }
+.passage-alert { color: var(--passage-danger); font-size: 13px; flex-shrink: 0; }
 .passage-editor-field {
-  flex: 1 1 auto; min-height: 150px; display: flex; flex-direction: column;
+  flex: 1 0 132px; min-height: 132px; display: flex; flex-direction: column;
 }
 .passage-editor-field textarea {
-  flex: 1 1 auto; min-height: 150px; width: 100%; padding: 12px;
+  flex: 1 0 132px; min-height: 132px; width: 100%; padding: 12px;
   border: 1px solid var(--line-strong); border-radius: var(--radius-control);
   background: var(--bg); color: var(--ink); font: inherit; font-size: 15px; line-height: 1.7; resize: none;
 }
-.passage-editor-field textarea:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+.passage-editor-field textarea:focus { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: -1px; }
 
 .passage-filter-pills { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .passage-filter-pills button {
@@ -275,6 +278,8 @@
 .passage-entries li blockquote {
   margin: 0; padding: 0; border: 0; color: var(--ink-2);
   white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55;
+}
+.passage-list-pane .passage-entries li blockquote {
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
 }
 .passage-entry-note {

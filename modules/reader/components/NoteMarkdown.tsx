@@ -1,4 +1,5 @@
 import type {ReactNode} from "react";
+import {Link} from "react-router";
 import Markdown, {type Components} from "react-markdown";
 import remarkGfm from "remark-gfm";
 import "./notes.css";
@@ -7,7 +8,7 @@ const H3 = ({children}: {children?: ReactNode}) => <h3>{children}</h3>;
 const H4 = ({children}: {children?: ReactNode}) => <h4>{children}</h4>;
 const H5 = ({children}: {children?: ReactNode}) => <h5>{children}</h5>;
 
-function markdownComponents(onLocatePassage?: (hash: string) => void): Components {
+function markdownComponents(onLocatePassage?: (hash: string) => void, articleHref?: string): Components {
   return {
     h1: H3,
     h2: H4,
@@ -19,11 +20,16 @@ function markdownComponents(onLocatePassage?: (hash: string) => void): Component
       const safe = typeof href === "string" ? href.trim() : "";
       if (!safe) return <span>{children}</span>;
       if (safe.startsWith("#passage-")) {
-        return <a href={safe} className="note-passage-link" onClick={event => {
-          if (!onLocatePassage) return;
-          event.preventDefault();
-          onLocatePassage(safe);
-        }}>{children}</a>;
+        if (onLocatePassage) {
+          return <a href={safe} className="note-passage-link" onClick={event => {
+            event.preventDefault();
+            onLocatePassage(safe);
+          }}>{children}</a>;
+        }
+        if (articleHref) {
+          return <Link to={articleHref + safe} className="note-passage-link">{children}</Link>;
+        }
+        return <a href={safe} className="note-passage-link">{children}</a>;
       }
       return <a href={safe} target="_blank" rel="noopener noreferrer">{children}</a>;
     },
@@ -40,10 +46,10 @@ function markdownComponents(onLocatePassage?: (hash: string) => void): Component
 const plugins = [remarkGfm];
 
 /** Renders saved or drafted article notes safely as formatted Markdown without raw HTML. */
-export default function NoteMarkdown({text, className = "", onLocatePassage}: {text: string; className?: string; onLocatePassage?: (hash: string) => void}) {
+export default function NoteMarkdown({text, className = "", onLocatePassage, articleHref}: {text: string; className?: string; onLocatePassage?: (hash: string) => void; articleHref?: string}) {
   return (
     <div className={className ? `prose reader-note ${className}` : "prose reader-note"}>
-      <Markdown remarkPlugins={plugins} components={markdownComponents(onLocatePassage)}>{text}</Markdown>
+      <Markdown remarkPlugins={plugins} components={markdownComponents(onLocatePassage, articleHref)}>{text}</Markdown>
     </div>
   );
 }
