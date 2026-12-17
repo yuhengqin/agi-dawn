@@ -2,10 +2,10 @@ import { SITE } from "@agidawn/site";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { Route } from "./+types/source";
-import { supportsSourcePreview, REPLACEABLE_SOURCE_KINDS, type AdminSource, type AdminSourceDetail, type AdminSourcePreview, type AdminSourceUpdate } from "@agidawn/contracts/admin";
+import { supportsSourcePreview, REPLACEABLE_SOURCE_KINDS, type AdminJobResult, type AdminSource, type AdminSourceDetail, type AdminSourcePreview, type AdminSourceUpdate } from "@agidawn/contracts/admin";
 import { adminRead } from "../../lib/admin.server";
 import { takeTextareaDraft } from "../../lib/hydration";
-import { useAdminAction } from "../../features/admin/action";
+import { jobMessage, useAdminAction } from "../../features/admin/action";
 import { bj, duration, num } from "../../features/admin/format";
 import { HEALTH_LABEL, KIND_LABEL, MODE_LABEL, TIER_LABEL, VISIBILITY_LABEL, PROCESSING_LABEL, RUN_LABEL } from "../../features/admin/labels";
 import { AdminRecord, useDraftGuard, useAdminDraft, useAdminRecord } from "../../features/admin/draft";
@@ -51,7 +51,8 @@ export default function SourceDetail({ loaderData, params }: Route.ComponentProp
 function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
   const {record, reload} = useAdminRecord(loaderData, "/api/admin/sources/" + encodeURIComponent(loaderData.source.id));
   const { source: s, runs, items, stats, history } = record;
-  const { run, pending, busy } = useAdminAction();
+  const [task,setTask]=useState("");
+  const { run, pending, busy, failure } = useAdminAction();
   const { draft, update: setDraft, conflict, reset, notice, failed } = useAdminDraft(reload, draftOf(s), fieldLabels, {
     kind: KIND_LABEL, participation_mode: MODE_LABEL, tier: TIER_LABEL,
   });
@@ -151,7 +152,11 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
           >
             {editablePreview ? "预览当前配置" : "预览已保存配置"}
           </Button>}
-          {s.kind !== "external" && <Button disabled={busy} busy={pending === "fetch"} onClick={() => run("POST", `${base}/fetch`, undefined, { label: "fetch", success: "已加入采集队列" })}>
+          {s.kind !== "external" && <Button disabled={busy} busy={pending === "fetch"} onClick={async () => {
+            setTask("");
+            const result=await run<AdminJobResult>("POST", `${base}/fetch`, undefined, {label:"fetch"});
+            if(result!==null)setTask(jobMessage(result,"采集任务"));
+          }}>
             按已保存配置采集
           </Button>}
           <Button disabled={busy} tone={s.enabled ? "danger" : "primary"} onClick={event => { event.currentTarget.focus({ preventScroll: true }); setDialog("toggle"); }}>
@@ -160,6 +165,8 @@ function SourceEditor({ loaderData }: { loaderData: AdminSourceDetail }) {
         </>
       }
     >
+      {task&&<p role="status" className="mb-3 text-sm">{task}</p>}
+      {failure?.label==="fetch"&&<p role="alert" className="text-hot">{failure.message}</p>}
       <p className="mb-3 text-sm text-ink-3">{editablePreview?"预览使用当前草稿，不收录文章，可能产生费用。":supportsSourcePreview(s.kind)?"预览只读取已保存配置。":"此类型不支持预览。"}{s.kind!=="external" && "手动采集使用已保存配置，可能产生费用。"}</p>
       <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-3">
         <Stat

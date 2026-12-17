@@ -118,7 +118,7 @@ for (const engine of [chromium, webkit]) test(`desktop sidebar keeps navigation 
         for await (const chunk of req) feedbackBody += chunk;
         if (feedbackRequests === 1) await pendingFeedback;
         res.statusCode = feedbackRequests === 1 ? 429 : 201;
-        return feedbackRequests === 1 ? { detail: "请稍后再试" } : { id: 42 };
+        return feedbackRequests === 1 ? { detail: "请稍后再试" } : feedbackRequests===2 ? {id:0} : { id: 42 };
       }
       if (url.pathname.startsWith("/api/admin/")) {
         res.statusCode = 401;
@@ -225,8 +225,11 @@ for (const engine of [chromium, webkit]) test(`desktop sidebar keeps navigation 
     await expect(feedback.getByRole("alert")).toContainText("请稍后再试");
     await expect(message).toHaveValue("弹窗反馈草稿");
     await feedback.getByRole("button", { name: "发送反馈" }).click();
+    await expect(feedback.getByRole("alert")).toContainText("提交结果未确认");
+    await expect(message).toHaveValue("弹窗反馈草稿");await expect(screenshot).toBeVisible();
+    await feedback.getByRole("button", { name: "发送反馈" }).click();
     await expect(feedback).toContainText("#42");
-    assert.equal(feedbackRequests, 2);
+    assert.equal(feedbackRequests, 3);
     assert(feedbackBody.includes(url));
     assert(feedbackBody.includes('filename="feedback.png"'));
     await page.keyboard.press("Escape");

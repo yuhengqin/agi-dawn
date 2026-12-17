@@ -1183,6 +1183,19 @@ test('re-fix regressions: return-to-list across related reads, continuous wheel 
     await expect(searchbox).not.toBeFocused();
     await page.getByRole('button',{name:'清除搜索',exact:true}).click();
     await expect(page.getByLabel('最近搜索',{exact:true})).toBeVisible();
+    await page.evaluate(()=>{
+      for(const key of ['removeItem','setItem'] as const){
+        const original=Storage.prototype[key];
+        Storage.prototype[key]=function(this:Storage,...args:string[]){
+          if(args[0]==='agidawn-recent-searches'){Reflect.set(Storage.prototype,key,original);throw new Error('storage unavailable');}
+          return Reflect.apply(original,this,args);
+        };
+      }
+    });
+    const clear=page.getByRole('button',{name:'清空历史'}),undo=page.getByRole('button',{name:'撤销'});
+    await clear.click();await expect(page.getByText(/未能清空/)).toBeVisible();await expect(undo).toHaveCount(0);
+    await clear.click();await undo.click();await expect(page.getByText(/未能恢复/)).toBeVisible();
+    await undo.click();await expect(clear).toBeVisible();
     await page.getByLabel('最近搜索',{exact:true}).locator('button').first().focus();
     await page.keyboard.press('Escape');
     await expect(page.getByLabel('最近搜索',{exact:true})).toHaveCount(0);

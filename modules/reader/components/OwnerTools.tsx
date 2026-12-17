@@ -8,7 +8,7 @@ import {onDownloadDeparture} from "./download-departure.ts";
 import {OwnerRequestError,hasOwnerSession,OWNER_SESSION_ENDED,ownerMe,ownerRequest,ownerDownload} from "../client.ts";
 import type {ReaderState,PersonalReading,ReadArticles,ReaderNote,Passage} from "../contracts.ts";
 import {createArticleNote} from "./article-note.ts";
-import type {NoteView} from "./note-editor.ts";
+import {saveTip,type NoteView} from "./note-editor.ts";
 import {articleNoteLimit,openNoteDrafts} from "./note-drafts.ts";
 import {libraryReturn,noteReviewHref,withLibrarySearch} from "../library-navigation.ts";
 import {formatPassageQuote} from "./passage-text.ts";
@@ -25,6 +25,7 @@ const initialPassageState:PassageWorkspaceState={
 export default function OwnerTools({articleId,initial,headerActions,articleListUrl="/",libraryReturnSearch="",passages,recommendations,classificationDirty=false}:{articleId:string;initial?:PersonalReading;headerActions?:HTMLElement|null;articleListUrl?:string;libraryReturnSearch?:string;passages?:ArticlePassages;recommendations?:RecommendationStatus;classificationDirty?:boolean}) {
   const [state,setState]=useState<ReaderState|null>(null),[note,setNote]=useState<NoteView<ReaderNote>|null>(null);
   const [message,setMessage]=useState(""),[error,setError]=useState("");
+  const [loadFailed,setLoadFailed]=useState(false),[retry,setRetry]=useState(0);
   const [checking,setChecking]=useState(true),[busy,setBusy]=useState(false);
   const editor=useRef<ReturnType<typeof createArticleNote>|null>(null);
   const [passageDirty,setPassageDirty]=useState(false);
@@ -51,7 +52,7 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
   const invalidateDownload=()=>{generation.current++;if(downloadUrl.current){URL.revokeObjectURL(downloadUrl.current);downloadUrl.current=null;}};
   const clear=(expired=true)=>{
     invalidateDownload();editor.current?.dispose(expired);editor.current=null;
-    setState(null);setNote(null);setMessage('');setError('');
+    setLoadFailed(false);setState(null);setNote(null);setMessage('');setError('');
     setWindowMode("closed");setActiveTab("article");setView("read");setPassageState(initialPassageState);
     setArticleJustSaved(false);
     focusEditor.current=false;caret.current=null;openerRef.current=null;hashHandled.current="";hasOpenedTab.current=false;
@@ -99,10 +100,11 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
     let active=true;const abort=new AbortController();
     let loading:Promise<void>|null=null;
     async function load(recheck:boolean){
-      let started=generation.current;
+      let started=generation.current,confirmed=false;
       try{
         if((recheck||!initial)&&!await hasOwnerSession(recheck))return;
         if(!active||started!==generation.current)return;
+        confirmed=true;
         const {csrf,dev}=await ownerMe(abort.signal);
         if(!active||started!==generation.current)return;
         if(editor.current){
@@ -115,9 +117,10 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
         const storage=dev?null:await openNoteDrafts(articleId,csrf,value.note);
         if(!active||started!==generation.current)return;
         editor.current=createArticleNote(base,csrf,value.note,storage,setNote,()=>setArticleJustSaved(true));
-        setState(value.state);
+        setLoadFailed(false);setState(value.state);
       }catch(error){
         if(active&&error instanceof OwnerRequestError&&error.status===401)clear();
+        else if(active&&confirmed&&started===generation.current&&!editor.current)setLoadFailed(true);
       }finally{if(active)setChecking(false);}
     }
     const read=(recheck:boolean)=>loading??=load(recheck).finally(()=>{loading=null;});
@@ -139,7 +142,7 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
     const expired=()=>{if(active){clear();setChecking(false);}};window.addEventListener(OWNER_SESSION_ENDED,expired);
     window.addEventListener("focus",verify);window.addEventListener("pageshow",verify);document.addEventListener("visibilitychange",verify);
     return()=>{active=false;abort.abort();editor.current?.dispose();editor.current=null;window.removeEventListener(OWNER_SESSION_ENDED,expired);window.removeEventListener("focus",verify);window.removeEventListener("pageshow",verify);document.removeEventListener("visibilitychange",verify);};
-  },[base]);
+  },[base,retry]);
   const ids=recommendations?.ids,updateRead=recommendations?.update,authenticated=!!state;
   useLayoutEffect(()=>{
     if(!ids||!updateRead)return;
@@ -313,6 +316,8 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
     onQuoteToArticle={quoteToArticle} onRegisterLocateHash={handleRegisterLocateHash}
     onRegisterActions={handleRegisterActions} onStateChange={handlePassageState}/></Suspense>;
   const control=editor.current;
+  if(loadFailed&&!checking)return <div role="alert" className="my-3 text-sm text-hot">私人阅读工具加载失败。
+    <button type="button" className={button} onClick={()=>setRetry(value=>value+1)}>重试加载</button></div>;
   if(!state||!note||!control||checking)return <>{selectionTools}</>;
   const {saved,text:draft,recovery,problem,review,saving}=note;
   const articleHref=withLibrarySearch("/admin/reader/articles/"+articleId,libraryReturnSearch);
@@ -361,7 +366,7 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
   const windowAttention=unified&&activeTab==="passages"?passageState.attention:(!!problem||!!recovery);
   const accessibleTitle=unified?(activeTab==="article"?"整篇笔记":passageState.view==="edit"?"选区笔记":"本文划线与笔记"):undefined;
   const canArticleSave=dirty&&!problem&&!saving;
-  const articleSaveTip=saving?"保存中…":articleJustSaved?"已保存":canArticleSave?"立即保存 (Ctrl+S)":"已同步 (Ctrl+S)";
+  const articleSaveTip=saveTip(note,canArticleSave);
   const articleExportTip=dirty||recovery?"导出已保存笔记 Markdown（不含当前草稿）":"导出整篇笔记 Markdown";
 
   return <>{selectionTools}

@@ -328,16 +328,18 @@ export function addRecentSearch(query: string) {
 }
 
 export function clearRecentSearches() {
-  writeRaw(KEYS.recentSearches, null);
+  if (!writeRaw(KEYS.recentSearches, null)) return false;
   invalidate(KEYS.recentSearches);
+  return true;
 }
 
 export function restoreRecentSearches(cleared:string[]){
   const merged=getRecentSearches().slice();
   const known=new Set(merged.map(term=>term.toLowerCase()));
   for(const term of cleared)if(!known.has(term.toLowerCase())){merged.push(term);known.add(term.toLowerCase());}
-  writeRaw(KEYS.recentSearches,JSON.stringify(merged.slice(0,RECENT_SEARCH_LIMIT)));
+  if(!writeRaw(KEYS.recentSearches,JSON.stringify(merged.slice(0,RECENT_SEARCH_LIMIT))))return false;
   invalidate(KEYS.recentSearches);
+  return true;
 }
 
 // the page the reader was on (feedback records where a problem was seen)

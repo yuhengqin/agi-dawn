@@ -12,7 +12,7 @@ test("only the owner can confirm article deletion, review a conflict and restore
   const title="课程限时优惠",source="Fixture";
   const others=Array.from({length:26},(_,i)=>feedItem({id:"course-"+i,title:"课程 "+i}));
   const deletedAt="2026-12-01T18:30:00.000Z",expiresAt="2026-12-08T18:30:00.000Z";
-  let trashed=false,attempts=0,previews=0,signedIn=false;
+  let trashed=false,attempts=0,previews=0,signedIn=false,failedLoad=false;
   const web=await startWebServer(fakeApi(async(url,res,req)=>{
     if(url.pathname==="/api/site/articles")return readerPage(trashed?others:[...others,feedItem({id,title})],url);
     if(url.pathname==="/api/site/sources"||url.pathname==="/api/site/categories")return {items:[]};
@@ -27,7 +27,10 @@ test("only the owner can confirm article deletion, review a conflict and restore
       previews++;
       return {title,source,version:String(previews),hasNote:previews>2,starred:previews>1,annotations:previews>2?2:0,selectionNotes:previews>2?1:0,pins:previews>2?1:0};
     }
-    if(url.pathname===base&&req.method==="GET")return {state:{starred:false,status:"to-read",version:0},note:{text:"",version:0}};
+    if(url.pathname===base&&req.method==="GET"){
+      if(!failedLoad){failedLoad=true;res.statusCode=503;return {};}
+      return {state:{starred:false,status:"to-read",version:0},note:{text:"",version:0}};
+    }
     if(url.pathname===base+"/note"&&req.method==="PUT"){res.statusCode=503;return {};}
     if(req.method==="DELETE"||req.method==="POST"){
       assert.equal(req.headers["x-csrf-token"],"fixture");
@@ -51,7 +54,9 @@ test("only the owner can confirm article deletion, review a conflict and restore
     const session=page.waitForResponse(r=>r.url().endsWith("/api/auth/session"));
     await visit(page,url);await session;
     await expect(trigger).toHaveCount(0);assert.equal(previews,0);
+    await expect(page.getByText(/私人阅读工具加载失败/)).toHaveCount(0);
     signedIn=true;await visit(page,url);
+    await page.getByRole("button",{name:"重试加载"}).click();
     const dialog=page.getByRole("dialog",{name:/移入回收站/});
     const move=dialog.getByRole("button",{name:"移入回收站",exact:true});
     const confirm=dialog.getByRole("button",{name:"仍要删除",exact:true});
@@ -422,6 +427,7 @@ test("a new passage draft is encrypted, scoped to its exact passage and session,
     request.fail=true;
     await select(1);await field.fill("本机独立草稿");await button("关闭").click();
     await expect(dialog.getByRole("alert")).toContainText("保存结果未确认");
+    await expect(button("立即保存").locator("..")).toHaveAttribute("data-tip","保存失败");
     await field.press("Control+s");
     await page.waitForTimeout(1100);
     assert.equal(writes.length,1);
@@ -675,9 +681,15 @@ test('late private saves cannot restore owner state after the quiet session prob
 
 test('private reading skips the history list but keeps downloads, previous reading position and exact citation links',async()=>{
   const browser=await chromium.launch();
-  let historyRequests=0;
+  let historyRequests=0,zipAttempts=0,retries=0;
   const time='2026-10-28T18:30:00.000Z',snapshot={id:'current',articleId:'book',title:'Book',sourceName:'Source',createdAt:time,bodyRevision:2,status:'complete',quality:'ready',issues:[],resources:[],bodyHtml:'<p>正文</p>',outline:[],originalUrl:'https://example.org'};
-  const web=await startWebServer(fakeApi(url=>{
+  const web=await startWebServer(fakeApi((url,res)=>{
+    if(url.pathname.endsWith('/export.zip')){
+      if(!zipAttempts++){res.statusCode=503;return {detail:'failed'};}
+      res.setHeader('Content-Type','application/zip');res.setHeader('Content-Disposition','attachment; filename="original.zip"');
+      res.end('zip');return;
+    }
+    if(url.pathname.endsWith('/retry')){retries++;return {queued:false};}
     if(url.pathname==='/api/admin/me')return {name:'Owner',csrf:'fixture'};
     if(url.pathname==='/api/admin/reader/articles/book')return {article:{id:'book',title:'Book',classificationVersion:0,category:null,topicSlugs:[]},note:{text:'',version:0},state:{status:'read',version:1},currentSnapshot:snapshot};
     if(url.pathname==='/api/site/categories')return {items:[]};
@@ -698,10 +710,14 @@ test('private reading skips the history list but keeps downloads, previous readi
     await expect(page.getByRole('main')).not.toContainText(/归档版本|历史版本|对比版本|正文修订|已完整保存/);
     const download=page.getByRole('link',{name:'下载离线 ZIP'});
     await expect(download).toHaveAttribute('href','/api/admin/reader/snapshots/current/export.zip');
+    await download.click();await expect(page.getByRole('alert')).toContainText('下载失败');await expect(page).toHaveURL(articleUrl);
+    const file=page.waitForEvent('download');await page.getByRole('button',{name:'重试下载'}).click();
+    assert.equal((await file).suggestedFilename(),'original.zip');assert.equal(zipAttempts,2);
     await previous.press('Enter');await expect(page).toHaveURL(/snapshots\/old\?/);
     await expect(download).toHaveAttribute('href','/api/admin/reader/snapshots/old/export.zip');
     await expect(page.getByText(/有 1 张图片暂不可用/)).toBeVisible();
-    await expect(page.getByRole('button',{name:'重试缺失图片'})).toBeVisible();
+    await page.getByRole('button',{name:'重试缺失图片'}).click();
+    await expect(page.getByText(/图片已归档完成/)).toBeVisible();assert.equal(retries,1);
     await expect(page.getByRole('main')).not.toContainText(/internal error|missing\.png/);
     await page.getByRole('link',{name:'查看当前文章'}).click();
     // The snapshot has its own return link. Check both links on the destination after navigation.
@@ -781,7 +797,7 @@ test('reading without headings stops after conflicts or failures, flushes on hid
         if(url.pathname==='/api/admin/reader/articles/plain-ui')return {article:{id:'plain-ui',title:snapshot.title,classificationVersion:0,category:null,topicSlugs:[]},note,state,currentSnapshot:snapshot};
       }
     }));
-    const context=await browser.newContext({reducedMotion:'reduce'});await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);const page=await context.newPage();await visit(page,web.origin+'/admin/reader/articles/plain-ui');await expect(page.getByText('正在载入阅读位置…',{exact:true})).toHaveCount(0);await page.mouse.wheel(0,1200);await expect(page.getByRole('alert')).toContainText('另一窗口已更新');const conflicted=attempts;await page.mouse.wheel(0,400);await page.waitForTimeout(1100);assert.equal(attempts,conflicted);
+    const context=await browser.newContext({reducedMotion:'reduce'});await context.addCookies([{name:'testowner',value:'1',url:web.origin}]);const page=await context.newPage();await visit(page,web.origin+'/admin/reader/articles/plain-ui');await expect(page.getByText('正在载入阅读位置…',{exact:true})).toHaveCount(0);await page.mouse.wheel(0,1200);await expect(page.getByRole('alert')).toContainText('另一窗口已更新');await expect(page.getByRole('button',{name:'载入阅读位置',exact:true})).toBeInViewport();const conflicted=attempts;await page.mouse.wheel(0,400);await page.waitForTimeout(1100);assert.equal(attempts,conflicted);
     mode=0;await page.getByRole('button',{name:'载入阅读位置',exact:true}).click();await page.getByRole('button',{name:/继续阅读/}).click();await page.mouse.wheel(0,200);await expect.poll(()=>position?.version).toBe(2);assert.equal(position!.anchor,null);
     await page.mouse.wheel(0,300);await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));await expect.poll(()=>position?.version).toBe(3);
     mode=503;await page.mouse.wheel(0,400);await expect(page.getByRole('alert')).toContainText('已停止自动保存');const failed=attempts;await page.mouse.wheel(0,200);await page.waitForTimeout(1100);assert.equal(attempts,failed);
@@ -1004,6 +1020,7 @@ test("whole notes recover a failed draft only in its session, compare stale cont
     await field.fill("本机待恢复内容");
     await button("立即保存").click();
     await expect(win.getByRole("alert")).toContainText("保存失败");
+    await expect(button("立即保存").locator("..")).toHaveAttribute("data-tip","保存失败");
     await expect(page.getByRole("status",{name:"操作提示"})).toContainText("笔记保存结果未确认");
     await page.waitForTimeout(1100);
     assert.equal(writes.length,1);

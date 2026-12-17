@@ -50,7 +50,7 @@ export function useAdminRecord<T>(initial: T, path: string) {
   const [fresh, setFresh] = useState<{ initial: T; value: T }>();
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), [initial, path]);
-  async function reload() {
+  async function reload(onLoaded?: (value:T)=>void) {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
@@ -61,7 +61,7 @@ export function useAdminRecord<T>(initial: T, path: string) {
     if (response.status === 401) return expireSession();
     if (!response.ok) throw new Error("无法读取已保存的内容");
     const value = await response.json() as T;
-    if (!controller.signal.aborted) setFresh({ initial, value });
+    if (!controller.signal.aborted) { setFresh({ initial, value }); onLoaded?.(value); }
   }
   return { record: fresh && fresh.initial === initial ? fresh.value : initial, reload };
 }

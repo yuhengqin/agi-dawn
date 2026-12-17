@@ -1,5 +1,5 @@
 // Body processing is independent of automatic collection and never invokes a model.
-import type { AdminRuns, BeforeJson, RetryScope } from "@agidawn/contracts/admin";
+import type { AdminJobResult, AdminRuns, BeforeJson, RetryScope } from "@agidawn/contracts/admin";
 import { audit, Conflict } from "../audit.ts";
 import type { PgBoss } from "pg-boss";
 import { sql, type Db, type Tx } from "../db.ts";
@@ -12,24 +12,32 @@ const MAX_EXTRACT_FAILURES = 3;
 
 export async function queueProcessing(articleId: string, opts: {refresh?:boolean; db?: Db } = {}): Promise<string | null> {
   if(!opts.db)return sql.begin(tx=>queueProcessing(articleId,{...opts,db:tx}));
+  return (await requestProcessing(articleId,{...opts,db:opts.db})).jobId;
+}
+
+export async function requestProcessing(articleId: string, opts: {refresh?:boolean; db: Db }): Promise<AdminJobResult> {
   const db = opts.db;
   if(opts.refresh)await db`UPDATE articles SET body_refresh_requested_at=clock_timestamp(),processing_attempts=0,processing_error=NULL,processing_retry_at=NULL WHERE id=${articleId} AND deleted_at IS NULL`;
   await publishArticleTx(db as Tx, articleId);
-  return queuePublished(db, articleId);
+  return submitPublished(db, articleId);
 }
 
 /** Use only inside the transaction that already published this material. */
 export async function queuePublished(db: Db, articleId: string): Promise<string | null> {
+  return (await submitPublished(db,articleId)).jobId;
+}
+
+async function submitPublished(db: Db, articleId: string): Promise<AdminJobResult> {
   const [a] = await db<{ body_status: string; participation_mode: string; kind: string; url: string;body_refresh_requested_at:Date|null;x_post:{tweetId?:string}|null }[]>`
     SELECT a.body_status,a.body_refresh_requested_at,a.x_post, s.participation_mode, s.kind, a.url FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = ${articleId} AND a.deleted_at IS NULL`;
-  if (!a) return null;
+  if (!a) return {jobId:null,status:"skipped"};
   if (a.body_status === "ok"&&!a.body_refresh_requested_at || a.participation_mode !== "editorial" || !pageFetchable(a.url, a.kind)&&!a.x_post?.tweetId) {
     await db`UPDATE articles SET processing_state = 'skipped', processing_queued_at = NULL, processing_retry_at = NULL WHERE id = ${articleId}`;
-    return null;
+    return {jobId:null,status:"skipped"};
   }
   const jobId=await enqueue(QUEUES.extractBody, { articleId }, { singletonKey: articleId }, db);
   await db`UPDATE articles SET processing_state = 'new', processing_queued_at = ${jobId?new Date():null} WHERE id = ${articleId}`;
-  return jobId;
+  return jobId ? {jobId,status:"queued"} : {jobId:null,status:"existing"};
 }
 
 export async function processArticle(articleId: string): Promise<{ state: string; retryAt?: Date }> {

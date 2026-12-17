@@ -4,7 +4,7 @@ import { Link, useRevalidator } from "react-router";
 import { useEffect } from "react";
 import type { Route } from "./+types/runs";
 import { CONFIRMED_RETRY_PATH, RETRY_VERSION, type AdminRetryResult, type AdminReceiptIssue, type AdminRuns, type RetryScope } from "@agidawn/contracts/admin";
-import { AdminRecord } from "../../features/admin/draft";
+import { AdminRecord, useAdminRecord } from "../../features/admin/draft";
 import { adminRead } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
 import { HEALTH_LABEL, RECEIPT_LABEL, RUN_LABEL } from "../../features/admin/labels";
@@ -28,11 +28,30 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
   return <AdminRecord value={loaderData}>{r=><Overview r={r}/>}</AdminRecord>;
 }
 
-function Overview({r}:{r:AdminRuns}) {
+function Overview({r:initial}:{r:AdminRuns}) {
+  const {record:r,reload}=useAdminRecord(initial,"/api/admin/runs");
   const refresh = useRevalidator();
-  const { run, pending } = useAdminAction();
+  const { run, pending, failure } = useAdminAction();
   const [receipt, setReceipt] = useState<AdminReceiptIssue | null>(null);
   const [billed, setBilled] = useState("");
+  const [locked,setLocked]=useState<number[]>([]);
+  const [checking,setChecking]=useState(false);
+  const [checkMessage,setCheckMessage]=useState("");
+  const needsCheck=receipt!==null&&locked.includes(receipt.id);
+  async function checkReceipt(){
+    if(!receipt||checking)return;
+    setChecking(true);
+    try{
+      await reload(data=>{
+        const fresh=data.receipts.issues.find(item=>item.id===receipt.id&&item.status==="unknown");
+        if(!fresh){setCheckMessage("这张回执已不在待核对明细中，请关闭后查看运行与审计记录。");return;}
+        setReceipt(fresh);setBilled("");
+        setLocked(items=>items.filter(id=>id!==fresh.id));
+        setCheckMessage("最新状态仍为未知，请核实供应商记录、重新选择计费结论并检查依据。");
+      });
+    }catch{setCheckMessage("无法读取最新回执，请重试核对。");}
+    finally{setChecking(false);}
+  }
   const [requeue, setRequeue] = useState<RetryScope | null>(null);
   const [retryFailed, setRetryFailed] = useState(false);
   const hasVersions = r.errors.length <= 20 && r.errors.every(e =>
@@ -141,7 +160,7 @@ function Overview({r}:{r:AdminRuns}) {
               { key: "w", label: "服务", className: "min-w-28 [overflow-wrap:anywhere]", render: (x) => <span>{x.service}{x.model ? ` · ${x.model}` : ""}</span> },
               { key: "p", label: "用途", className: "min-w-28 [overflow-wrap:anywhere]", render: (x) => (x.subject && /^[\w-]{10,}$/.test(x.subject) && x.purpose.includes("analy") ? <Link className="text-accent" to={`/admin/content/${x.subject}`}>{x.purpose}</Link> : x.purpose) },
               { key: "e", label: "错误", render: (x) => <span className="line-clamp-2 text-[12px] text-ink-3 [overflow-wrap:anywhere]" title={x.error ?? ""}>{x.error}</span> },
-              { key: "a", label: "操作", className: "sticky right-0 bg-surface", render: (x) => (x.status === "unknown" ? <Button size="sm" onClick={event => { event.currentTarget.focus({ preventScroll: true }); setBilled(""); setReceipt(x); }}>核对</Button> : null) },
+              { key: "a", label: "操作", className: "sticky right-0 bg-surface", render: (x) => (x.status === "unknown" ? <Button size="sm" onClick={event => { event.currentTarget.focus({ preventScroll: true }); setCheckMessage(""); setBilled(""); setReceipt(x); }}>核对</Button> : null) },
             ]}
           />
         </Card>
@@ -245,11 +264,24 @@ function Overview({r}:{r:AdminRuns}) {
         title={`核对回执 #${receipt?.id ?? ""}`}
         description="自动恢复后仍未知的请求需要人工放行。核对计费情况；暂时无法核对但已获准恢复时，选择计费未知并写明授权。放行后会再次调用，可能重复计费。"
         confirmLabel="记录并放行"
-        confirmDisabled={!billed}
-        busy={pending === "release-"+receipt?.id}
+        confirmDisabled={!billed || needsCheck}
+        busy={checking || pending === "release-"+receipt?.id}
         onClose={() => setReceipt(null)}
-        onSubmit={async (note) => (await run("POST", `/api/admin/receipts/${receipt!.id}/release`, { billed: billed === "unknown" ? null : billed === "true", note }, { label: "release-"+receipt!.id, success: "已放行" })) !== null}
+        onSubmit={async note=>{
+          if(!receipt||needsCheck)return false;
+          setCheckMessage("");
+          const result=await run<{id:number;status:string}>("POST", `/api/admin/receipts/${receipt.id}/release`,
+            {billed:billed==="unknown"?null:billed==="true",note},
+            {label:"release-"+receipt.id,success:"已放行",accept:value=>value?.id===receipt.id&&value.status==="failed"});
+          if(!result)setLocked(ids=>[...ids,receipt.id]);
+          return !!result;
+        }}
       >
+        {needsCheck&&<div role="alert" className="text-sm text-hot">
+          {failure?.label==="release-"+receipt?.id&&failure.message} 放行结果未确认，请先核对最新状态。
+          <Button busy={checking} onClick={checkReceipt}>重新核对回执</Button>
+        </div>}
+        {checkMessage&&<p role="status">{checkMessage}</p>}
         <Field label="供应商是否计费">
           <Select required disabled={pending !== null} value={billed} onChange={(e) => setBilled(e.target.value)}>
             <option value="" disabled>请选择核对结果</option>

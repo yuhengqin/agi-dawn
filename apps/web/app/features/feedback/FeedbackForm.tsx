@@ -163,6 +163,9 @@ export function FeedbackForm({ from = "", visible = true, onClose, onSubmitted }
       const body = await res.json().catch(() => ({}));
       if (request.signal.aborted) return;
       if (!res.ok) return setState({ kind: "error", message: body.detail ?? "提交失败，请稍后再试。" });
+      if (res.status !== 201 || !Number.isSafeInteger(body?.id) || body.id < 1) {
+        return setState({ kind: "error", message: "未收到有效的反馈编号，提交结果未确认。已保留输入，请先核对再提交。" });
+      }
       writeDraft(null);
       pendingDraft.current = undefined;
       setState({ kind: "done", id: body.id });

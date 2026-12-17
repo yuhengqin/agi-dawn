@@ -139,14 +139,15 @@ export const archiveRoutes: NonNullable<ServerModule["http"]> = (app, { adminHan
       const snapshotId = (req.params as { snapshotId: string }).snapshotId;
       const snapshot = await readSnapshot(snapshotId);
       if (!snapshot) throw missing();
-      if (snapshot.status !== "complete") {
-        await sql.begin(async (tx) => {
-          await tx`UPDATE reader_snapshots SET status='pending',attempts=0 WHERE id=${snapshotId} AND status<>'complete'`;
-          await tx`UPDATE reader_snapshot_assets SET status='pending',error=NULL WHERE snapshot_id=${snapshotId} AND status='failed'`;
-          await enqueueOn(archiveQueue, { snapshotId }, { singletonKey: snapshotId }, tx);
-        });
-      }
-      return { queued: snapshot.status !== "complete" };
+      return sql.begin(async (tx) => {
+        const [current] = await tx`SELECT status FROM reader_snapshots WHERE id=${snapshotId} FOR UPDATE`;
+        if (!current) throw missing();
+        if (current.status === "complete") return { queued: false };
+        await tx`UPDATE reader_snapshots SET status='pending',attempts=0 WHERE id=${snapshotId}`;
+        await tx`UPDATE reader_snapshot_assets SET status='pending',error=NULL WHERE snapshot_id=${snapshotId} AND status='failed'`;
+        await enqueueOn(archiveQueue, { snapshotId }, { singletonKey: snapshotId }, tx);
+        return { queued: true };
+      });
     }),
   );
 };

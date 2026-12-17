@@ -39,12 +39,17 @@ test("each receipt needs a fresh billing choice and reason, including after canc
     await page.keyboard.press("Escape");await open.last().click();
     await expect(billed).toHaveValue("");await expect(reason).toHaveValue("");
     await reason.fill("第二张");await expect(submit).toBeDisabled();
-    await billed.selectOption("false");await submit.click();await expect(submit).toBeEnabled();
+    await billed.selectOption("false");await submit.click();await expect(submit).toBeDisabled();
+    await expect(dialog.getByRole("alert")).toContainText("需要核对");
     await expect(page.getByRole("status",{name:"操作提示"})).toHaveText("需要核对");
     await expect(reason).toHaveValue("第二张");await expect(billed).toHaveValue("false");
     assert.deepEqual(commands,[{billed:false,note:"第二张"}]);
     await dialog.getByRole("button",{name:"取消"}).click();await open.last().click();
     await expect(billed).toHaveValue("");await expect(reason).toHaveValue("");
+    await reason.fill("核对依据");await billed.selectOption("false");await expect(submit).toBeDisabled();
+    await dialog.getByRole("button",{name:"重新核对回执"}).click();
+    await expect(billed).toHaveValue("");await expect(reason).toHaveValue("核对依据");
+    await billed.selectOption("true");await expect(submit).toBeEnabled();
   }finally{await browser.close();await web.stop();}
 });
 
@@ -88,6 +93,37 @@ test("an expired session during filtering clears edits and signs back into the f
   }finally{await browser.close();await web.stop();}
 });
 
+test("feedback moderation waits for one response and keeps a rejected reason",async()=>{
+  let calls=0;
+  const gates=Array.from({length:4},()=>Promise.withResolvers<void>());
+  const web=await startWebServer(fakeApi(async(url,res,req)=>{
+    if(url.pathname==="/api/admin/feedback")return {
+      rows:[{id:7,content:"Sample",source_hash:"demo",email:"sample@example.org",note:"",status:"new",created_at:stamp,updated_at:stamp}],
+      counts:{new:1},bans:[{source_hash:"other",created_at:stamp}],page:1};
+    if(req.method!=="GET"&&url.pathname.includes("/feedback")){
+      await gates[calls++]!.promise;res.statusCode=503;return {detail:"暂时无法处理"};
+    }
+    return owner(url);
+  }));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage();await visit(page,web.origin+"/admin/feedback");
+    await page.getByText("更多操作",{exact:true}).click();
+    const dialog=page.getByRole("dialog");
+    for(const [index,name] of ["删除资料","封禁来源","临时封禁邮箱","解除"].entries()){
+      const trigger=page.getByRole("button",{name,exact:true});
+      if(index<3){await trigger.click();await dialog.getByRole("textbox").fill("处理依据");}
+      const submit=index<3?dialog.locator("button[type=submit]"):trigger;
+      await submit.click();await expect(submit).toBeDisabled();await expect(submit).toHaveAttribute("aria-busy","true");
+      await submit.press("Enter");await expect.poll(()=>calls).toBe(index+1);
+      gates[index]!.resolve();
+      await expect((index<3?dialog:page).getByRole("alert")).toContainText("暂时无法处理");
+      if(index<3){await expect(dialog.getByRole("textbox")).toHaveValue("处理依据");await page.keyboard.press("Escape");}
+    }
+    assert.equal(calls,4);
+  }finally{for(const gate of gates)gate.resolve();await browser.close();await web.stop();}
+});
+
 test("temporary identity failure keeps feedback edits and a failed refresh cannot revive erased details",async()=>{
   let meOffline=false,unavailable=false;
   const web=await startWebServer(fakeApi(async(url,res)=>{
@@ -127,6 +163,7 @@ test("temporary identity failure keeps feedback edits and a failed refresh canno
 test("temporarily restricted publications can still be explicitly withdrawn",async()=>{
   const commands:unknown[]=[];
   const web=await startWebServer(fakeApi(async(url,res,req)=>{
+    if(url.pathname.endsWith("/limited/rerun"))return {jobId:null};
     if(url.pathname==="/api/admin/content/limited")return {article:{id:"limited",title:"受限文章",body_issues:[]},
       publication:{title:"受限文章",tags:[],visibility:"withdrawn",eligible:false},override:{visibility:commands.length?"withdrawn":null,version:3}};
     if(url.pathname.endsWith("/visibility")){commands.push(await jsonBody(req));return {ok:true};}
@@ -135,6 +172,8 @@ test("temporarily restricted publications can still be explicitly withdrawn",asy
   const browser=await chromium.launch();
   try {
     const page=await browser.newPage();await visit(page,web.origin+"/admin/content/limited");
+    await page.getByRole("button",{name:"重新提取正文"}).click();
+    await expect(page.getByText(/正文任务提交结果未确认/)).toBeVisible();
     const withdraw=page.getByRole("button",{name:"下架",exact:true});
     await page.getByLabel("状态修改原因").fill("编辑决定");await withdraw.click();
     await expect(page.getByRole("dialog")).toContainText("未设置 → 已下架");

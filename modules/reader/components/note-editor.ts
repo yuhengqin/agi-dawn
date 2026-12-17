@@ -16,6 +16,16 @@ export interface NoteView<T extends SavedNote> {
   localFailed: boolean;
 }
 
+export function noteStatus(view: NoteView<SavedNote>) {
+  return view.comparing ? "载入中…" : view.problem === "failed" ? "保存失败" : view.problem ? "待核对" :
+    view.saving ? "保存中…" : view.dirty ? "未保存" : view.recovery ? "有草稿" : "已同步";
+}
+
+export function saveTip(view: NoteView<SavedNote>, enabled: boolean) {
+  const status = noteStatus(view);
+  return enabled ? "立即保存 (Ctrl+S)" : status === "已同步" ? "已同步 (Ctrl+S)" : status;
+}
+
 // Escaped long notes and quotes may exceed the browser's keepalive quota.
 export function writeOptions(csrf: string, body: unknown) {
   return {csrf, keepalive: new Blob([JSON.stringify(body)]).size <= 65536, signal: AbortSignal.timeout(15000)};

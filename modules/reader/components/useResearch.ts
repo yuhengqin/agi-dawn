@@ -33,6 +33,7 @@ export function useResearch(home:ResearchHome,article:string|null){
   const [result,setResult]=useState<(ResearchResults&Search)|null>(null);
   const [searching,setSearching]=useState(false),[pending,setPending]=useState(false);
   const [error,setError]=useState(''),[problem,setProblem]=useState(''),[notice,setNotice]=useState('');
+  const [listError,setListError]=useState("");
   const [uncertain,setUncertain]=useState(false);
   const active=workspace?.question;
   const dirty=!!active&&active.memo!==draft;
@@ -147,12 +148,12 @@ export function useResearch(home:ResearchHome,article:string|null){
     setPending(true);
     try{
       const data=await ownerRequest<{items:ResearchHome['questions']}>(base,'GET',undefined,{signal:abort.signal});
-      if(!abort.signal.aborted){setQuestions(data.items);setProblem('');toast('专题列表已更新');}
-    }catch{if(!abort.signal.aborted)setProblem('未能更新专题列表，请重试。');}
+      if(!abort.signal.aborted){setQuestions(data.items);setListError('');toast('专题列表已更新');}
+    }catch{if(!abort.signal.aborted)setListError('未能更新专题列表，请重试。');}
     finally{if(!abort.signal.aborted){writing.current=null;setPending(false);}}
   };
   return {
-    input,scope,setScope,sort,setSort,
+    input,scope,setScope,sort,setSort,listError,
     searchTopic:()=>{if(active){setInput(active.question);setScope("all");void find(active.question,'all',null);}},
     editInput:(value:string)=>{setInput(value);setExclude(undefined);setError('');},
     find,similar,tab,setTab,result,error,searching,questions,workspace,draft,dirty,review,opening,exclude,

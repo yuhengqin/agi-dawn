@@ -1,9 +1,9 @@
 import {useState} from "react";
 import {Link} from "react-router";
 import type {Route} from "./+types/content-item";
-import type {AdminContentChain} from "@agidawn/contracts/admin";
+import type {AdminContentChain,AdminJobResult} from "@agidawn/contracts/admin";
 import {adminRead} from "../../lib/admin.server";
-import {useAdminAction} from "../../features/admin/action";
+import {jobMessage,useAdminAction} from "../../features/admin/action";
 import {AdminRecord, useDraftGuard, useAdminDraft,useAdminRecord} from "../../features/admin/draft";
 import {BODY_LABEL,PROCESSING_LABEL,VISIBILITY_LABEL} from "../../features/admin/labels";
 import {SITE} from "@agidawn/site";
@@ -20,7 +20,8 @@ function ContentRecord({chain}:{chain:AdminContentChain}){
   return <ContentEditor key={chain.article.id} chain={record} reload={reload} />;
 }
 function ContentEditor({chain,reload}:{chain:AdminContentChain;reload:()=>Promise<void>}){
-  const {run,busy}=useAdminAction(),[reason,setReason]=useState(""),article=chain.article,publication=chain.publication,version=chain.override?.version??0;
+  const [task,setTask]=useState("");
+  const {run,busy,pending,failure}=useAdminAction(),[reason,setReason]=useState(""),article=chain.article,publication=chain.publication,version=chain.override?.version??0;
   const saved={title:publication?.title??article.title,summary:publication?.summary??"",tags:publication?.tags.join(", ")??""};
   const correction=useAdminDraft(reload,saved,{title:"标题",summary:"来源摘要",tags:"主题标签"});
   const {draft,update,dirty}=correction;
@@ -65,7 +66,13 @@ function ContentEditor({chain,reload}:{chain:AdminContentChain;reload:()=>Promis
       {article.processing_error&&<p className="my-3 break-words text-sm text-hot">{article.processing_error}</p>}
       {article.body_issues.map((issue,i)=><p className="my-2 text-sm" key={i}>{issue.message}</p>)}
       <p className="my-4 text-sm text-ink-3">重新提取失败时保留最后可用正文。已配置的付费提取服务受后台预算限制。</p>
-      <Button disabled={busy} onClick={()=>run("POST","/api/admin/content/"+article.id+"/rerun",{step:"extract"},{success:"正文任务已排队"})}>重新提取正文</Button>
+      <Button disabled={busy} busy={pending==="extract"} onClick={async()=>{
+        setTask("");
+        const result=await run<AdminJobResult>("POST","/api/admin/content/"+article.id+"/rerun",{step:"extract"},{label:"extract"});
+        if(result!==null)setTask(jobMessage(result,"正文任务"));
+      }}>重新提取正文</Button>
+      {task&&<p role="status" className="mt-2 text-sm">{task}</p>}
+      {failure?.label==="extract"&&<p role="alert" className="text-hot">{failure.message}</p>}
     </Card></div>
     <Card className="mt-5" title="人工修正"><form onSubmit={event=>{event.preventDefault();void save();}}>
       <fieldset className="min-w-0 space-y-4" disabled={busy}>

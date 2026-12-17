@@ -29,7 +29,7 @@ function FeedbackCard({ row, baseline, track, reload, onErase }: {
   baseline: Baseline;
   track: (baseline: Baseline, dirty: boolean) => void;
 }) {
-  const { run, pending, busy } = useAdminAction();
+  const { run, pending, busy, failure } = useAdminAction();
   const { draft, dirty, update, reset, conflict, notice, failed } = useAdminDraft(reload,
     { status: baseline.status, note: baseline.note ?? "" }, { status: "处理状态", note: "处理备注" }, { status: FEEDBACK_STATUS }
   );
@@ -101,7 +101,8 @@ function FeedbackCard({ row, baseline, track, reload, onErase }: {
         open={dialog === "ban"}
         title={`封禁反馈 #${f.id} 的来源`}
         description={`同一来源之后提交反馈会被拒绝。来源标识不可还原成 IP。${ADMIN.banNote ?? ""}`}
-        danger
+        danger busy={busy} retainFailedReason
+        children={failure?.label===dialog&&<p role="alert" className="text-hot">{failure.message}</p>}
         confirmLabel="封禁"
         onClose={() => setDialog(null)}
         onSubmit={async (reason) => (await run("POST", "/api/admin/feedback-bans", { sourceHash: f.source_hash, reason }, { label: "ban", success: "已封禁" })) !== null}
@@ -110,7 +111,8 @@ function FeedbackCard({ row, baseline, track, reload, onErase }: {
         open={dialog === "email-ban"}
         title={`临时封禁反馈 #${f.id} 的邮箱 ${f.email}`}
         description="填写这个邮箱的反馈将暂停 48 小时，换网络或浏览器也生效。邮箱未经验证，请只在确认持续滥用后使用；不会连带封禁其他邮箱或访问网页。"
-        danger
+        danger busy={busy} retainFailedReason
+        children={failure?.label===dialog&&<p role="alert" className="text-hot">{failure.message}</p>}
         confirmLabel="封禁 48 小时"
         onClose={() => setDialog(null)}
         onSubmit={async (reason) => (await run("POST", "/api/admin/feedback-bans", { feedbackId: f.id, reason }, { label: "email-ban", success: "邮箱已临时封禁 48 小时" })) !== null}
@@ -119,7 +121,8 @@ function FeedbackCard({ row, baseline, track, reload, onErase }: {
         open={dialog === "erase"}
         title={`删除反馈 #${f.id} 的提交者资料`}
         description={`“${f.content.slice(0,80)}” 的正文、邮箱、页面地址和截图将永久删除，只保留处理记录。`}
-        danger
+        danger busy={busy} retainFailedReason
+        children={failure?.label===dialog&&<p role="alert" className="text-hot">{failure.message}</p>}
         confirmLabel="删除"
         onClose={() => setDialog(null)}
         onSubmit={async reason => {
@@ -157,7 +160,7 @@ export default function FeedbackAdmin({ loaderData }: Route.ComponentProps) {
 function Editor({ loaderData }: {loaderData: AdminFeedback}) {
   const {record, reload} = useAdminRecord(loaderData, "/api/admin/feedback" + useLocation().search);
   const { rows, bans, page } = record;
-  const { run } = useAdminAction();
+  const { run, busy, pending, failure } = useAdminAction();
   // Keep editors mounted across revalidation or filter changes, without retaining submitted personal details.
   const [pinned, setPinned] = useState<Baseline[]>([]);
   useDraftGuard(pinned.length > 0);
@@ -189,7 +192,8 @@ function Editor({ loaderData }: {loaderData: AdminFeedback}) {
                   {b.source_hash.startsWith("email:") ? "邮箱" : "来源"} · <span className="break-all font-mono text-[12px] text-ink-3">{b.source_hash}</span> · {b.reason} · {b.created_by} · {bj(b.created_at, true)}
                   {b.expires_at && <span> · {bj(b.expires_at, true)} 自动解除</span>}
                 </span>
-                <Button size="sm" tone="ghost" onClick={() => run("DELETE", `/api/admin/feedback-bans/${encodeURIComponent(b.source_hash)}`, undefined, { label: `unban-${b.source_hash}`, success: "已解除封禁" })}>
+                {failure?.label==="unban-"+b.source_hash&&<p role="alert" className="text-hot">{failure.message}</p>}
+                <Button size="sm" tone="ghost" busy={pending==="unban-"+b.source_hash} disabled={busy} onClick={() => run("DELETE", `/api/admin/feedback-bans/${encodeURIComponent(b.source_hash)}`, undefined, { label: `unban-${b.source_hash}`, success: "已解除封禁" })}>
                   解除
                 </Button>
               </li>

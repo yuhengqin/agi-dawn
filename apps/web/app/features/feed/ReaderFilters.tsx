@@ -21,8 +21,9 @@ export function ReaderSearch({query}:{query:Record<string,string>}){
   const [draft,setDraft]=useState(initial),[focused,setFocused]=useState(false),[recentOpen,setRecentOpen]=useState(false);
   const recentSearches=useRecentSearches();
   const editQuery=useEditReaderQuery();
+  const [storageError,setStorageError]=useState("");
   const [cleared,setCleared]=useState<string[]>([]);
-  useEffect(()=>{if(!recentOpen)setCleared(previous=>previous.length?[]:previous);},[recentOpen]);
+  useEffect(()=>{if(!recentOpen&&!storageError)setCleared(previous=>previous.length?[]:previous);},[recentOpen,storageError]);
   const container=useRef<HTMLDivElement>(null),input=useRef<HTMLInputElement>(null),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
   const composing=useRef(false),submitted=useRef<string|null>(null),editedFor=useRef<string|null>(null),suppressOpenOnFocus=useRef(false);
   const target=useReaderQuery(query),latestQuery=useRef(target);
@@ -138,11 +139,13 @@ export function ReaderSearch({query}:{query:Record<string,string>}){
       <div className="reader-recent-searches-header">
         <span>{cleared.length?'最近搜索已清空':'最近搜索'}</span>
         {cleared.length?<button type="button" className="reader-recent-searches-clear" onMouseDown={event=>event.preventDefault()} onClick={()=>{
-          restoreRecentSearches(cleared);
+          if(!restoreRecentSearches(cleared)){setStorageError("未能恢复，请重试撤销。");return;}
+          setStorageError("");
           setCleared([]);input.current?.focus();
-        }}>撤销</button>:<button type="button" className="reader-recent-searches-clear" onMouseDown={event=>event.preventDefault()} onClick={()=>{setCleared(recentSearches);clearRecentSearches();input.current?.focus();}}>清空历史</button>}
+        }}>撤销</button>:<button type="button" className="reader-recent-searches-clear" onMouseDown={event=>event.preventDefault()} onClick={()=>{if(!clearRecentSearches()){setStorageError("未能清空，请重试。");return;}setStorageError("");setCleared(recentSearches);input.current?.focus();}}>清空历史</button>}
       </div>
       <div className="reader-recent-searches-list">
+        {storageError&&<p role="alert" className="text-sm text-hot">{storageError}</p>}
         {recentSearches.map(term=><button key={term} type="button" className="reader-recent-search-item" onMouseDown={event=>event.preventDefault()} onClick={()=>{setDraft(term);if(!keywordError(term))addRecentSearch(term);setRecentOpen(false);search(term,false);}}>{term}</button>)}
       </div>
     </div>}

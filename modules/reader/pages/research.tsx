@@ -129,6 +129,7 @@ function Notebook({desk}:{desk:Desk}){
     <div className="research-row"><h2>我的问题</h2>
       <button type="button" onClick={()=>void desk.reloadList()} disabled={pending}>刷新列表</button>
     </div>
+    {desk.listError&&<p role="alert" className="research-problem">{desk.listError}</p>}
     {desk.questions.length?<ul>{desk.questions.map(item=><li key={item.id}>
       <button className="research-topic" type="button" aria-current={topic?.id===item.id?'true':undefined}
         disabled={pending} onClick={()=>void desk.open(item.id)}>

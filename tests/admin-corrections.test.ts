@@ -4,7 +4,7 @@ import { tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { sql, closeDb } from "@agidawn/backend/db";
-import { createSource, updateSource } from "@agidawn/backend/admin/sources";
+import { fetchNow, createSource, updateSource } from "@agidawn/backend/admin/sources";
 import { updateBudget } from "@agidawn/backend/admin/settings";
 import { rerun, searchContent } from "@agidawn/backend/admin/content";
 import { overrideFields, setSeoIndexed, setVisibility } from "@agidawn/backend/operations/editorial";
@@ -113,6 +113,18 @@ test("content corrections, public projection and audit either commit together or
   const [p] = await sql`SELECT title, visibility FROM publications WHERE article_id = ${id}`;
   assert.equal(p!.title, "更正标题");
   assert.equal(p!.visibility, "public");
+});
+
+test("manual queue results distinguish duplicate and skipped submissions",async()=>{
+  const id=await article();
+  assert.equal((await fetchNow(sourceId,"test"))?.status,"queued");
+  assert.deepEqual(await fetchNow(sourceId,"test"),{status:"existing",jobId:null});
+  assert.equal((await rerun(id,"extract","request-first","test"))?.status,"queued");
+  assert.deepEqual(await rerun(id,"extract","request-second","test"),{status:"existing",jobId:null});
+  try{
+    await sql`UPDATE sources SET participation_mode='isolated' WHERE id=${sourceId}`;
+    assert.deepEqual(await rerun(id,"extract","request-third","test"),{status:"skipped",jobId:null});
+  }finally{await sql`UPDATE sources SET participation_mode='editorial' WHERE id=${sourceId}`;}
 });
 
 test("repeating a completed command returns its job without resetting newer processing", async () => {

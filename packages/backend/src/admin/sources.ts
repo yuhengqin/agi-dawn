@@ -256,18 +256,18 @@ export async function createSource(input: unknown, actor: string): Promise<Befor
   });
 }
 
-export async function fetchNow(id: string, actor: string) {
+export async function fetchNow(id: string, actor: string): Promise<import("@agidawn/contracts/admin").AdminJobResult | null> {
   const [s] = await sql<{ id: string; kind: string; config: Record<string, unknown> }[]>`SELECT id, kind, config FROM sources WHERE id = ${id}`;
   if (!s) return null;
   const own = kindHooks(s.kind).find((h) => h.fetchNow)?.fetchNow;
   if (own) {
     await audit(actor, "source.fetch", `source:${id}`, null, null, await own(s));
-    return { jobId: null };
+    return { jobId: null, status: "unknown" };
   }
   const jobId =
     s.kind === "mp_account"
       ? await enqueue(QUEUES.mpCheck, { sourceId: id, reason: "manual" }, { singletonKey: `mp:${id}` })
       : await enqueue(QUEUES.fetchSource, { sourceId: id, force: true }, { singletonKey: `manual:${id}` });
   await audit(actor, "source.fetch", `source:${id}`, null, null, { jobId });
-  return { jobId };
+  return jobId ? { jobId, status: "queued" } : { jobId: null, status: "existing" };
 }

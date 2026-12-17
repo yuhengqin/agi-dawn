@@ -3,15 +3,20 @@ import {z} from "zod";
 import {identityKeyForUrl} from "../lib/url.ts";
 import {sql} from "../db.ts";
 import {audit,auditHistory} from "../audit.ts";
-import {queueProcessing} from "../jobs/content.ts";
-export async function rerun(id:string,step:"extract",requestId:string,actor:string){
+import type {AdminJobResult} from "@agidawn/contracts/admin";
+import {requestProcessing} from "../jobs/content.ts";
+export async function rerun(id:string,step:"extract",requestId:string,actor:string):Promise<AdminJobResult|null>{
   z.literal("extract").parse(step);z.string().regex(/^[\w-]{8,80}$/).parse(requestId);
   return sql.begin(async tx=>{
     if(!(await tx`SELECT 1 FROM articles WHERE id=${id} AND deleted_at IS NULL FOR UPDATE`).length)return null;
     const [prior]=await tx`SELECT after FROM audit_log WHERE subject=${"content:"+id} AND action='content.rerun' AND request_id=${requestId} AND actor=${actor} ORDER BY id LIMIT 1`;
-    if(prior)return {jobId:(prior.after as {jobId:string|null}).jobId};
-    const jobId=await queueProcessing(id,{db:tx,refresh:true});
-    await audit(actor,"content.rerun","content:"+id,"正文重新提取",null,{jobId,step},{db:tx,requestId});return {jobId};
+    if(prior){
+      const {jobId,status}=prior.after;
+      if(jobId)return {jobId,status:"queued"};
+      return {jobId:null,status:status==="skipped"||status==="existing"?status:"unknown"};
+    }
+    const result=await requestProcessing(id,{db:tx,refresh:true});
+    await audit(actor,"content.rerun","content:"+id,"正文重新提取",null,{...result,step},{db:tx,requestId});return result;
   });
 }
 export async function searchContent(query:string, issue?: string){

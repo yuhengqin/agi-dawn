@@ -3,6 +3,7 @@ import {createPortal} from 'react-dom';
 import {IconCheck,IconMore,IconSave} from '../../../apps/web/app/components/icons.tsx';
 import {ownerRequest} from '../client.ts';
 import {annotationColors,annotationNoteLimit,type AnnotationColor,type Passage,type PassageAnnotation} from '../contracts.ts';
+import {saveTip as noteSaveTip} from './note-editor.ts';
 import type {NoteSession} from './article-note.ts';
 import {colors,createPassageNote,deleteLabel,type PassageNoteView,type Selection} from './passage-note.ts';
 import PassageDialog from './PassageDialog.tsx';
@@ -293,7 +294,7 @@ export default function PassageNote({
 
   if(!portalHost||!visible)return null;
   const canSave=dirty&&!saving&&!comparing&&!problem&&(!!text.trim()||colorDirty);
-  const saveTip=saving?'保存中…':justSaved?'已保存':canSave?'立即保存 (Ctrl+S)':'已同步 (Ctrl+S)';
+  const saveTip=noteSaveTip(view,canSave);
   const headerActions=headerActionsHost&&createPortal(<>
     <span className="note-tip-wrap" data-tip={saveTip}>
       <button type="button" className="note-icon-btn" aria-label="立即保存" aria-keyshortcuts="Control+s Meta+s"
