@@ -1,3 +1,4 @@
+import {toast} from "../../../apps/web/app/components/ui/Toast.tsx";
 import {useLayoutEffect,useRef,useState} from 'react';
 import {useOutletContext} from 'react-router';
 import {readerDate} from '../../../apps/web/app/lib/format.ts';
@@ -62,6 +63,7 @@ export default function ResearchProgress({id,disabled}:{id:string;disabled:boole
       url.current=URL.createObjectURL(file);
       const link=document.createElement('a');
       link.href=url.current;link.download='research-materials.json';link.click();
+      toast('研究材料已生成，开始下载');
     }catch(err){
       if(abort.signal.aborted)return;
       if(err instanceof OwnerRequestError&&err.status===409){

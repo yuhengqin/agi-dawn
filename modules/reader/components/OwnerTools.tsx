@@ -3,7 +3,7 @@ import {createPortal} from "react-dom";
 import type {ArticlePassages,RecommendationStatus} from '@agidawn/web/modules';
 import {Link,useBlocker,useLocation} from "react-router";
 import {IconArrowLeft,IconCheck,IconDoc,IconDownload,IconSave} from "../../../apps/web/app/components/icons.tsx";
-import {toast} from "../../../apps/web/app/features/admin/toast.tsx";
+import {toast} from "../../../apps/web/app/components/ui/Toast.tsx";
 import {onDownloadDeparture} from "./download-departure.ts";
 import {OwnerRequestError,hasOwnerSession,OWNER_SESSION_ENDED,ownerMe,ownerRequest,ownerDownload} from "../client.ts";
 import type {ReaderState,PersonalReading,ReadArticles,ReaderNote,Passage} from "../contracts.ts";
@@ -43,7 +43,6 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
   const hasOpenedTab=useRef(false);
   const passageActions=useRef<PassageWorkspaceActions|null>(null);
   const locateHashRef=useRef<((hash:string)=>boolean)|null>(null);
-  const articleLastVersionRef=useRef<number|null>(null),articleAutoSavedRef=useRef(false),articleManualSaveRef=useRef(false),articleNotifyAfterFlushRef=useRef(false);
   const articlePanelId=useId(),passagesPanelId=useId();
   const articleTabRef=useRef<HTMLButtonElement>(null),passagesTabRef=useRef<HTMLButtonElement>(null);
   const location=useLocation();
@@ -55,7 +54,6 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
     setState(null);setNote(null);setMessage('');setError('');
     setWindowMode("closed");setActiveTab("article");setView("read");setPassageState(initialPassageState);
     setArticleJustSaved(false);
-    articleLastVersionRef.current=null;articleAutoSavedRef.current=false;articleManualSaveRef.current=false;articleNotifyAfterFlushRef.current=false;
     focusEditor.current=false;caret.current=null;openerRef.current=null;hashHandled.current="";hasOpenedTab.current=false;
   };
   const handleRegisterLocateHash=useCallback((fn:((hash:string)=>boolean)|null)=>{locateHashRef.current=fn;},[]);
@@ -68,51 +66,9 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
     const timer=window.setTimeout(()=>setArticleJustSaved(false),1500);
     return ()=>window.clearTimeout(timer);
   },[articleJustSaved]);
-  useEffect(()=>{
-    if(!note){articleLastVersionRef.current=null;return;}
-    if(note.problem){
-      articleManualSaveRef.current=false;
-      articleNotifyAfterFlushRef.current=false;
-      articleAutoSavedRef.current=false;
-      return;
-    }
-    const ver=note.saved.version;
-    if(articleLastVersionRef.current===null){
-      articleLastVersionRef.current=ver;
-      return;
-    }
-    if(ver>articleLastVersionRef.current){
-      articleLastVersionRef.current=ver;
-      if(articleManualSaveRef.current){
-        articleManualSaveRef.current=false;
-        articleAutoSavedRef.current=false;
-        articleNotifyAfterFlushRef.current=false;
-        setArticleJustSaved(true);
-        toast("已保存","ok");
-      }else if(articleNotifyAfterFlushRef.current){
-        articleNotifyAfterFlushRef.current=false;
-        articleAutoSavedRef.current=false;
-        toast("已为您自动保存","ok");
-      }else{
-        articleAutoSavedRef.current=true;
-      }
-    }
-  },[note?.saved.version,note?.problem]);
-  const flushArticleAndNotify=()=>{
-    const control=editor.current;
-    if(!control||note?.problem)return;
-    if(dirty||note?.saving){
-      articleNotifyAfterFlushRef.current=true;
-      control.flush();
-    }else if(articleAutoSavedRef.current){
-      articleAutoSavedRef.current=false;
-      toast("已为您自动保存","ok");
-    }
-  };
   const manualSaveArticle=()=>{
     const control=editor.current;
     if(!control||!dirty||note?.problem||note?.saving)return;
-    articleManualSaveRef.current=true;
     control.saveNow();
   };
   const departing = useRef(false), hasDraft = useRef(unsaved);
@@ -158,7 +114,7 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
         // The development stand-in has no per-session secret.
         const storage=dev?null:await openNoteDrafts(articleId,csrf,value.note);
         if(!active||started!==generation.current)return;
-        editor.current=createArticleNote(base,csrf,value.note,storage,setNote);
+        editor.current=createArticleNote(base,csrf,value.note,storage,setNote,()=>setArticleJustSaved(true));
         setState(value.state);
       }catch(error){
         if(active&&error instanceof OwnerRequestError&&error.status===401)clear();
@@ -220,11 +176,18 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
       }
     }
   },[windowMode,view,activeTab,checking,!!passages,focusTick]);
-  const command=async(work:()=>Promise<void>)=>{
+  const command=async(key:string,work:()=>Promise<void>)=>{
+    const started=generation.current;
     setBusy(true);setError("");setMessage("");
-    try{await work();}catch(error){if(error instanceof OwnerRequestError&&error.status===401)clear();
-      else setError(error instanceof OwnerRequestError&&error.status===409?"阅读状态已在其他窗口更新，请刷新后核对。":error instanceof Error?error.message:"请求失败");}
-    finally{setBusy(false);}
+    try{await work();}
+    catch(error){
+      if(started!==generation.current)return;
+      if(error instanceof OwnerRequestError&&error.status===401){clear();return;}
+      const message=error instanceof OwnerRequestError&&error.status===409?"阅读状态已在其他窗口更新，请刷新后核对。":
+        error instanceof OwnerRequestError?error.message:"操作结果未确认，请刷新核对。";
+      setError(message);
+      toast(message,"error",{key,duration:6000});
+    }finally{setBusy(false);}
   };
   const openWindow=(targetView?:"read"|"edit",focus=false,targetTab?:"article"|"passages")=>{
     if(windowMode==="closed"){
@@ -248,8 +211,7 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
     if(target&&target!==document.body&&target.isConnected)target.focus({preventScroll:true});
   };
   const closeWindow=()=>{
-    if(!passages||activeTab==="article")flushArticleAndNotify();
-    else editor.current?.flush();
+    editor.current?.close();
     if(passages&&passageActions.current){
       const status=passageActions.current.tryClose();
       if(status!=="closed"){
@@ -275,9 +237,9 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
       if(field&&view==="edit"){
         caret.current={start:field.selectionStart,end:field.selectionEnd,scroll:field.scrollTop};
       }
-      flushArticleAndNotify();
+      editor.current?.flush();
     }else{
-      passageActions.current?.flushAndNotify();
+      passageActions.current?.flush();
     }
     setActiveTab(nextTab);
     if(nextTab==="article"&&view==="edit")focusEditor.current=true;
@@ -333,7 +295,7 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
     focusEditor.current=true;
     setFocusTick(t=>t+1);
     setWindowMode(prev=>(prev==="closed"||prev==="minimized"?"normal":prev));
-    setMessage("已引用到整篇笔记");
+    toast("已引用到整篇笔记");
   },[note?.text,windowMode,view,activeTab,!!passages]);
   const locatePassageInNote=useCallback((hash:string)=>{
     if(!locateHashRef.current)return;
@@ -354,7 +316,17 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
   if(!state||!note||!control||checking)return <>{selectionTools}</>;
   const {saved,text:draft,recovery,problem,review,saving}=note;
   const articleHref=withLibrarySearch("/admin/reader/articles/"+articleId,libraryReturnSearch);
-  const exportNote=()=>command(async()=>{
+  const updateReading=(change:{starred:boolean}|{status:string})=>{
+    const key="starred" in change?"star-"+articleId:"reading-status";
+    return command(key,async()=>{
+      const next=await ownerRequest<ReaderState>(base+"/state","PATCH",{expectedVersion:state.version,...change});
+      if(editor.current!==control)return;
+      setState(next);
+      if("starred" in change)toast(next.starred?"已收藏文章":"已取消收藏","ok",{key,duration:2000});
+      else toast("已标记为"+({"to-read":"待读",reading:"在读",read:"已读"})[next.status],"ok",{key,duration:2000});
+    });
+  };
+  const exportNote=()=>command("note-export",async()=>{
     if(departing.current)return;
     const started=generation.current,blob=await ownerDownload(base+'/note.md');
     if(started!==generation.current)return;
@@ -364,14 +336,14 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
     link.href=downloadUrl.current;
     link.download='reading-note-'+articleId.replace(/[^\w-]/g,'_')+'.md';
     link.click();
-    setMessage('已导出服务端保存的笔记');
+    toast('笔记已生成，开始下载','ok',{key:'note-export'});
   });
   const hasSavedNote=saved.text.trim().length>0;
   const articleStatus=problem?(problem==="failed"?"保存失败":"待核对"):saving?"保存中…":dirty?"未保存":
     recovery?"有草稿":"";
   const articleHeaderStatus=problem?(problem==="failed"?"保存失败":"待核对"):saving?"保存中…":recovery?"有草稿":"";
-  const finish=()=>{if(view==="edit")flushArticleAndNotify();setView("read");};
-  const edit=()=>{articleNotifyAfterFlushRef.current=false;setArticleJustSaved(false);focusEditor.current=true;setView("edit");};
+  const finish=()=>{if(view==="edit")editor.current?.flush();setView("read");};
+  const edit=()=>{setArticleJustSaved(false);focusEditor.current=true;setView("edit");};
   const statusMessage=problem==="failed"?"保存失败，草稿已保留。请重试或核对已保存的笔记。":
     problem==="compare"?"暂时无法载入笔记。草稿已保留，请稍后再试。":
     review?"请对照已保存的笔记，选择保留哪份内容。":"保存冲突，另一窗口已修改笔记。请核对后再保存。";
@@ -441,8 +413,8 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
           if((!unified||activeTab==="article")&&view==="edit"&&field){
             caret.current={start:field.selectionStart,end:field.selectionEnd,scroll:field.scrollTop};
           }
-          if(!unified||activeTab==="article")flushArticleAndNotify();
-          else passageActions.current?.flushAndNotify();
+          if(!unified||activeTab==="article")editor.current?.flush();
+          else passageActions.current?.flush();
         }else if(windowMode==="minimized"&&(!unified||activeTab==="article")&&view==="edit"){
           focusEditor.current=true;
           setFocusTick(t=>t+1);
@@ -493,10 +465,10 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
           {review?<>
             <p className="font-medium">已保存的笔记</p>
             <p className="note-window-copy" tabIndex={0}>{saved.text||"（空笔记）"}</p>
-            <button type="button" className="note-window-btn" onClick={()=>{articleManualSaveRef.current=true;control.overwrite();}}>用当前草稿覆盖</button>
+            <button type="button" className="note-window-btn" onClick={control.overwrite}>用当前草稿覆盖</button>
             <button type="button" className="note-window-btn" onClick={()=>{if(window.confirm("放弃当前草稿，采用已保存的笔记？"))control.adopt();}}>采用已保存的笔记</button>
           </>:<>
-            {problem==="failed"&&<button type="button" className="note-window-btn" disabled={note.comparing} onClick={()=>{articleManualSaveRef.current=true;control.overwrite();}}>重试</button>}
+            {problem==="failed"&&<button type="button" className="note-window-btn" disabled={note.comparing} onClick={control.overwrite}>重试</button>}
             <button type="button" className="note-window-btn" disabled={note.comparing} onClick={control.compare}>{note.comparing?"载入中…":"查看差异"}</button>
           </>}
         </div>}
@@ -508,7 +480,7 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
             <textarea ref={articleNote} className="note-window-textarea" maxLength={articleNoteLimit} value={draft}
               placeholder="写下整篇笔记…（支持 Markdown，停笔 1 秒自动保存）"
               onCompositionStart={()=>control.composition(true)} onCompositionEnd={()=>control.composition(false)}
-              onChange={event=>{setMessage("");articleNotifyAfterFlushRef.current=false;setArticleJustSaved(false);control.edit(event.target.value);}}/>
+              onChange={event=>{setMessage("");setArticleJustSaved(false);control.edit(event.target.value);}}/>
           </label>
           <div className="note-window-editor-foot"><span className="passage-counter">{draft.length} / {articleNoteLimit}</span></div>
         </>}
@@ -526,8 +498,10 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
         <Link className="article-tool-link" to={'/admin/reader/research?article='+articleId} state={{research:'notes'}}>查找相关笔记</Link>
       </div>}
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <button className={button} disabled={busy} aria-pressed={state.starred} onClick={()=>command(async()=>{const next=await ownerRequest<ReaderState>(base+"/state","PATCH",{expectedVersion:state.version,starred:!state.starred});if(editor.current===control)setState(next);})}>{state.starred?"取消收藏":"收藏文章"}</button>
-        <label>阅读状态 <select aria-label="阅读状态" className={button} disabled={busy} value={state.status} onChange={event=>{const status=event.target.value;void command(async()=>{const next=await ownerRequest<ReaderState>(base+"/state","PATCH",{expectedVersion:state.version,status});if(editor.current===control)setState(next);});}}>
+        <button className={button} disabled={busy} aria-pressed={state.starred}
+          onClick={()=>void updateReading({starred:!state.starred})}>{state.starred?"取消收藏":"收藏文章"}</button>
+        <label>阅读状态 <select aria-label="阅读状态" className={button} disabled={busy} value={state.status}
+          onChange={event=>void updateReading({status:event.target.value})}>
           <option value="to-read">待读</option><option value="reading">在读</option><option value="read">已读</option></select></label>
       </div>
       <div className="space-y-3">

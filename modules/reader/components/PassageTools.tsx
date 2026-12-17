@@ -1,3 +1,4 @@
+import {toast} from "../../../apps/web/app/components/ui/Toast.tsx";
 import {Fragment,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {Link} from 'react-router';
@@ -29,7 +30,6 @@ export interface PassageWorkspaceState {
 
 export interface PassageWorkspaceActions {
   flush:()=>void;
-  flushAndNotify:()=>void;
   saveNow:()=>void;
   done:()=>void;
   backToList:()=>void;
@@ -77,7 +77,6 @@ export default function PassageTools({
   const [listIssue,setListIssue]=useState('');
   const [busy,setBusy]=useState(false);
   const [color,setColor]=useState<AnnotationColor>('yellow');
-  const [feedback,setFeedback]=useState<{text:string}|null>(null);
   const [bridge,setBridge]=useState<PassageEditorBridge|null>(null);
   const alive=useRef(true),working=useRef(false);
   const bridgeRef=useRef<PassageEditorBridge|null>(null);bridgeRef.current=bridge;
@@ -230,12 +229,6 @@ export default function PassageTools({
   ))??[];
   const pending=drafts.length>0;
   useEffect(()=>{onRecoveryChange(pending);return ()=>onRecoveryChange(false);},[pending,onRecoveryChange]);
-  useEffect(()=>{
-    if(!feedback)return;
-    const timer=setTimeout(()=>setFeedback(null),4000);
-    return ()=>clearTimeout(timer);
-  },[feedback]);
-
   const saved=(next:PassageAnnotation)=>{
     forgetSynced([next]);
     setMarks(items=>[...items.filter(item=>item.id!==next.id),next]);setColor(next.color);
@@ -249,7 +242,7 @@ export default function PassageTools({
   };
   const valid=(passage:Passage)=>{
     if(passage.quote.length<=annotationQuoteLimit)return true;
-    setFeedback({text:'这段选文太长，请缩短到 20,000 字符以内。'});
+    toast('这段选文太长，请缩短到 20,000 字符以内。','error');
     return false;
   };
   const saveColor=async(chosen:AnnotationColor,targetOverride?:{passage:Passage;mark?:PassageAnnotation})=>{
@@ -261,18 +254,19 @@ export default function PassageTools({
       if(!targetOverride)clear();
       return;
     }
-    working.current=true;setBusy(true);setFeedback(null);
+    working.current=true;setBusy(true);
     const {mark,passage}=source;
     try{
       const next=await writeMark(base,session.csrf,{...passage,bodyKey:sourceBodyKey,color:chosen},mark,mark?.note??'');
       if(!alive.current||session.signal.aborted)return;
       saved(next);
       if(!targetOverride)clear();
-      setFeedback({text:mark?'划线样式已保存':'划线已保存'});
+      toast(mark?'划线样式已更新':'划线已保存','ok',{key:'highlight',duration:2000});
     }catch(err){
       if(!alive.current||expired(err))return;
       if(!targetOverride)clear();
       setPeek(null);
+      toast('未能确认划线保存结果，请重新载入核对','error',{key:'highlight',duration:6000});
       setLoadError('划线保存结果未确认，请重新载入核对。');
       onOpenPassages();
     }finally{working.current=false;if(alive.current)setBusy(false);}
@@ -284,7 +278,7 @@ export default function PassageTools({
     const entryId=mark?.id??`${target.bodyKey}:${target.start}:${target.end}`;
     editingFromListRef.current=fromList;
     lastListFocusIdRef.current=fromList?entryId:null;
-    setFeedback(null);setListIssue('');setPeek(null);setOpenCluster(null);setHoveredCluster(null);setHoveredPreviewKey(null);setFocusedPreviewKey(null);
+    setListIssue('');setPeek(null);setOpenCluster(null);setHoveredCluster(null);setHoveredPreviewKey(null);setFocusedPreviewKey(null);
     setInDeleteDialog(deleting);
     setEditing({key:passageKey(target),target:mark?target:draft?.target??target,mark,startDeleting:deleting});
     clear();
@@ -362,7 +356,6 @@ export default function PassageTools({
   useLayoutEffect(()=>{
     onRegisterActions({
       flush:()=>bridgeRef.current?.flush(),
-      flushAndNotify:()=>bridgeRef.current?.flushAndNotify(),
       saveNow:()=>bridgeRef.current?.saveNow(),
       done:()=>bridgeRef.current?.finish('done'),
       backToList:()=>bridgeRef.current?.finish('back'),
@@ -405,8 +398,6 @@ export default function PassageTools({
   const currentEditing=!!editing&&!inDeleteDialog;
 
   return <>
-    {owner&&!checking&&<div role="status" aria-live="polite" aria-atomic="true" className="passage-feedback">
-      {feedback&&<span>{feedback.text}</span>}</div>}
     {owner&&!checking&&body.current&&markerClusters.length>0&&createPortal(
       <div className="passage-margin-rail" aria-label="段落笔记标记">
         {markerClusters.map(cluster=>cluster.marks.length===1?(()=>{
@@ -571,7 +562,7 @@ export default function PassageTools({
       onQuoteToArticle={onQuoteToArticle}
       onDeleted={mark=>{
         setMarks(items=>items.filter(item=>item.id!==mark.id));
-        setFeedback({text:mark.note.trim()?'划线及笔记已删除':'划线已删除'});
+        toast(mark.note.trim()?'划线及笔记已删除':'划线已删除','ok',{key:'highlight'});
         setEditing(null);
         setInDeleteDialog(false);
         if(editingFromListRef.current&&workspaceOpenRef.current)restoreListFocus();

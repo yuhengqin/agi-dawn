@@ -203,7 +203,8 @@ test('article like controls share pending requests and recover together after a 
     await top.click();await expect(bottom).toHaveAttribute('aria-pressed','false');assert.deepEqual(methods,['PUT']);
     release();await expect.poll(()=>methods).toEqual(['PUT','DELETE']);await expect.poll(()=>liked).toBe(false);
     fail=true;gate();await bottom.click();await started;await expect(top).toHaveAttribute('aria-pressed','true');release();
-    await expect(page.getByRole('status')).toContainText('点赞未能保存');await expect(top).toBeEnabled();await expect(bottom).toBeEnabled();
+    await expect(page.getByRole('status').filter({hasText:'点赞未能保存'})).toBeVisible();
+    await expect(page.getByRole('status',{name:'操作提示'})).toBeEmpty();await expect(top).toBeEnabled();await expect(bottom).toBeEnabled();
     await expect(top).toHaveAttribute('aria-pressed','false');await expect(bottom).toHaveAttribute('aria-pressed','false');
     fail=false;gate();await top.click();await started;release();await expect(top).toHaveAttribute('aria-pressed','true');await expect(bottom).toHaveAttribute('aria-pressed','true');
     await expect.poll(()=>liked).toBe(true);

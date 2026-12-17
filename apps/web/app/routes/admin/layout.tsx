@@ -85,10 +85,11 @@ function Authenticated({me,counts,countsKey,unavailable}:Counts & {me:AdminMe;un
   // Per-session navigation state lives only in this authenticated layout.
   const sessionViews = useMemo(()=>new Map<string,unknown>(),[me.csrf]);
   const [expired,setExpired]=useState(false);
+  const expireSession=()=>{window.dispatchEvent(new Event(ADMIN_SESSION_ENDED));};
   useEffect(()=>{
     const abort=new AbortController();
     window.addEventListener(ADMIN_SESSION_ENDED, () => setExpired(true), {signal: abort.signal});
-    const verify=async()=>{if(document.visibilityState==='hidden')return;try{const response=await fetch('/api/admin/me',{credentials:'same-origin',cache:'no-store',signal:abort.signal});if(response.status===401&&!abort.signal.aborted)setExpired(true);}catch{/* A temporary network failure does not assert a different identity. */}};
+    const verify=async()=>{if(document.visibilityState==='hidden')return;try{const response=await fetch('/api/admin/me',{credentials:'same-origin',cache:'no-store',signal:abort.signal});if(response.status===401&&!abort.signal.aborted)expireSession();}catch{/* A temporary network failure does not assert a different identity. */}};
     window.addEventListener('focus',verify);window.addEventListener('pageshow',verify);document.addEventListener('visibilitychange',verify);
     return()=>{abort.abort();window.removeEventListener('focus',verify);window.removeEventListener('pageshow',verify);document.removeEventListener('visibilitychange',verify);};
   },[]);
@@ -156,7 +157,7 @@ function Authenticated({me,counts,countsKey,unavailable}:Counts & {me:AdminMe;un
           </nav>
         </div>
         <main hidden={unavailable} className="min-w-0 flex-1">
-          <Outlet context={{sessionViews,expireSession:()=>setExpired(true)}} />
+          <Outlet context={{sessionViews,expireSession}} />
         </main>
       </div>
     </div></MotionConfig>

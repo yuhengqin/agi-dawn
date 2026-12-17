@@ -1,3 +1,4 @@
+import { toast } from "../../components/ui/Toast";
 import {useId,useRef,useState,useSyncExternalStore,type CSSProperties} from "react";
 import {DEFAULT_READING_DISPLAY,MIN_READING_SIZE,MAX_READING_SIZE,restoreFigureNotices,setReadingDisplay,useFigureNotices,useReadingDisplay,type ReadingDisplay as Display} from "../../lib/local-state";
 import {ReaderPopover} from '../../components/ui/Popover';
@@ -57,7 +58,10 @@ export function ReadingDisplay({floating=false}:{floating?:boolean}){
         </div>
       </fieldset>)}
       {figures.hidden&&<div className={floating?'':'sm:col-span-4'}><button type="button" onClick={()=>{
-        setMessage(restoreFigureNotices()?'图表提示已恢复':'当前标签页已恢复，未能保存设置。');controls.current?.focus({preventScroll:true});
+        const saved=restoreFigureNotices();
+        if(saved)toast('图表提示已恢复','ok',{key:'figures',public:true});
+        setMessage(saved?'':'当前标签页已恢复，未能保存设置。');
+        controls.current?.focus({preventScroll:true});
       }} className="min-h-9 text-[13px] text-accent underline underline-offset-4">恢复图表提示</button></div>}
       <p role="status" className={message?`text-xs leading-relaxed text-ink-3 ${floating?'pt-2':'sm:col-span-4'}`:'sr-only'}>{message}</p>
     </fieldset>;

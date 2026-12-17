@@ -7,7 +7,7 @@ import { adminRead } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
 import { num } from "../../features/admin/format";
 import { AdminPage, Badge, Button, Card, DataTable, Input, ReasonDialog } from "../../features/admin/ui";
-import { toast } from "../../features/admin/toast";
+import { toast } from "../../components/ui/Toast";
 
 
 export async function loader({ request }: Route.LoaderArgs) {
@@ -19,6 +19,7 @@ export const meta: Route.MetaFunction = () => [{ title: `设置 · ${SITE.name} 
 function QrSlot({ slot, label, src }: { slot: "wechatQr" | "feishuQr"; label: string; src: string | null }) {
   const { run, pending } = useAdminAction();
   const input = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState("");
   return (
     <div className="flex items-center gap-4">
       {src ? <img src={src} alt={label} className="size-28 rounded-card bg-white object-contain p-1.5 ring-1 ring-line" /> : <div className="flex size-28 shrink-0 items-center justify-center rounded-card bg-surface text-sm text-ink-4 ring-1 ring-line">未设置</div>}
@@ -34,7 +35,11 @@ function QrSlot({ slot, label, src }: { slot: "wechatQr" | "feishuQr"; label: st
             const file = e.target.files?.[0];
             e.target.value = "";
             if (!file) return;
-            if (file.size > 2 * 1024 * 1024) return toast("图片最大 2MB", "error");
+            if (file.size > 2 * 1024 * 1024) {
+              setError("请选择不超过 2 MB 的图片。");
+              return toast("图片不能超过 2 MB", "error", { key: "/api/admin/settings/contact-qr" });
+            }
+            setError("");
             const image = await new Promise<string>((resolve, reject) => {
               const reader = new FileReader();
               reader.onload = () => resolve(String(reader.result));
@@ -45,6 +50,7 @@ function QrSlot({ slot, label, src }: { slot: "wechatQr" | "feishuQr"; label: st
           }}
         />
         <Button className="mt-2" size="sm" busy={pending === `qr-${slot}`} onClick={() => input.current?.click()}>更换图片</Button>
+        {error && <p role="alert" className="mt-2 text-sm text-hot">{error}</p>}
       </div>
     </div>
   );

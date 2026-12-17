@@ -1,9 +1,9 @@
 // Client-side admin commands: same-origin fetch to /api/admin/* with the session's CSRF token, a
 // stable Idempotency-Key per submitted command, and a revalidation of the page's loaders on success.
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRevalidator, useRouteLoaderData } from "react-router";
 import { ADMIN_SESSION_ENDED, type AdminMe } from "@agidawn/contracts/admin";
-import { toast } from "./toast";
+import { toast } from "../../components/ui/Toast";
 
 /** A command the api refused; the message is its explanation. */
 class AdminError extends Error {}
@@ -21,6 +21,14 @@ export function useAdminAction() {
   const revalidator = useRevalidator();
   const [pending, setPending] = useState<string | null>(null);
   const keys = useRef(new Map<string, string>());
+
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    const invalidate = () => { active.current = false; };
+    window.addEventListener(ADMIN_SESSION_ENDED, invalidate);
+    return () => { invalidate(); window.removeEventListener(ADMIN_SESSION_ENDED, invalidate); };
+  }, []);
 
   const run = useCallback(
     async <T = unknown>(
@@ -47,15 +55,17 @@ export function useAdminAction() {
           return null;
         }
         const text = await res.text();
+        if (!active.current) return null;
         const json = text ? JSON.parse(text) : null;
         if (!res.ok) throw new AdminError(json?.detail ?? `请求失败（${res.status}）`);
         keys.current.delete(label);
-        if (opts.success) toast(opts.success, "ok");
+        if (opts.success) toast(opts.success, "ok", { key: path });
         if (opts.revalidate !== false) revalidator.revalidate();
         // null means failure to callers; an empty success (204) is an empty object.
         return (json ?? {}) as T;
       } catch (error) {
-        toast(error instanceof AdminError ? error.message : "网络错误，请稍后再试", "error");
+        if (active.current) toast(error instanceof AdminError ? error.message : "未能确认请求结果，请刷新核对", "error",
+          { key: path, duration: 6000 });
         return null;
       } finally {
         setPending(null);

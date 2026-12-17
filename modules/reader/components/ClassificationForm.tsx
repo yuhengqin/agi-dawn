@@ -1,3 +1,4 @@
+import {toast} from "../../../apps/web/app/components/ui/Toast.tsx";
 import {useEffect,useState} from "react";
 import {Link,useOutletContext} from "react-router";
 import {OwnerRequestError,ownerRequest} from "../client.ts";
@@ -21,7 +22,7 @@ export default function ClassificationForm({article,categories,topics,onDirtyCha
   };
   return <form id="classification" tabIndex={-1} className="my-8 border-y border-line py-5" aria-label="文章分类与主题" aria-busy={busy} onSubmit={event=>{event.preventDefault();void command(async()=>{
     if(!dirty||review)return;
-    const value=await ownerRequest<ClassifiedArticle>(base+"/classification","PATCH",{expectedVersion:current.classificationVersion,category,topicSlugs:selected});accept(value);setMessage("分类与主题已保存");
+    const value=await ownerRequest<ClassifiedArticle>(base+"/classification","PATCH",{expectedVersion:current.classificationVersion,category,topicSlugs:selected});accept(value);toast("分类与主题已保存");
   });}}><fieldset disabled={busy} className="min-w-0" onChange={()=>setMessage('')}><legend className="sr-only">文章分类与主题</legend>
     <div className="flex flex-wrap items-end gap-4"><label className="min-w-0 text-sm">文章分类<select name="category" value={category} onChange={event=>setCategory(event.target.value)} className="mt-1 block min-h-9 max-w-full rounded-control border border-line bg-surface px-3 text-base">{categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label><Link to="/admin/reader/taxonomy#categories" className="flex min-h-9 items-center text-accent underline">新增或改名</Link></div>
     <fieldset className="mt-5 min-w-0"><legend className="font-medium">技术主题（可多选）</legend><Link to="/admin/reader/taxonomy#topics" className="inline-flex min-h-9 items-center text-accent underline">新增或编辑主题</Link><div className="mt-2 grid gap-x-6 sm:grid-cols-2 xl:grid-cols-3">{topics.map(topic=><label key={topic.slug} className="flex min-h-9 min-w-0 cursor-pointer items-center gap-3 py-2"><input type="checkbox" name="topicSlugs" value={topic.slug} checked={selected.includes(topic.slug)} onChange={event=>setSelected(event.target.checked?[...selected,topic.slug]:selected.filter(slug=>slug!==topic.slug))} className="size-4 shrink-0 accent-accent"/><span>{topic.name}</span></label>)}</div></fieldset>

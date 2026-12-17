@@ -47,7 +47,7 @@ test('reader enhancements wait for visible code and update only the picture that
     assert.equal(await source.textContent(),codeSource,'colouring preserves the copyable text');
     assert.equal(scripts.length,1);
     await page.locator('.code-block-copy').first().click();
-    await expect(page.locator('.code-block-copy').first()).toHaveText('已复制');
+    await expect(page.getByRole('status',{name:'操作提示'})).toHaveText('代码已复制');
     assert.equal(await page.locator('.prose pre code').nth(1).textContent(),'x = 1');
     for(let i=0;i<12;i++){
       const picture=page.locator(`.prose img[alt="正文配图 ${i}"]`);

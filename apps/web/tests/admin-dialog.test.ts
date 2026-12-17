@@ -40,6 +40,7 @@ test("each receipt needs a fresh billing choice and reason, including after canc
     await expect(billed).toHaveValue("");await expect(reason).toHaveValue("");
     await reason.fill("第二张");await expect(submit).toBeDisabled();
     await billed.selectOption("false");await submit.click();await expect(submit).toBeEnabled();
+    await expect(page.getByRole("status",{name:"操作提示"})).toHaveText("需要核对");
     await expect(reason).toHaveValue("第二张");await expect(billed).toHaveValue("false");
     assert.deepEqual(commands,[{billed:false,note:"第二张"}]);
     await dialog.getByRole("button",{name:"取消"}).click();await open.last().click();

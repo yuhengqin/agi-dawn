@@ -1,4 +1,5 @@
 import { OwnerRequestError } from "../client.ts";
+import { dismissToast, toast } from "../../../apps/web/app/components/ui/Toast.tsx";
 import type { AnnotationColor } from "../contracts.ts";
 import type { DraftSlot, NoteDraft } from "./note-drafts.ts";
 
@@ -23,7 +24,7 @@ export function writeOptions(csrf: string, body: unknown) {
 // Timers, explicit saves and navigation share one request and confirmed version
 // per editor. An annotation also has an identity which may change on recreation.
 export function createNoteEditor<T extends SavedNote>({
-  kind, initial, storage, write, read, render, extraDirty, resetExtra, draftColor, applyDraft, draftMatchesSaved,
+  kind, initial, storage, write, read, render, onManualSave, extraDirty, resetExtra, draftColor, applyDraft, draftMatchesSaved,
 }: {
   kind: "article" | "passage";
   initial: T;
@@ -31,6 +32,7 @@ export function createNoteEditor<T extends SavedNote>({
   write: (saved: T, text: string) => Promise<T>;
   read: () => Promise<T>;
   render: (view: NoteView<T>) => void;
+  onManualSave: () => void;
   extraDirty?: (saved: T) => boolean;
   resetExtra?: (saved: T) => void;
   draftColor?: () => AnnotationColor | undefined;
@@ -43,6 +45,9 @@ export function createNoteEditor<T extends SavedNote>({
   let idle: number | undefined, deadline: number | undefined;
   let recovered: NoteDraft | undefined;
   let textSeq = 0, extraSeq = 0, textEditedLocally = false, extraEditedLocally = false;
+  const label = kind === "article" ? "笔记" : "选区笔记";
+  const key = kind + "-note";
+  let lastEdit: number | undefined, announceAuto = false;
   const drafts = storage?.drafts ?? [];
   const blank = () => kind === "passage" && !text.trim();
   const hasMetaDirty = () => !!extraDirty?.(saved);
@@ -92,6 +97,9 @@ export function createNoteEditor<T extends SavedNote>({
     deadline ??= window.setTimeout(flush, 15000);
   }
   function edit(value: string) {
+    const now = Date.now();
+    if (lastEdit === undefined || now - lastEdit >= 60_000) announceAuto = true;
+    lastEdit = now;
     textSeq++;
     textEditedLocally = true;
     text = value;
@@ -106,17 +114,20 @@ export function createNoteEditor<T extends SavedNote>({
     schedule();
     update();
   }
-  function flush() {
+  function flush(mode: "auto" | "manual" = "auto") {
     if (!active || paused || comparing || problem || (blank() && !metaNeedsWrite())) return;
     // Keep the deadline across successive IME conversions, but never send
     // partially composed characters. Save as soon as the final input arrives.
     if (composing) { due = true; return; }
     cancelTimers();
     if (saving) { queued = true; return; }
-    persist();
+    persist(mode);
   }
-  function persist(forceClear = false) {
+  function persist(mode: "auto" | "manual" | "clear") {
+    const forceClear = mode === "clear";
     if (!forceClear && !needsWrite()) return;
+    const styleOnly = metaNeedsWrite() && !textNeedsWrite();
+    const newMark = !saved.id;
     const payloadText = forceClear ? "" : (blank() ? (saved.id ? saved.text : "") : text);
     const tSeq = textSeq, eSeq = extraSeq;
     saving = true;
@@ -126,9 +137,24 @@ export function createNoteEditor<T extends SavedNote>({
       saved = note;
       if (textSeq === tSeq) textEditedLocally = false;
       if (extraSeq === eSeq) extraEditedLocally = false;
+      // A stale acknowledgement must not claim the text still being typed has been saved.
+      if (needsWrite()) return;
+      if (forceClear) toast("笔记已清除，划线已保留", "ok", {key});
+      else if (mode === "manual") {
+        onManualSave();
+        toast(label + "已保存", "ok", {key});
+      } else if (styleOnly) {
+        toast(newMark ? "划线已保存" : "划线样式已更新", "ok", {key: "highlight", duration: 2000});
+      } else if (announceAuto && document.visibilityState === "visible") {
+        announceAuto = false;
+        toast(label + "已自动保存", "ok", {key});
+      }
     }).catch(error => {
       if (!active) return;
       problem = error instanceof OwnerRequestError && error.status === 409 ? "conflict" : "failed";
+      if (!(error instanceof OwnerRequestError && error.status === 401)) {
+        toast(label + (problem === "conflict" ? "保存冲突，请核对" : "保存结果未确认，草稿已保留"), "error", {key, duration: 6000});
+      }
     }).finally(() => {
       if (!active) return;
       saving = false;
@@ -168,6 +194,7 @@ export function createNoteEditor<T extends SavedNote>({
       review = text !== saved.text || hasMetaDirty();
       problem = review ? "conflict" : null;
       if (!review) {
+        dismissToast(key);
         if (textSeq === tBefore) textEditedLocally = false;
         if (extraSeq === eBefore) extraEditedLocally = false;
       }
@@ -182,7 +209,7 @@ export function createNoteEditor<T extends SavedNote>({
   function saveNow() {
     if (!active || paused || composing || comparing || problem) return;
     if (blank() && !metaNeedsWrite()) return;
-    flush();
+    flush("manual");
   }
   function overwrite() {
     if (!active || paused || composing || comparing) return;
@@ -192,16 +219,22 @@ export function createNoteEditor<T extends SavedNote>({
     problem = null;
     review = false;
     if (!needsWrite() && !saving) { backup(); update(); return; }
-    flush();
+    flush("manual");
   }
   function hidden() {
     if (document.visibilityState === "hidden") flush();
   }
   document.addEventListener("visibilitychange", hidden);
-  window.addEventListener("pagehide", flush);
+  const pageHide = () => flush();
+  window.addEventListener("pagehide", pageHide);
   update();
   return {
     edit, touchExtra, flush, compare, saveNow, overwrite,
+    close() {
+      lastEdit = undefined;
+      announceAuto = false;
+      flush();
+    },
     refresh() { update(); },
     pause(value: boolean) {
       paused = value;
@@ -212,7 +245,7 @@ export function createNoteEditor<T extends SavedNote>({
       text = "";
       problem = null;
       review = false;
-      persist(true);
+      persist("clear");
     },
     composition(start: boolean) {
       composing = start;
@@ -228,13 +261,19 @@ export function createNoteEditor<T extends SavedNote>({
       applyDraft?.(draft, saved);
       if (hasMetaDirty()) extraEditedLocally = true;
       edit(draft.text);
+      toast("已恢复本机草稿");
     },
     discard(draft: NoteDraft) {
-      if (!draft.remove()) localFailed = true;
+      if (draft.remove()) toast("本机草稿已移除");
+      else {
+        localFailed = true;
+        toast("未能移除本机草稿，请重试", "error");
+      }
       update();
     },
     adopt() {
       if (saving || comparing) return;
+      dismissToast(key);
       review = false;
       problem = null;
       resetExtra?.(saved);
@@ -246,7 +285,7 @@ export function createNoteEditor<T extends SavedNote>({
       active = false;
       cancelTimers();
       document.removeEventListener("visibilitychange", hidden);
-      window.removeEventListener("pagehide", flush);
+      window.removeEventListener("pagehide", pageHide);
     },
   };
 }

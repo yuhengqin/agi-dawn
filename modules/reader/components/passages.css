@@ -269,8 +269,6 @@
 .passage-compare h3 { font-size: 12px; font-weight: 600; color: var(--ink-3); }
 .passage-card, .passage-qr { display: block; margin-inline: auto; max-height: 53dvh; max-width: 100%; width: auto; object-fit: contain; }
 .passage-qr { width: 210px; image-rendering: pixelated; }
-.passage-feedback { position: fixed; inset: auto 0 24px; z-index: 60; text-align: center; pointer-events: none; }
-.passage-feedback span { display: inline-block; padding: 8px 16px; border-radius: var(--radius-control); background: var(--ink); color: var(--bg); box-shadow: var(--shadow-pop); font-size: 14px; }
 .passage-entries { display: grid; gap: 10px; font-size: 13px; }
 .passage-entries li {
   position: relative;

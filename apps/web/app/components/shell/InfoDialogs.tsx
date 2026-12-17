@@ -3,6 +3,7 @@ import { useLocation } from "react-router";
 import { SITE } from "@agidawn/site";
 import type { ChangelogResponse } from "@agidawn/contracts/site";
 import { setChangelogSeen } from "../../lib/local-state";
+import { ToastTarget } from "../ui/Toast";
 import { IconClose } from "../icons";
 import { AboutContent } from "./AboutContent";
 import { InfoDialogContext, type InfoPath } from "./InfoLink";
@@ -109,6 +110,7 @@ export function InfoDialogs({ children }: { children: ReactNode }) {
         outsidePress.current = false;
       }}
     >
+      {active && <ToastTarget />}
       <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-5 py-2.5">
         <h2 id={titleId} ref={title} tabIndex={-1} className="text-lg font-semibold outline-none">{page?.title}</h2>
         <button type="button" onClick={close} aria-label="关闭"

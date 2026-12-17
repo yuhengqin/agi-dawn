@@ -1,3 +1,4 @@
+import {toast} from "../../../apps/web/app/components/ui/Toast.tsx";
 import {useEffect,useRef,useState} from "react";
 import {Link,useLoaderData,useRevalidator,type LoaderFunctionArgs} from "react-router";
 import {SITE} from "@agidawn/site";
@@ -29,6 +30,7 @@ export default function Trash(){
     try {
       const result=await ownerRequest<{visible:boolean}>("/api/admin/reader/articles/"+encodeURIComponent(item.id)+"/restore","POST",{deletedAt:item.deletedAt});
       setRestored({item,visible:result.visible});
+      toast(result.visible?"文章已恢复":"文章已恢复，仍未公开","ok",{duration:4000});
       await revalidate();
     } catch(error) {
       setError(error instanceof OwnerRequestError&&error.status===409?error.message:

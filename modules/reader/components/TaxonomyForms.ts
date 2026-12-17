@@ -1,3 +1,4 @@
+import {toast} from "../../../apps/web/app/components/ui/Toast.tsx";
 import {useCallback,useEffect,useRef,useState,type RefObject} from "react";
 import {useBlocker,useOutletContext} from "react-router";
 import {OwnerRequestError} from "../client.ts";
@@ -20,7 +21,11 @@ export function useTaxonomyCommand(input:RefObject<HTMLInputElement|null>){
   const run=async(kind:"save"|"read",work:()=>Promise<string>)=>{
     if(running.current)return;
     running.current=true;setPending(kind);clearFeedback();
-    try{setMessage(await work());}
+    try{
+      const result=await work();
+      if(kind==="save")toast(result);
+      else setMessage(result);
+    }
     catch(error){
       if(error instanceof OwnerRequestError&&error.status===401)expireSession();
       else if(error instanceof OwnerRequestError&&error.status<500)setError(`${error.message}。输入已保留。`);

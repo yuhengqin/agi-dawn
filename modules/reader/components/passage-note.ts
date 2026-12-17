@@ -38,6 +38,7 @@ export function createPassageNote(
   base: string, session: NoteSession, {target, mark}: Selection,
   reload: () => Promise<PassageAnnotation[]>, saved: (mark: PassageAnnotation) => void,
   render: (view: PassageNoteView) => void,
+  onManualSave: () => void,
 ) {
   let activeColor: AnnotationColor = mark?.color ?? target.color;
   let createHighlight = false;
@@ -46,7 +47,7 @@ export function createPassageNote(
     ? activeColor !== current.mark.color
     : (createHighlight || activeColor !== target.color);
   const editor = createNoteEditor({
-    kind: "passage", initial: savedNote(mark), storage: session.storage?.passage(target),
+    kind: "passage", initial: savedNote(mark), storage: session.storage?.passage(target), onManualSave,
     extraDirty: isColorDirty,
     resetExtra: current => { createHighlight = false; activeColor = current.mark?.color ?? target.color; },
     draftColor: () => activeColor,

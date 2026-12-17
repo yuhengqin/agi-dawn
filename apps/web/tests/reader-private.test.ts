@@ -66,6 +66,7 @@ test("only the owner can confirm article deletion, review a conflict and restore
     await expect(draft).toHaveValue("未保存的笔记");await draft.fill("");
     await page.getByRole("button",{name:"查看差异"}).click();
     await expect(page.getByRole("button",{name:"查看差异"})).toHaveCount(0);
+    await expect(page.getByRole("status",{name:"操作提示"})).toBeEmpty();
     await page.getByRole("dialog",{name:"整篇笔记"}).getByRole("button",{name:"关闭",exact:true}).click();
     await trigger.focus();await page.keyboard.press("Enter");
     await expect(dialog).toContainText("7 天");await expect(move).toBeEnabled();
@@ -86,12 +87,14 @@ test("only the owner can confirm article deletion, review a conflict and restore
     await confirm.click();
     await expect(page).toHaveURL(web.origin+"/");
     await expect(page.getByRole("status",{name:"文章分页信息"})).toContainText("共 26 篇");
+    await expect(page.getByRole("status",{name:"操作提示"})).toHaveText("文章已移入回收站，7 天内可恢复");
     await visit(page,web.origin+"/admin/reader/trash");
     await expect(page.getByRole("heading",{name:"文章回收站"})).toBeVisible();
     await expect(page.getByText(/2026-12-09 02:30/)).toBeVisible();
     await page.reload();
     await page.getByRole("button",{name:/恢复《课程/}).click();
     await expect(page.getByText("回收站为空。")).toBeVisible();
+    await expect(page.getByRole("status",{name:"操作提示"})).toContainText("文章已恢复");
     await page.getByRole("link",{name:"查看文章",exact:true}).click();
     await expect(page).toHaveURL(url);await expect(trigger).toBeVisible();
     signedIn=false;await trigger.click();await expect(trigger).toHaveCount(0);
@@ -164,12 +167,13 @@ test('a selected passage can be annotated privately and shared with a reader at 
     await menu.getByRole('button',{name:'更多操作',exact:true}).click();
     await expect(page.getByRole('menuitem',{name:'删除划线',exact:true})).toBeVisible();
     await menu.getByRole('button',{name:'蓝色下划线',exact:true}).click();
+    await expect(page.getByRole('status',{name:'操作提示'})).toHaveText('划线样式已更新');
     await expect.poll(()=>marks.get('one')?.color).toBe('blue');
     await paragraph.locator('strong').click();await menu.getByRole('button',{name:'笔记',exact:true}).click();
     const note=page.getByRole('dialog',{name:'选区笔记'});
     await note.getByLabel('笔记内容').fill('只有站主可见的想法');await note.getByRole('button',{name:'立即保存'}).click();
     await expect.poll(()=>marks.get('one')?.note).toBe('只有站主可见的想法');
-    await expect(page.getByRole('status').filter({hasText:'已保存'})).toBeVisible();
+    await expect(page.getByRole('status').filter({hasText:'选区笔记已保存'})).toBeVisible();
     await expect(note.locator('.note-window-status')).toHaveCount(0);
     await note.getByRole('button',{name:'关闭',exact:true}).click();
     await page.reload();await page.evaluate(()=>scrollTo(0,0));
@@ -201,7 +205,7 @@ test('a selected passage can be annotated privately and shared with a reader at 
     await note.getByLabel('笔记内容').press('Control+s');
     assert.equal(marks.get('one')?.note,'另一窗口修改');
     await note.getByRole('button',{name:'用当前草稿覆盖'}).click();
-    await expect(page.getByRole('status').filter({hasText:'已保存'})).toBeVisible();
+    await expect(page.getByRole('status').filter({hasText:'选区笔记已保存'})).toBeVisible();
     await note.getByRole('button',{name:'关闭',exact:true}).click();await expect(note).toHaveCount(0);
     assert.equal(marks.get('one')?.color,'pink');
     await page.locator('#private-tools').getByRole('link',{name:'笔记回顾',exact:true}).click();
@@ -215,6 +219,13 @@ test('a selected passage can be annotated privately and shared with a reader at 
     const share=page.getByRole('dialog',{name:'分享这段文字'});
     await expect(share.locator('blockquote')).toHaveText('是重复文字的后半');
     await share.getByRole('button',{name:'复制链接'}).click();
+    const copied=share.getByRole('status',{name:'操作提示'}).getByText('链接已复制',{exact:true});
+    await expect(copied).toBeInViewport({ratio:1});
+    await expect.poll(()=>copied.evaluate(el=>{
+      const rect=el.getBoundingClientRect();
+      return Math.abs(rect.top-24)<1&&Math.abs(rect.left+rect.width/2-innerWidth/2)<1;
+    })).toBe(true);
+    await expect(share.getByRole('button',{name:'复制链接'})).toBeFocused();
     const link=await page.evaluate(()=>navigator.clipboard.readText());
     assert(link.startsWith(url+'#'));assert(!link.includes('?q='));
     await share.getByRole('button',{name:'分享图'}).click();
@@ -229,7 +240,7 @@ test('a selected passage can be annotated privately and shared with a reader at 
     await select();await menu.getByRole('button',{name:'笔记',exact:true}).click();
     await note.getByRole('button',{name:'更多操作',exact:true}).click();
     await page.getByRole('menuitem',{name:'仅删除笔记（保留划线）'}).click();
-    await expect(page.getByRole('status').filter({hasText:'已清除笔记'})).toBeVisible();
+    await expect(page.getByRole('status').filter({hasText:'笔记已清除，划线已保留'})).toBeVisible();
     await note.getByRole('button',{name:'关闭',exact:true}).click();
     assert.equal(marks.size,1);assert.equal(marks.get('one')?.note,'');
     await paragraph.locator('strong').click();await menu.getByRole('button',{name:'更多操作',exact:true}).click();
@@ -238,7 +249,7 @@ test('a selected passage can be annotated privately and shared with a reader at 
     await expect(page.getByRole('status').filter({hasText:'划线已删除'})).toBeInViewport();assert.equal(marks.size,0);
     await select();await menu.getByRole('button',{name:'笔记',exact:true}).click();
     await note.getByLabel('笔记内容').fill('随划线一起删除');await note.getByLabel('笔记内容').press('Control+Enter');
-    await expect(note).toHaveCount(0);await expect(page.getByRole('status').filter({hasText:'已为您自动保存'})).toBeVisible();
+    await expect(note).toHaveCount(0);await expect(page.getByRole('status').filter({hasText:'选区笔记已自动保存'})).toBeVisible();
     await paragraph.locator('strong').click();await peek.getByRole('button',{name:'编辑笔记',exact:true}).click();
     await note.getByLabel('笔记内容').fill('另一窗口删除时保留的草稿');
     await note.getByRole('button',{name:'更多操作',exact:true}).click();
@@ -250,7 +261,7 @@ test('a selected passage can be annotated privately and shared with a reader at 
     await expect(note.getByLabel('笔记内容')).toHaveValue('另一窗口删除时保留的草稿');
     await expect(note.getByText('这段选文目前没有划线。')).toBeVisible();
     await note.getByRole('button',{name:'重新创建划线并保存'}).click();
-    await expect(page.getByRole('status').filter({hasText:'已保存'})).toBeVisible();
+    await expect(page.getByRole('status').filter({hasText:'选区笔记已保存'})).toBeVisible();
     await note.getByRole('button',{name:'关闭',exact:true}).click();
     await expect(note).toHaveCount(0);await paragraph.locator('strong').click();
     await peek.getByRole('button',{name:'删除',exact:true}).click();await confirm.getByRole('button',{name:'确认删除'}).click();
@@ -343,7 +354,9 @@ test("passage notes wait for IME, serialize the first POST and subsequent PATCH,
     delayed.resolve();
     await expect.poll(()=>marks[0]?.note).toBe("补充");
     await expect(status).toHaveCount(0);
-    await expect(toastMsg("已保存")).toHaveCount(0);
+    await expect(toastMsg("选区笔记已保存")).toHaveCount(0);
+    await expect(toastMsg("选区笔记已自动保存")).toBeVisible();
+    await page.clock.runFor(2600);
     await expect(field).toBeFocused();
     assert.deepEqual(writes,[
       {method:"POST",path:"/annotations",note:"第一段",expectedVersion:undefined},
@@ -353,19 +366,19 @@ test("passage notes wait for IME, serialize the first POST and subsequent PATCH,
     assert.equal(writes.length,2);
     await page.clock.runFor(1);await expect.poll(()=>marks[0]?.note).toBe("再次输入");
     await expect(status).toHaveCount(0);
-    await expect(toastMsg("已为您自动保存")).toHaveCount(0);
+    await expect(toastMsg("选区笔记已自动保存")).toHaveCount(0);
     for(let n=0;n<20;n++){await field.fill("连续输入"+n);await page.clock.runFor(750);}
     await expect.poll(()=>marks[0]?.note).toBe("连续输入19");
     await expect(status).toHaveCount(0);
     await field.fill("  ");await field.press("Control+s");await page.clock.runFor(16000);
     await expect(button("仅删除笔记（保留划线）")).toBeVisible();
     await button("关闭").click();await expect(dialog).toHaveCount(0);
-    await expect(toastMsg("已为您自动保存")).toBeVisible();
+    await expect(toastMsg("选区笔记已自动保存")).toHaveCount(0);
     assert.equal(writes.length,4);assert.equal(marks[0].note,"连续输入19");
     await page.getByRole("button",{name:/查看选区笔记/}).click();
     await field.fill("关闭前保存");await button("关闭").click();
     await expect(dialog).toHaveCount(0);
-    await expect(toastMsg("已为您自动保存")).toBeVisible();
+    await expect(toastMsg("选区笔记已自动保存")).toHaveCount(0);
     assert.equal(marks[0].note,"关闭前保存");
     assert.equal(marks[0].version,5);
   }finally{delayed.resolve();await fixture.stop();}
@@ -378,7 +391,7 @@ test("a delayed reload after an unconfirmed deletion keeps edits typed during th
     const {page,dialog,button,field,select}=await open();
     await select();
     await field.fill("原笔记");await button("立即保存").click();
-    await expect(page.getByRole("status").filter({hasText:"已保存"})).toBeVisible();
+    await expect(page.getByRole("status").filter({hasText:"选区笔记已保存"})).toBeVisible();
     request.fail=true;
     await button("更多操作").click();
     await page.getByRole("menuitem",{name:"删除划线和笔记"}).click();
@@ -468,7 +481,7 @@ test("recreating a mark at the same version requires explicit review, and expire
     await expect(dialog.getByText("另一窗口重建",{exact:true})).toBeVisible();
     await field.press("Control+s");await page.waitForTimeout(1100);
     assert.equal(writes.length,2);
-    await button("用当前草稿覆盖").click();await expect(page.getByRole("status").filter({hasText:"已保存"})).toBeVisible();
+    await button("用当前草稿覆盖").click();await expect(page.getByRole("status").filter({hasText:"选区笔记已保存"})).toBeVisible();
     assert.equal(marks[0].note,"旧划线草稿");assert.equal(marks[0].color,"blue");
     assert.equal(writes[2].path,"/annotations/replacement");
     request.wait=delayed.promise;
@@ -572,6 +585,7 @@ test("library restores consecutive pages, deep article focus, filter focus and q
     await expect(link("上一页")).toHaveAttribute("href",/sourceId=demo&status=reading$/);
     const star=page.getByRole("button",{name:/收藏 List item 27$/});
     await star.press("Enter");await expect(star).toHaveAttribute("aria-pressed","true");await expect(star).toBeFocused();
+    await expect(page.getByRole("status",{name:"操作提示"})).toHaveText("已收藏文章");
     fail=true;await star.press("Enter");await expect(page.getByRole("alert")).toBeInViewport();await expect(star).toBeFocused();
     await link("移除来源：Reading").press("Enter");await expect(link("移除阅读状态：在读")).toBeFocused();
     await link("移除阅读状态：在读").press("Enter");await expect(page.getByRole("searchbox",{name:"关键词"})).toBeFocused();
@@ -834,6 +848,13 @@ async function articleNoteFixture() {
     if(url.pathname==="/api/admin/me")return {name:"Owner",csrf:session.csrf};
     if(url.pathname===base)return {state,note};
     if(url.pathname===base+"/annotations")return {items:[],currentBodyKey:"v1"};
+    if(url.pathname===base+"/state"&&req.method==="PATCH"){
+      let body="";for await(const part of req)body+=part;
+      const {expectedVersion,...change}=JSON.parse(body);
+      assert.equal(expectedVersion,state.version);
+      Object.assign(state,change);state.version++;
+      return state;
+    }
     if(url.pathname===base+"/note"&&req.method==="PUT"){
       assert.equal(req.headers["x-csrf-token"],session.csrf);
       let body="";for await(const part of req)body+=part;
@@ -858,6 +879,43 @@ async function articleNoteFixture() {
   return {page,win,button,field,open,note,writes,request,session,async stop(){await browser.close();await web.stop();}};
 }
 
+test("desktop toasts replace related results, prioritize errors and leave the keyboard on the action",async()=>{
+  const fixture=await articleNoteFixture();
+  const {page,open,field,button,request,win}=fixture;
+  try{
+    await page.clock.install();
+    await open();
+    await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+2000)));
+    const feedback=page.getByRole("status",{name:"操作提示"});
+    request.fail=true;
+    await field.fill("未提交的文字");await field.press("Control+s");
+    await expect(feedback).toHaveText("笔记保存结果未确认，草稿已保留");
+    const star=page.getByRole("button",{name:"收藏文章",exact:true});
+    await star.press("Enter");
+    await expect(feedback).toContainText("已收藏文章");
+    const unstar=page.getByRole("button",{name:"取消收藏",exact:true});
+    await unstar.press("Enter");
+    await expect(feedback).toContainText("已取消收藏");
+    await expect(feedback).not.toContainText("已收藏文章");
+    const status=page.getByRole("combobox",{name:"阅读状态"});
+    await status.selectOption("read");
+    await expect(feedback).toContainText("已标记为已读");
+    await expect(feedback).not.toContainText("已取消收藏");
+    await expect(feedback).toContainText("保存结果未确认");
+    await page.clock.runFor(6100);
+    await expect(feedback).toBeEmpty();
+    await expect(win.getByRole("alert")).toContainText("保存失败");
+    await expect(field).toHaveValue("未提交的文字");
+    request.fail=false;
+    await button("重试").click();
+    await expect(feedback).toHaveText("笔记已保存");
+    await field.fill("继续写");await field.press("Control+s");
+    await expect(button("立即保存")).toBeDisabled();
+    await expect(feedback).toHaveText("笔记已保存");
+    await expect(field).toBeFocused();
+  }finally{await fixture.stop();}
+});
+
 test("whole notes coalesce typing, save during continuous input and serialize shortcuts with slow writes",async()=>{
   const fixture=await articleNoteFixture();
   const {page,win,field,button,open,note,writes,request}=fixture;
@@ -874,7 +932,7 @@ test("whole notes coalesce typing, save during continuous input and serialize sh
     await page.clock.runFor(1);
     await expect.poll(()=>note.text).toBe("第一段");
     await expect(win.locator(".note-window-status")).toHaveCount(0);
-    await expect(page.getByRole("status").filter({hasText:"已为您自动保存"})).toHaveCount(0);
+    await expect(page.getByRole("status").filter({hasText:"笔记已自动保存"})).toBeVisible();
     await expect(field).toBeFocused();
     assert.equal(note.text,"第一段");
     const rechecked=page.waitForResponse(response=>response.url().endsWith("/api/admin/me"));
@@ -892,6 +950,7 @@ test("whole notes coalesce typing, save during continuous input and serialize sh
     await expect.poll(()=>note.version).toBe(2);
     await expect(win.locator(".note-window-status")).toHaveCount(0);
     assert.equal(note.text,"持续输入19");
+    await expect(page.getByRole("status",{name:"操作提示"})).toBeEmpty();
     request.wait=delayed.promise;
     await field.fill("先保存");await field.press("Control+s");
     await expect.poll(()=>writes.length).toBe(3);
@@ -908,7 +967,7 @@ test("whole notes coalesce typing, save during continuous input and serialize sh
     assert.equal(writes.length,4);
     await field.fill("");await button("最小化").click();
     await expect.poll(()=>note.version).toBe(5);
-    await expect(page.getByRole("status").filter({hasText:"已为您自动保存"})).toBeVisible();
+    await expect(page.getByRole("status").filter({hasText:"笔记已自动保存"})).toHaveCount(0);
     assert.equal(note.text,"");
     await button("还原").click();
     for(let n=0;n<20;n++){
@@ -922,6 +981,17 @@ test("whole notes coalesce typing, save during continuous input and serialize sh
     await page.clock.runFor(5);
     await expect.poll(()=>note.version).toBe(6);
     assert.equal(note.text,"输入完成19");
+    // 等编辑器收到响应，再推进超过请求超时的模拟时间。
+    await expect(win.locator(".note-window-status")).toHaveCount(0);
+    await expect(win.getByRole("alert")).toHaveCount(0);
+    await page.clock.fastForward(60000);
+    await field.fill("暂停一分钟后继续");await page.clock.runFor(1000);
+    const feedback=page.getByRole("status",{name:"操作提示"});
+    await expect(feedback).toHaveText("笔记已自动保存");
+    await page.clock.runFor(2600);
+    await expect(feedback).toBeEmpty();
+    await field.press("Control+s");
+    await expect(feedback).toBeEmpty();
   }finally{delayed.resolve();await fixture.stop();}
 });
 
@@ -934,6 +1004,7 @@ test("whole notes recover a failed draft only in its session, compare stale cont
     await field.fill("本机待恢复内容");
     await button("立即保存").click();
     await expect(win.getByRole("alert")).toContainText("保存失败");
+    await expect(page.getByRole("status",{name:"操作提示"})).toContainText("笔记保存结果未确认");
     await page.waitForTimeout(1100);
     assert.equal(writes.length,1);
     const stored=await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]));
@@ -949,7 +1020,7 @@ test("whole notes recover a failed draft only in its session, compare stale cont
     request.fail=false;
     await button("重试").click();
     await expect.poll(()=>note.text).toBe("恢复后继续写");
-    await expect(page.getByRole("status").filter({hasText:"已保存"})).toBeVisible();
+    await expect(page.getByRole("status").filter({hasText:"笔记已保存"})).toBeVisible();
     await expect(win.locator(".note-window-status")).toHaveCount(0);
     assert.equal(note.text,"恢复后继续写");
     await open();await expect(button("恢复草稿")).toHaveCount(0);
@@ -985,7 +1056,7 @@ test("whole notes preserve manual saving without storage and reject late updates
     await field.fill("无本机存储");
     await expect(win.getByRole("alert")).toContainText("无法在本机暂存");
     await button("立即保存").click();
-    await expect(page.getByRole("status").filter({hasText:"已保存"})).toBeVisible();
+    await expect(page.getByRole("status").filter({hasText:"笔记已保存"})).toBeVisible();
     await expect(win.locator(".note-window-status")).toHaveCount(0);
     request.wait=delayed.promise;
     await field.fill("迟到的私人内容");await button("立即保存").click();
@@ -997,6 +1068,7 @@ test("whole notes preserve manual saving without storage and reject late updates
     delayed.resolve();
     await page.waitForTimeout(1200);
     assert.equal(writes.length,2);
+    await expect(page.getByRole("status",{name:"操作提示"})).toBeEmpty();
     assert(!(await page.content()).includes("迟到的私人内容"));
   }finally{delayed.resolve();await fixture.stop();}
 });
@@ -1038,7 +1110,7 @@ test("private notes keep a conflicting draft and disappear when the session ends
     await expect(firstWin.getByLabel("整篇笔记")).toHaveValue("server note");
     await firstWin.getByLabel("整篇笔记").fill("first saved");
     await firstWin.getByRole("button",{name:"立即保存",exact:true}).click();
-    await expect(first.getByRole("status").filter({hasText:"已保存"})).toBeVisible();
+    await expect(first.getByRole("status").filter({hasText:"笔记已保存"})).toBeVisible();
     await expect(firstWin.locator(".note-window-status")).toHaveCount(0);
     await second.getByRole("button",{name:"编辑笔记",exact:true}).click();
     const secondWin=second.getByRole("dialog",{name:"整篇笔记",exact:true});
@@ -1384,7 +1456,7 @@ test('private library confirms only selected articles, submits topic deltas once
     await organizer.getByRole('button',{name:'返回调整',exact:true}).click();await expect(organizer.getByRole('button',{name:'添加Skills 与扩展',exact:true})).toHaveAttribute('aria-pressed','true');
     await organizer.getByRole('button',{name:'检查批量变更',exact:true}).click();await organizer.getByRole('button',{name:'确认整理2篇',exact:true}).click();
     await expect(organizer.getByRole('button',{name:'整理中…',exact:true})).toBeDisabled();await expect.poll(()=>writes.length).toBe(1);
-    release!();await expect(page.getByRole('status').filter({hasText:'已整理2篇'})).toBeVisible();await expect(organizer).toHaveCount(0);await expect(page.getByRole('checkbox',{name:'选择 Article A',exact:true})).toHaveCount(0);
+    release!();await expect(page.getByRole('status').filter({hasText:'已整理 2 篇文章'})).toBeVisible();await expect(organizer).toHaveCount(0);await expect(page.getByRole('checkbox',{name:'选择 Article A',exact:true})).toHaveCount(0);
     await expect(page.getByRole('checkbox',{name:'选择 Retained article',exact:true})).not.toBeChecked();
     assert.deepEqual(writes,[{articles:[{id:'a',expectedVersion:2},{id:'b',expectedVersion:0}],category:null,addTopicSlugs:['skills'],removeTopicSlugs:['mcp']}]);
     assert.equal(page.url(),web.origin+'/admin/reader?'+query);assert(queries.length>=2);assert.equal(queries.at(-1),'?'+query);
@@ -1440,7 +1512,7 @@ test('private library previews selected favorites and reading state, submits sta
     await expect(review).toContainText('取消收藏');await expect(review).toContainText('已读');await expect(review).toContainText('State article A');await expect(review).toContainText('State article B');await expect(review).not.toContainText('Remaining article');assert.equal(writes.length,0);
     await organizer.getByRole('button',{name:'返回调整',exact:true}).click();await expect(organizer.getByRole('combobox',{name:'批量收藏',exact:true})).toHaveValue('false');await expect(organizer.getByRole('combobox',{name:'批量阅读状态',exact:true})).toHaveValue('read');
     await organizer.getByRole('button',{name:'检查批量变更',exact:true}).click();await organizer.getByRole('button',{name:'确认整理2篇',exact:true}).click();await expect(organizer.getByRole('button',{name:'整理中…',exact:true})).toBeDisabled();await expect.poll(()=>writes.length).toBe(1);
-    release!();await expect(page.getByRole('status').filter({hasText:'已整理2篇'})).toBeVisible();await expect(organizer).toHaveCount(0);await expect(page.getByRole('checkbox',{name:'选择 State article A',exact:true})).toHaveCount(0);await expect(page.getByRole('checkbox',{name:'选择 Remaining article',exact:true})).not.toBeChecked();
+    release!();await expect(page.getByRole('status').filter({hasText:'已整理 2 篇文章'})).toBeVisible();await expect(organizer).toHaveCount(0);await expect(page.getByRole('checkbox',{name:'选择 State article A',exact:true})).toHaveCount(0);await expect(page.getByRole('checkbox',{name:'选择 Remaining article',exact:true})).not.toBeChecked();
     assert.deepEqual(writes,[{articles:[{id:'a',expectedVersion:2},{id:'b',expectedVersion:0}],starred:false,status:'read'}]);assert.equal(page.url(),web.origin+'/admin/reader?'+query);assert(queries.length>=2);assert.equal(queries.at(-1),'?'+query);
   }finally{release?.();await browser.close();await web?.stop();}
 });
@@ -1520,7 +1592,7 @@ test('saved views persist applied filters, open from page one and confirm rename
     await add.getByRole('textbox',{name:'视图名称',exact:true}).fill('Other unsaved draft');await row.getByText('管理视图',{exact:true}).click();await row.getByRole('textbox',{name:'视图名称',exact:true}).fill('Renamed view');await row.getByRole('button',{name:'保存名称',exact:true}).click();row=section.getByRole('region',{name:'视图：Renamed view',exact:true});await expect(row).toBeVisible();await expect(add.getByRole('textbox',{name:'视图名称',exact:true})).toHaveValue('Other unsaved draft');
     await page.getByRole('searchbox',{name:'关键词',exact:true}).fill('updated');await page.getByRole('searchbox',{name:'关键词',exact:true}).press('Enter');await expect(page).toHaveURL(/q=updated/);
     await row.getByRole('button',{name:'用当前条件更新',exact:true}).click();const update=row.getByRole('region',{name:'确认更新视图条件',exact:true});await expect(update).toContainText('memory');await expect(update).toContainText('updated');assert.equal(writes.length,2);await update.getByRole('button',{name:'取消更新',exact:true}).click();assert.equal(writes.length,2);
-    await row.getByRole('button',{name:'用当前条件更新',exact:true}).click();await update.getByRole('button',{name:'确认更新条件',exact:true}).click();await expect(row.getByRole('status')).toContainText('条件已更新');
+    await row.getByRole('button',{name:'用当前条件更新',exact:true}).click();await update.getByRole('button',{name:'确认更新条件',exact:true}).click();await expect(page.getByRole('status',{name:'操作提示'})).toContainText('筛选条件已更新');
     await row.getByRole('button',{name:'删除视图',exact:true}).click();const remove=row.getByRole('region',{name:'确认删除视图',exact:true});await expect(remove).toContainText('保留');assert.equal(writes.length,3);await remove.getByRole('button',{name:'取消删除',exact:true}).click();assert.equal(writes.length,3);
     await row.getByRole('button',{name:'删除视图',exact:true}).click();await remove.getByRole('button',{name:'确认删除',exact:true}).click();await expect(row).toHaveCount(0);await expect(page.getByRole('link',{name:'View article',exact:true})).toBeVisible();await expect(add.getByRole('textbox',{name:'视图名称',exact:true})).toHaveValue('Other unsaved draft');
     assert.deepEqual(writes,[{method:'POST',body:{name:'Memory view',filters}},{method:'PATCH',body:{expectedVersion:1,name:'Renamed view'}},{method:'PATCH',body:{expectedVersion:2,filters:{...filters,q:'updated'}}},{method:'DELETE',body:{expectedVersion:3}}]);assert(queries.some(query=>!query.includes('cursor=')&&query.includes('q=memory')));
@@ -1639,7 +1711,7 @@ test('category management keeps drafts separate and recovers a stale rename in p
     await expect(name).toHaveValue('Agent 工程');
     await expect(name).toBeFocused();
     await save.click();
-    await expect(row.getByRole('status')).toContainText('已保存');
+    await expect(page.getByRole('status',{name:'操作提示'})).toContainText('分类已保存');
     await expect(add).toHaveValue('新增分类草稿');
     assert.deepEqual(writes,[1,2]);
     const filter=page.getByRole("searchbox",{name:"搜索分类"});
@@ -1686,7 +1758,7 @@ test('a slow category catalog check cannot replace a confirmed rename',async()=>
     await row.getByRole('button',{name:'改名 Agent',exact:true}).click();
     await row.getByRole('textbox').fill('Agent 工程');
     await row.getByRole('button',{name:'保存',exact:true}).click();
-    await expect(row.getByRole('status')).toContainText('已保存');
+    await expect(page.getByRole('status',{name:'操作提示'})).toContainText('分类已保存');
     releaseCheck.resolve();
     await expect(add.getByRole('status')).toBeVisible();
     await expect(row.getByRole('button',{name:'改名 Agent 工程',exact:true})).toBeVisible();
@@ -1779,7 +1851,7 @@ test('topic management compares conflicting versions without losing drafts and c
     await expect(editor.getByRole('button',{name:'编辑主题'})).toBeFocused();
     await editor.getByRole('button',{name:'编辑主题'}).click();
     await expect(editor.getByRole('textbox',{name:'主题说明',exact:true})).toHaveValue('Other window saved');
-    conflict=false;await editor.getByRole('textbox',{name:'主题说明',exact:true}).fill('Final description');await editor.getByRole('button',{name:'保存主题',exact:true}).click();await expect(editor.getByRole('status')).toContainText('已保存');await expect(add.getByRole('textbox',{name:'主题说明',exact:true})).toHaveValue('Keep new description');
+    conflict=false;await editor.getByRole('textbox',{name:'主题说明',exact:true}).fill('Final description');await editor.getByRole('button',{name:'保存主题',exact:true}).click();await expect(page.getByRole('status',{name:'操作提示'})).toContainText('主题已保存');await expect(add.getByRole('textbox',{name:'主题说明',exact:true})).toHaveValue('Keep new description');
     await context.clearCookies();await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(page).toHaveURL(/\/admin\/login/);await expect(page.getByRole('textbox',{name:'主题说明',exact:true})).toHaveCount(0);assert(!(await page.content()).includes('Keep new draft'));
   }finally{await browser.close();await web?.stop();}
 });
@@ -1809,7 +1881,7 @@ test('topic refresh failure after a successful save preserves every draft and ca
     await add.getByRole('textbox',{name:'主题名称',exact:true}).fill('New topic draft');await add.getByRole('textbox',{name:'主题说明',exact:true}).fill('New description draft');
     await second.getByText('编辑主题',{exact:true}).click();await second.getByRole('textbox',{name:'主题说明',exact:true}).fill('Other row unsaved draft');
     await first.getByText('编辑主题',{exact:true}).click();await first.getByRole('textbox',{name:'主题说明',exact:true}).fill('Successfully saved description');await first.getByRole('button',{name:'保存主题',exact:true}).click();await expect.poll(()=>failures).toBe(1);
-    await expect(page.getByRole('button',{name:'重试刷新主题列表',exact:true})).toBeVisible();await expect(add.getByRole('textbox',{name:'主题名称',exact:true})).toHaveValue('New topic draft');await expect(add.getByRole('textbox',{name:'主题说明',exact:true})).toHaveValue('New description draft');await expect(second.getByRole('textbox',{name:'主题说明',exact:true})).toHaveValue('Other row unsaved draft');await expect(first.getByRole('status')).toContainText('已保存');
+    await expect(page.getByRole('button',{name:'重试刷新主题列表',exact:true})).toBeVisible();await expect(add.getByRole('textbox',{name:'主题名称',exact:true})).toHaveValue('New topic draft');await expect(add.getByRole('textbox',{name:'主题说明',exact:true})).toHaveValue('New description draft');await expect(second.getByRole('textbox',{name:'主题说明',exact:true})).toHaveValue('Other row unsaved draft');await expect(page.getByRole('status',{name:'操作提示'})).toContainText('主题已保存');
     await page.getByRole('button',{name:'重试刷新主题列表',exact:true}).click();await expect(first.getByRole('paragraph').filter({hasText:'Successfully saved description'})).toBeVisible();await expect(second.getByRole('textbox',{name:'主题说明',exact:true})).toHaveValue('Other row unsaved draft');assert.deepEqual(writes,['PATCH']);
     await add.getByRole('button',{name:'新增主题',exact:true}).click();await expect.poll(()=>failures).toBe(2);await expect(page.getByRole('button',{name:'重试刷新主题列表',exact:true})).toBeVisible();await expect(second.getByRole('textbox',{name:'主题说明',exact:true})).toHaveValue('Other row unsaved draft');
     await page.getByRole('button',{name:'重试刷新主题列表',exact:true}).click();await expect(page.getByRole('region',{name:'New topic draft',exact:true})).toBeVisible();assert.deepEqual(writes,['PATCH','POST']);
@@ -1866,7 +1938,7 @@ test('article notes render safe GFM Markdown, keep editing after a save and fini
     await expect(editor).toHaveValue(note.text);
     await editor.fill('# 更新标题\n\n新段落');
     await win.getByRole('button',{name:'立即保存',exact:true}).click();
-    await expect(page.getByRole('status').filter({hasText:'已保存'})).toBeVisible();
+    await expect(page.getByRole('status').filter({hasText:'笔记已保存'})).toBeVisible();
     await expect(win.locator('.note-window-status')).toHaveCount(0);
     await expect(editor).toHaveValue('# 更新标题\n\n新段落');
     await win.getByRole('button',{name:'阅读',exact:true}).click();
@@ -2232,7 +2304,7 @@ test("unified note workspace avoids floating tools across viewports, switches ta
     await passageWin.getByRole("button", { name: "粉色下划线", exact: true }).click();
     await field.press("Control+Enter");
     await expect(passageWin).toHaveCount(0);
-    await expect(page.getByRole("status").filter({ hasText: "已为您自动保存" })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "选区笔记已自动保存" })).toBeVisible();
     await expect.poll(() => marks.size).toBe(1);
     const savedMark = [...marks.values()][0]!;
     assert.equal(savedMark.color, "pink");
@@ -2287,7 +2359,7 @@ test("unified note workspace avoids floating tools across viewports, switches ta
     const articleField = articleWinDlg.getByLabel("整篇笔记");
     await articleField.fill("总览开头：");
     await page.getByRole("tab", { name: /^划线与笔记/ }).click();
-    await expect(page.getByRole("status").filter({ hasText: "已为您自动保存" })).toBeVisible();
+    await expect(page.getByRole("status", { name: "操作提示" })).toContainText("笔记已自动保存");
     await expect(listWin.getByRole("button", { name: "全部", exact: true })).toBeEnabled();
     await expect(listWin.getByRole("button", { name: "有笔记", exact: true })).toBeEnabled();
     await expect(listWin.getByRole("button", { name: "仅划线", exact: true })).toBeDisabled();
@@ -2304,7 +2376,7 @@ test("unified note workspace avoids floating tools across viewports, switches ta
     await expect(articleField).toHaveValue(/总览开头：/);
     await expect(articleField).toHaveValue(/\[定位原文\]\(#passage-/);
     await articleWinDlg.getByRole("button", { name: "立即保存", exact: true }).click();
-    await expect(page.getByRole("status").filter({ hasText: "已保存" })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "笔记已保存" })).toBeVisible();
     await expect(articleWinDlg.locator(".note-window-status")).toHaveCount(0);
     await articleWinDlg.getByRole("button", { name: "阅读", exact: true }).click();
 
@@ -2491,13 +2563,13 @@ test("passage editor preserves drafts on re-entry, serializes switches and color
     await page.getByRole("tab", { name: /划线与笔记/ }).click();
     await expect(win).toContainText("第二段可划线测试");
     await win.getByRole("button", { name: "返回划线列表", exact: true }).click();
-    await expect(page.getByRole("status").filter({ hasText: "已为您自动保存" })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "选区笔记已自动保存" })).toHaveCount(0);
     await page.locator(`[data-passage-edit="${m1Id}"]`).click();
     await win.getByRole("button", { name: "返回划线列表", exact: true }).click();
     await expect(page.locator(`[data-passage-edit="${m1Id}"]`)).toBeFocused();
     // Returning without edits must not claim auto-save again.
     await page.waitForTimeout(200);
-    await expect(page.getByRole("status").filter({ hasText: "已为您自动保存" })).toHaveCount(0);
+    await expect(page.getByRole("status").filter({ hasText: "选区笔记已自动保存" })).toHaveCount(0);
 
     // P1-3a/b/c: Clear note confirms if unsaved edit exists; Peek delete failure reopen NoteWindow.
     await page.locator(`[data-passage-edit="${m1Id}"]`).click();

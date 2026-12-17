@@ -1,3 +1,4 @@
+import {toast} from "../../../apps/web/app/components/ui/Toast.tsx";
 import {useEffect,useRef,useState,type RefObject} from 'react';
 import {useOutletContext} from 'react-router';
 import {OwnerRequestError,ownerMe,ownerRequest} from '../client.ts';
@@ -8,7 +9,7 @@ import {captureReadingPoint as atPosition,restoreReadingPoint as restore,type Re
 const pointKey=(point:Point)=>JSON.stringify([point.anchor,point.offset,point.progress]);
 
 export function useReadingPosition(snapshot:SnapshotView,rootRef:RefObject<HTMLDivElement|null>){
-  const [offer,setOffer]=useState<ReaderPositionRecord|null>(null),[message,setMessage]=useState(''),[error,setError]=useState(''),[loading,setLoading]=useState(true);
+  const [offer,setOffer]=useState<ReaderPositionRecord|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true);
   const controls=useRef<{navigate:()=>void;resume:()=>void;reload:()=>void}|null>(null);
   const {expireSession}=useOutletContext<{expireSession:()=>void}>();
   const idsKey=(snapshot.outline??[]).map(entry=>entry.id).join(' ');
@@ -33,7 +34,7 @@ export function useReadingPosition(snapshot:SnapshotView,rootRef:RefObject<HTMLD
       running=true;
       void ownerRequest<ReaderPosition>(url,'PUT',{...point,expectedVersion:version},{csrf,keepalive:true}).then(value=>{
         version=value.version;lastSaved=pointKey(point);saved=value;
-        if(active){setMessage('阅读位置已保存');setError('');}
+        if(active)setError('');
       }).catch(fail).finally(()=>{running=false;if(pending&&!stopped){if(active)timer=setTimeout(persist,750);else persist();}});
     };
     const capture=()=>{if(!armed||!ready||stopped)return;const point=atPosition(root,ids);if(point){pending=point;clearTimeout(timer);timer=setTimeout(persist,750);}};
@@ -41,7 +42,7 @@ export function useReadingPosition(snapshot:SnapshotView,rootRef:RefObject<HTMLD
     const keydown=(event:KeyboardEvent)=>{if(event.target instanceof Element&&event.target.closest('input,textarea,select,button,a,summary,[contenteditable]'))return;if(['ArrowDown','ArrowUp','PageDown','PageUp','Home','End',' '].includes(event.key))navigate();};
     const pointer=(event:PointerEvent)=>{if(event.target instanceof Element&&event.target.closest('input,textarea,select,button,a,summary,[contenteditable]'))return;navigate();};
     const load=async()=>{
-      stopRestore();armed=false;ready=false;pending=null;clearTimeout(timer);setLoading(true);setError('');setMessage('');
+      stopRestore();armed=false;ready=false;pending=null;clearTimeout(timer);setLoading(true);setError('');
       try{
         const me=await ownerMe();if(!active)return;csrf=me.csrf;
         const record=await ownerRequest<ReaderPositionRecord>(url,'GET',undefined,{csrf});if(!active)return;
@@ -53,7 +54,7 @@ export function useReadingPosition(snapshot:SnapshotView,rootRef:RefObject<HTMLD
       if(!restore(root,ids,saved)){setError('当前正文无法定位该章节，请重新载入阅读位置。');return;}
       const target=saved.anchor?root.querySelector<HTMLElement>('#'+saved.anchor):root;target?.setAttribute('tabindex','-1');target?.focus({preventScroll:true});
       watchRestore(saved);
-      setOffer(null);setMessage('已恢复到上次阅读位置');
+      setOffer(null);toast('已恢复到上次阅读位置');
     };
     const flush=()=>{clearTimeout(timer);capture();clearTimeout(timer);persist();};
     const visibility=()=>{if(document.visibilityState==='hidden')flush();};
@@ -64,5 +65,5 @@ export function useReadingPosition(snapshot:SnapshotView,rootRef:RefObject<HTMLD
       window.removeEventListener('scroll',capture);window.removeEventListener('wheel',navigate);window.removeEventListener('touchmove',navigate);window.removeEventListener('keydown',keydown);window.removeEventListener('pointerdown',pointer);window.removeEventListener('pagehide',flush);window.removeEventListener(READING_DISPLAY_CHANGE_EVENT,displayChange);document.removeEventListener('visibilitychange',visibility);
     };
   },[snapshot.id,idsKey,rootRef]);
-  return {offer,message,error,loading,navigate:()=>controls.current?.navigate(),resume:()=>controls.current?.resume(),reload:()=>controls.current?.reload()};
+  return {offer,error,loading,navigate:()=>controls.current?.navigate(),resume:()=>controls.current?.resume(),reload:()=>controls.current?.reload()};
 }
