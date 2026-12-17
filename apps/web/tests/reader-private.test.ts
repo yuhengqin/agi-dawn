@@ -156,11 +156,12 @@ test('a selected passage can be annotated privately and shared with a reader at 
     await select();
     const menu=page.getByRole('group',{name:'选中文字操作'});
     await expect(menu).toBeVisible();
-    await menu.getByRole('button',{name:'划线',exact:true}).click();
+    await menu.getByRole('button',{name:'黄色高亮',exact:true}).click();
     await expect.poll(()=>marks.size).toBe(1);
     await expect(page.getByRole('status').filter({hasText:'划线已保存'})).toBeInViewport();
     await paragraph.locator('strong').click();
-    await expect(menu.getByRole('button',{name:'删除划线',exact:true})).toBeVisible();
+    await menu.getByRole('button',{name:'更多操作',exact:true}).click();
+    await expect(page.getByRole('menuitem',{name:'删除划线',exact:true})).toBeVisible();
     await menu.getByRole('button',{name:'蓝色下划线',exact:true}).click();
     await expect.poll(()=>marks.get('one')?.color).toBe('blue');
     await paragraph.locator('strong').click();await menu.getByRole('button',{name:'笔记',exact:true}).click();
@@ -170,21 +171,27 @@ test('a selected passage can be annotated privately and shared with a reader at 
     await expect(note.getByRole('status')).toHaveText('已保存');
     await note.getByRole('button',{name:'完成'}).click();
     await page.reload();await page.evaluate(()=>scrollTo(0,0));
-    const shortcut=page.getByRole('button',{name:'本文划线与笔记（1）',exact:true});
+    const shortcut=page.getByRole('button',{name:'笔记（1 处划线）',exact:true});
     await expect(shortcut).toBeInViewport();await shortcut.focus();await page.keyboard.press('Enter');
     const list=page.getByRole('dialog',{name:'本文划线与笔记'});
     await expect(list.getByText('只有站主可见的想法',{exact:true})).toBeVisible();
     await list.getByRole('button',{name:'定位原文'}).click();
-    await expect(paragraph).toBeInViewport();await expect(list).toHaveCount(0);
-    await paragraph.locator('strong').click();await expect(menu.getByRole('button',{name:'删除划线及笔记',exact:true})).toBeVisible();
-    await menu.getByRole('button',{name:'笔记',exact:true}).click();
-    await note.getByRole('button',{name:'删除划线及笔记',exact:true}).click();
-    const confirm=page.getByRole('dialog',{name:'删除划线及笔记'});
+    await expect(paragraph).toBeInViewport();await expect(list).toBeVisible();
+    await list.getByRole('button',{name:'关闭',exact:true}).click();
+    await paragraph.locator('strong').click();
+    const peek=page.getByRole('dialog',{name:'选区笔记预览'});
+    await expect(peek.getByText('只有站主可见的想法',{exact:true})).toBeVisible();
+    await peek.getByRole('button',{name:'编辑笔记',exact:true}).click();
+    await note.getByRole('button',{name:'更多操作',exact:true}).click();
+    await page.getByRole('menuitem',{name:'删除划线和笔记',exact:true}).click();
+    const confirm=page.getByRole('dialog',{name:'删除划线和笔记'});
     await confirm.getByRole('button',{name:'取消'}).click();
     await expect(note.getByLabel('笔记内容')).toHaveValue('只有站主可见的想法');
     const original=marks.get('one')!;marks.set('one',{...original,color:'pink',note:'另一窗口修改',version:original.version+1});
     await note.getByLabel('笔记内容').fill('保留当前草稿');
     await page.keyboard.press('Escape');
+    await expect(note).toBeVisible();
+    await note.getByRole('button',{name:'完成'}).click();
     await expect(note.getByRole('alert')).toBeVisible();
     await expect.poll(()=>page.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true})))).toBe(true);
     await note.getByRole('button',{name:'重新载入'}).click();await expect(note.getByText('另一窗口修改',{exact:true})).toBeVisible();
@@ -201,7 +208,8 @@ test('a selected passage can be annotated privately and shared with a reader at 
     await expect(page.getByText('保留当前草稿',{exact:true})).toBeVisible();
     await page.getByRole('link',{name:'定位原文'}).click();await expect(paragraph).toBeInViewport();
     await expect.poll(()=>page.evaluate(()=>CSS.highlights.get('passage-shared')?.size??0)).toBeGreaterThan(0);
-    await select();await menu.getByRole('button',{name:'分享',exact:true}).click();
+    await select();await menu.getByRole('button',{name:'更多操作',exact:true}).click();
+    await page.getByRole('menuitem',{name:'分享摘录',exact:true}).click();
     const share=page.getByRole('dialog',{name:'分享这段文字'});
     await expect(share.locator('blockquote')).toHaveText('是重复文字的后半');
     await share.getByRole('button',{name:'复制链接'}).click();
@@ -215,22 +223,23 @@ test('a selected passage can be annotated privately and shared with a reader at 
     const guest=await browser.newPage({viewport:{width:1024,height:680}});
     await visit(guest,link);await expect.poll(()=>guest.evaluate(()=>scrollY)).toBeGreaterThan(200);
     assert(!(await guest.content()).includes('保留当前草稿'));
-    await expect(guest.getByRole('button',{name:/本文划线与笔记/})).toHaveCount(0);
+    await expect(guest.getByRole('button',{name:/^笔记/})).toHaveCount(0);
     await select();await menu.getByRole('button',{name:'笔记',exact:true}).click();
-    await note.getByRole('button',{name:'清空笔记',exact:true}).click();
-    assert.equal(marks.get('one')?.note,'保留当前草稿');
-    await note.getByRole('button',{name:'清除笔记并保留划线'}).click();
-    await expect(note.getByRole('button',{name:'删除划线',exact:true})).toBeEnabled();
-    await page.keyboard.press('Escape');
+    await note.getByRole('button',{name:'更多操作',exact:true}).click();
+    await page.getByRole('menuitem',{name:'仅删除笔记（保留划线）'}).click();
+    await expect(note.getByRole('status')).toHaveText('已清除笔记');
+    await note.getByRole('button',{name:'关闭',exact:true}).click();
     assert.equal(marks.size,1);assert.equal(marks.get('one')?.note,'');
-    await paragraph.locator('strong').click();await menu.getByRole('button',{name:'删除划线',exact:true}).click();
+    await paragraph.locator('strong').click();await menu.getByRole('button',{name:'更多操作',exact:true}).click();
+    await page.getByRole('menuitem',{name:'删除划线',exact:true}).click();
     await page.getByRole('dialog',{name:'删除划线',exact:true}).getByRole('button',{name:'确认删除'}).click();
     await expect(page.getByRole('status').filter({hasText:'划线已删除'})).toBeInViewport();assert.equal(marks.size,0);
     await select();await menu.getByRole('button',{name:'笔记',exact:true}).click();
     await note.getByLabel('笔记内容').fill('随划线一起删除');await note.getByRole('button',{name:'完成'}).click();
-    await expect(note).toHaveCount(0);await paragraph.locator('strong').click();await menu.getByRole('button',{name:'笔记',exact:true}).click();
+    await expect(note).toHaveCount(0);await paragraph.locator('strong').click();await peek.getByRole('button',{name:'编辑笔记',exact:true}).click();
     await note.getByLabel('笔记内容').fill('另一窗口删除时保留的草稿');
-    await note.getByRole('button',{name:'删除划线及笔记'}).click();
+    await note.getByRole('button',{name:'更多操作',exact:true}).click();
+    await page.getByRole('menuitem',{name:'删除划线和笔记'}).click();
     await page.waitForTimeout(1100);assert.equal(marks.get('one')?.note,'随划线一起删除');
     marks.delete('one');
     await confirm.getByRole('button',{name:'确认删除'}).click();await expect(confirm.getByRole('alert')).toBeVisible();
@@ -241,7 +250,7 @@ test('a selected passage can be annotated privately and shared with a reader at 
     await expect(note.getByRole('status')).toHaveText('已保存');
     await note.getByRole('button',{name:'完成'}).click();
     await expect(note).toHaveCount(0);await paragraph.locator('strong').click();
-    await menu.getByRole('button',{name:'删除划线及笔记',exact:true}).click();await confirm.getByRole('button',{name:'确认删除'}).click();
+    await peek.getByRole('button',{name:'删除',exact:true}).click();await confirm.getByRole('button',{name:'确认删除'}).click();
     await expect(page.getByRole('status').filter({hasText:'划线及笔记已删除'})).toBeInViewport();assert.equal(marks.size,0);
     await select();await menu.getByRole('button',{name:'笔记',exact:true}).click();await note.getByLabel('笔记内容').fill('保留当前草稿');
     signedIn=false;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
@@ -290,7 +299,7 @@ async function passageNoteFixture(){
   const open=async()=>{
     const page=await context.newPage();
     await visit(page,web.origin+"/items/"+id);
-    const trigger=page.getByRole("button",{name:/本文划线与笔记/});
+    const trigger=page.getByRole("button",{name:/^笔记/});
     await expect(trigger).toBeVisible();
     const dialog=page.getByRole("dialog",{name:"选区笔记"});
     const button=(name:string)=>dialog.getByRole("button",{name,exact:true});
@@ -342,8 +351,8 @@ test("passage notes wait for IME, serialize the first POST and subsequent PATCH,
     await expect(status).toHaveText("已保存");
     assert.equal(marks[0].note,"连续输入19");
     await field.fill("  ");await field.press("Control+s");await page.clock.runFor(16000);
-    await expect(button("清除笔记并保留划线")).toBeVisible();
-    await page.keyboard.press("Escape");await expect(dialog).toHaveCount(0);
+    await expect(button("仅删除笔记（保留划线）")).toBeVisible();
+    await button("完成").click();await expect(dialog).toHaveCount(0);
     assert.equal(writes.length,4);assert.equal(marks[0].note,"连续输入19");
     await page.getByRole("button",{name:/查看选区笔记/}).click();
     await field.fill("关闭前保存");await button("关闭").click();
@@ -362,8 +371,9 @@ test("a delayed reload after an unconfirmed deletion keeps edits typed during th
     await field.fill("原笔记");await button("立即保存").click();
     await expect(dialog.getByRole("status")).toHaveText("已保存");
     request.fail=true;
-    await button("删除划线及笔记").click();
-    const remove=page.getByRole("dialog",{name:"删除划线及笔记"});
+    await button("更多操作").click();
+    await page.getByRole("menuitem",{name:"删除划线和笔记"}).click();
+    const remove=page.getByRole("dialog",{name:"删除划线和笔记"});
     await remove.getByRole("button",{name:"确认删除"}).click();
     await expect(remove.getByRole("alert")).toBeVisible();
     request.fail=false;
@@ -408,7 +418,9 @@ test("a new passage draft is encrypted, scoped to its exact passage and session,
     page.once("dialog",d=>d.accept());await page.reload();
     await expect(trigger).toHaveAccessibleName(/有草稿/);
     await select(0);await expect(button("恢复草稿")).toHaveCount(0);await button("完成").click();
-    await trigger.click();await page.getByRole("button",{name:"查看草稿"}).click();
+    await trigger.click();
+    await page.getByRole("tab",{name:/划线与笔记/}).click();
+    await page.getByRole("button",{name:"查看草稿"}).click();
     await expect(dialog.getByText("本机独立草稿",{exact:true})).toBeVisible();
     await expect(field).toHaveValue("");
     assert.equal(marks.length,0);assert.equal(writes.length,1);
@@ -422,8 +434,8 @@ test("a new passage draft is encrypted, scoped to its exact passage and session,
     await expect(page.getByRole("dialog",{name:"本文划线与笔记"})).toBeVisible();
     await expect(page.getByRole("button",{name:"查看草稿"})).toHaveCount(0);
     assert.equal(writes.length,2);
-    await page.keyboard.press("Escape");await page.reload();
-    await expect(trigger).toHaveAccessibleName("本文划线与笔记（1）");
+    await page.getByRole("dialog",{name:"本文划线与笔记"}).getByRole("button",{name:"关闭",exact:true}).click();await page.reload();
+    await expect(trigger).toHaveAccessibleName("笔记（1 处划线）");
     await page.getByRole("button",{name:"编辑笔记",exact:true}).click();
     await expect(page.getByRole("dialog",{name:"整篇笔记"}).getByRole("textbox",{name:"整篇笔记"})).toHaveValue("独立整篇笔记");
   }finally{await fixture.stop();}
@@ -587,11 +599,11 @@ test('an earlier annotation locates a unique quote without replacing it or guess
     const page=await browser.newPage({viewport:{width:1280,height:720}});
     await page.context().addCookies([{name:'testowner',value:'1',url:web.origin}]);
     const find=async()=>{
-      await visit(page,web.origin+'/items/'+id);await page.getByRole('button',{name:'本文划线与笔记（1）'}).click();
+      await visit(page,web.origin+'/items/'+id);await page.getByRole('button',{name:'笔记（1 处划线）'}).click();
       await page.getByRole('button',{name:'在新版中查找'}).click();
     };
-    await find();await expect(page.getByText('版本保留',{exact:true})).toBeInViewport();
-    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await find();await expect(page.getByRole('region',{name:'文章正文'}).getByText('版本保留',{exact:true})).toBeInViewport();
+    await expect(page.getByRole('dialog',{name:'本文划线与笔记'})).toBeVisible();
     html+='<p>版本保留</p>';await find();await expect(page.getByRole('dialog')).toContainText('未找到唯一');
     assert.deepEqual(writes,[]);
   }finally{await browser.close();await web.stop();}
@@ -913,7 +925,7 @@ test("whole notes recover a failed draft only in its session, compare stale cont
     const stored=await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]));
     assert(!stored.includes("本机待恢复内容")&&!stored.includes(session.csrf));
     page.once("dialog",dialog=>dialog.accept());await page.reload();
-    await page.getByRole("button",{name:"打开整篇笔记（有草稿）"}).click();
+    await page.getByRole("button",{name:"笔记（有草稿）"}).click();
     await expect(field).toHaveValue("");
     await expect(win.getByText("本机待恢复内容",{exact:true})).toBeVisible();
     await page.waitForTimeout(1200);assert.equal(writes.length,1);
@@ -1868,12 +1880,10 @@ test('floating note window can move, resize, maximize, minimize, persist geometr
     await page.getByLabel('阅读设置',{exact:true}).click();
     await page.getByRole('group',{name:'正文宽度'}).getByRole('radio',{name:'宽',exact:true}).check();
     await page.keyboard.press('Escape');
-    const openNote=page.getByRole('button',{name:'打开整篇笔记',exact:true});
+    const openNote=page.getByRole('button',{name:'笔记',exact:true});
     const bodyRight=await page.getByRole('region',{name:'文章正文'}).evaluate(el=>el.getBoundingClientRect().right);
-    for(const shortcut of [openNote,page.getByRole('button',{name:/本文划线与笔记/})]){
-      await expect(shortcut).toBeInViewport();
-      assert((await shortcut.boundingBox())!.x>=bodyRight,'note tools should stay outside the reading column');
-    }
+    await expect(openNote).toBeInViewport();
+    assert((await openNote.boundingBox())!.x>=bodyRight,'note tools should stay outside the reading column');
     await openNote.click();
     const win=page.getByRole('dialog',{name:'整篇笔记',exact:true});
     await expect(win).toHaveAttribute('data-mode','normal');
@@ -1923,7 +1933,7 @@ test('floating note window can move, resize, maximize, minimize, persist geometr
     await win.getByRole('button',{name:'关闭',exact:true}).click();
     await expect(win).toHaveCount(0);
     await expect(page.getByText('整篇笔记尚未保存，请打开笔记窗口处理。',{exact:true})).toBeVisible();
-    const reopen=page.getByRole('button',{name:'打开整篇笔记（保存失败）',exact:true});
+    const reopen=page.getByRole('button',{name:'笔记（保存失败）',exact:true});
     await expect(reopen).toBeFocused();
     // Select as soon as the editor reappears, before a deferred focus could clear the range.
     const paragraph=page.getByRole('region',{name:'文章正文'}).locator('p').first();
@@ -1951,7 +1961,7 @@ test('floating note window can move, resize, maximize, minimize, persist geometr
 
     page.once('dialog',d=>d.accept());
     await page.reload();
-    await page.getByRole('button',{name:'打开整篇笔记（有草稿）',exact:true}).click();
+    await page.getByRole('button',{name:'笔记（有草稿）',exact:true}).click();
     await expect(win.getByRole('button',{name:'恢复草稿'})).toBeVisible();
     const persistedBox=(await win.boundingBox())!;
     assert(Math.abs(persistedBox.x-afterResize.x)<=2&&Math.abs(persistedBox.y-afterResize.y)<=2);
@@ -2098,5 +2108,185 @@ test("private article reuses its loader, discards downloads during logout and un
   } finally {
     file.resolve(); logout.resolve();
     await browser.close(); await web.stop();
+  }
+});
+
+test("unified note workspace avoids floating tools across viewports, switches tabs with drafts, quotes passages in-page, clusters markers, and guards backdrop drag", async () => {
+  const browser = await chromium.launch();
+  let web: WebServer | undefined;
+  const id = "unified-workspace", base = "/api/admin/reader/articles/" + id;
+  let note = { articleId: id, text: "", version: 0, updatedAt: null as string | null };
+  const longSentence = "这是一段用于验证选区引文折叠、高度占比、颜色切换、以及在矮屏视口下不遮挡操作按钮的长句测试文字，确保只保留单一写作滚动区域并且底栏永远不会被挤出屏幕。";
+  const bodyHtml = `<p>${longSentence}${longSentence}</p>` + "<p>中间对照阅读段落。</p>".repeat(18) + "<p>第一条同段句子。第二条同段句子。</p>";
+  const marks = new Map<string, PassageAnnotation>();
+  try {
+    web = await startWebServer(fakeApi(async (url, res, req) => {
+      if (url.pathname === "/api/site/items/" + id) return itemDetail({ id, title: "统一笔记工作台", bodyHtml });
+      if (url.pathname === "/api/auth/session") return { authenticated: !!req.headers.cookie };
+      if (!url.pathname.startsWith("/api/admin/")) return;
+      if (!req.headers.cookie?.includes("testowner=1")) { res.statusCode = 401; return {}; }
+      if (url.pathname === "/api/admin/me") return { name: "Owner", csrf: "unified-csrf" };
+      if (url.pathname === base && req.method === "GET") return { state: { articleId: id, starred: false, status: "reading", version: 1, updatedAt: null }, note };
+      if (url.pathname === base + "/note" && req.method === "PUT") {
+        let raw = ""; for await (const chunk of req) raw += chunk;
+        const body = JSON.parse(raw);
+        assert.equal(body.expectedVersion, note.version);
+        note = { articleId: id, text: body.text, version: note.version + 1, updatedAt: "2026-12-17T12:00:00Z" };
+        return note;
+      }
+      if (url.pathname.startsWith(base + "/annotations")) {
+        if (req.method === "GET") return { items: [...marks.values()] };
+        let raw = ""; for await (const chunk of req) raw += chunk;
+        const data = JSON.parse(raw);
+        if (req.method === "POST") {
+          const created: PassageAnnotation = { ...data, id: "u-" + (marks.size + 1), version: 1 };
+          marks.set(created.id, created);
+          return created;
+        }
+        const markId = url.pathname.split("/").pop()!;
+        const prev = marks.get(markId);
+        if (!prev || prev.version !== data.expectedVersion) { res.statusCode = 409; return {}; }
+        if (req.method === "PATCH") {
+          const next = { ...prev, color: data.color, note: data.note, version: prev.version + 1 };
+          marks.set(markId, next);
+          return next;
+        }
+        if (req.method === "DELETE") { marks.delete(markId); return { deleted: true }; }
+      }
+    }));
+
+    const context = await browser.newContext({ viewport: { width: 1024, height: 519 }, permissions: ["clipboard-read", "clipboard-write"] });
+    await context.addCookies([{ name: "testowner", value: "1", url: web.origin }]);
+    const page = await context.newPage();
+    await visit(page, web.origin + "/items/" + id);
+
+    const body = page.getByRole("region", { name: "文章正文" });
+    const floatingTrigger = page.getByRole("button", { name: /^笔记/ });
+    await expect(floatingTrigger).toBeVisible();
+
+    // Check default placement at 1024x519 and 1440x900 never overlaps .floating-tools or clips off-screen.
+    for (const vp of [{ width: 1024, height: 519 }, { width: 1280, height: 720 }, { width: 1440, height: 900 }]) {
+      await page.setViewportSize(vp);
+      await page.evaluate(() => window.localStorage.removeItem("agidawn:reader-note-window"));
+      await floatingTrigger.click();
+      const win = page.getByRole("dialog", { name: "整篇笔记", exact: true });
+      await expect(win).toBeVisible();
+      const winBox = (await win.boundingBox())!;
+      const toolsBox = (await page.locator(".floating-tools").boundingBox())!;
+      assert.ok(winBox.x + winBox.width <= toolsBox.x, `at ${vp.width}x${vp.height} NoteWindow (${winBox.x}+${winBox.width}) overlaps floating-tools (${toolsBox.x})`);
+      assert.ok(winBox.y >= 0 && winBox.y + winBox.height <= vp.height, `at ${vp.width}x${vp.height} NoteWindow exceeds viewport`);
+      await floatingTrigger.click();
+      await expect(win).toHaveCount(0);
+    }
+
+    // Return to 1024x519 and select the long first paragraph to open 选区笔记.
+    await page.setViewportSize({ width: 1024, height: 519 });
+    await body.locator("p").first().evaluate(el => {
+      const r = new Range(); r.selectNodeContents(el.firstChild!);
+      const s = getSelection()!; s.removeAllRanges(); s.addRange(r);
+    });
+    const toolbar = page.getByRole("group", { name: "选中文字操作" });
+    await expect(toolbar).toBeVisible();
+    await toolbar.getByRole("button", { name: "笔记", exact: true }).click();
+
+    const passageWin = page.getByRole("dialog", { name: "选区笔记", exact: true });
+    const field = passageWin.getByLabel("笔记内容");
+    await expect(field).toBeFocused();
+    // Quote is collapsible and editor + done button fit comfortably inside 519px height.
+    await expect(passageWin.getByRole("button", { name: /展开全文/ })).toBeVisible();
+    const fieldBox = (await field.boundingBox())!;
+    const doneBox = (await passageWin.getByRole("button", { name: "完成", exact: true }).boundingBox())!;
+    assert.ok(fieldBox.height >= 150, `expected roomy textarea at 1024x519, got ${fieldBox.height}px`);
+    assert.ok(doneBox.y + doneBox.height <= 519, "done button clipped at 1024x519");
+
+    // Escape inside textarea must NOT close the non-modal floating window.
+    await field.fill("针对长段落的想法");
+    await field.press("Escape");
+    await expect(passageWin).toBeVisible();
+
+    // Change highlight color inside the editor, then save & complete via Ctrl+Enter.
+    await passageWin.getByRole("button", { name: "粉色下划线", exact: true }).click();
+    await field.press("Control+Enter");
+    await expect(passageWin).toHaveCount(0);
+    await expect.poll(() => marks.size).toBe(1);
+    const savedMark = [...marks.values()][0]!;
+    assert.equal(savedMark.color, "pink");
+    assert.equal(savedMark.note, "针对长段落的想法");
+
+    // Change color on existing mark right inside editor.
+    await body.getByRole("button", { name: /查看选区笔记/ }).click();
+    await expect(passageWin).toBeVisible();
+    await passageWin.getByRole("button", { name: "蓝色下划线", exact: true }).click();
+    await expect.poll(() => marks.get(savedMark.id)?.color).toBe("blue");
+    await passageWin.getByRole("button", { name: "完成", exact: true }).click();
+    await expect(passageWin).toHaveCount(0);
+
+    // Click existing annotated highlight directly -> lightweight Peek Popover (Escape closes Peek).
+    await body.locator("p").first().click({ position: { x: 20, y: 12 } });
+    const peek = page.getByRole("dialog", { name: "选区笔记预览", exact: true });
+    await expect(peek.getByText("针对长段落的想法", { exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(peek).toHaveCount(0);
+
+    // Create two annotated highlights on the same last paragraph -> verify margin cluster badge "2".
+    const lastP = body.locator("p").last();
+    await lastP.scrollIntoViewIfNeeded();
+    for (const [start, end, text] of [[0, 6, "同段第一批注"], [8, 14, "同段第二批注"]] as const) {
+      await lastP.evaluate((el, [s, e]) => {
+        const r = new Range(); r.setStart(el.firstChild!, s); r.setEnd(el.firstChild!, e);
+        const sel = getSelection()!; sel.removeAllRanges(); sel.addRange(r);
+      }, [start, end]);
+      await toolbar.getByRole("button", { name: "笔记", exact: true }).click();
+      await field.fill(text);
+      await field.press("Control+Enter");
+      await expect(passageWin).toHaveCount(0);
+    }
+    const clusterBtn = body.getByRole("button", { name: "查看此处 2 条选区笔记", exact: true });
+    await expect(clusterBtn).toBeVisible();
+    await clusterBtn.click();
+    await expect(body.getByRole("button", { name: /同段第一批注/ })).toBeVisible();
+    await expect(body.getByRole("button", { name: /同段第二批注/ })).toBeVisible();
+
+    // Switch between tabs preserving whole-article draft, and test Quote-to-Article + in-page locate.
+    await floatingTrigger.click();
+    const listWin = page.getByRole("dialog", { name: "本文划线与笔记", exact: true });
+    await expect(listWin).toBeVisible();
+    await page.getByRole("tab", { name: "整篇笔记", exact: true }).click();
+    const articleField = page.getByRole("dialog", { name: "整篇笔记", exact: true }).getByLabel("整篇笔记");
+    await articleField.fill("总览开头：");
+    await page.getByRole("tab", { name: /划线与笔记/ }).click();
+    await listWin.getByRole("button", { name: "引用到整篇", exact: true }).first().click();
+
+    await expect(articleField).toBeFocused();
+    await expect(articleField).toHaveValue(/总览开头：/);
+    await expect(articleField).toHaveValue(/\[定位原文\]\(#passage-/);
+    await page.getByRole("dialog", { name: "整篇笔记", exact: true }).getByRole("button", { name: "立即保存", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "整篇笔记", exact: true }).locator(".note-window-status")).toHaveText(/已保存/);
+    await page.getByRole("dialog", { name: "整篇笔记", exact: true }).getByRole("button", { name: "完成编辑", exact: true }).click();
+
+    // Scroll to bottom and click [定位原文] inside rendered NoteMarkdown -> scrolls back to highlight without opening a new tab.
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await page.getByRole("dialog", { name: "整篇笔记", exact: true }).getByRole("link", { name: "定位原文", exact: true }).click();
+    await expect(body.locator("p").first()).toBeInViewport();
+    await expect.poll(() => page.evaluate(() => CSS.highlights.get("passage-shared")?.size ?? 0)).toBeGreaterThan(0);
+
+    // Drag-selecting inside share PassageDialog and releasing outside backdrop must NOT close it.
+    await lastP.scrollIntoViewIfNeeded();
+    await lastP.evaluate(el => {
+      const r = new Range(); r.selectNodeContents(el.firstChild!);
+      const s = getSelection()!; s.removeAllRanges(); s.addRange(r);
+    });
+    await toolbar.getByRole("button", { name: "更多操作", exact: true }).click();
+    await page.getByRole("menuitem", { name: "分享摘录", exact: true }).click();
+    const share = page.getByRole("dialog", { name: "分享这段文字", exact: true });
+    const quoteBox = (await share.locator("blockquote").boundingBox())!;
+    await page.mouse.move(quoteBox.x + 20, quoteBox.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(4, 4, { steps: 3 });
+    await page.mouse.up();
+    await expect(share).toBeVisible();
+  } finally {
+    await browser.close();
+    await web?.stop();
   }
 });

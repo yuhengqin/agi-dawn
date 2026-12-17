@@ -57,11 +57,14 @@ for (const viewport of [wide, compact]) test(`桌面阅读布局 · ${viewport.w
     await expect(marker).toBeInViewport();
     const overlaps = await marker.evaluate(button => {
       const box = button.getBoundingClientRect();
+      const card = button.closest(".article-reading-column")!.getBoundingClientRect();
+      if (box.right > card.right + 1) return true;
+      const p = button.closest(".article-reading-body")!.querySelector("p")!;
       const text = new Range();
-      text.selectNodeContents(button.closest("p")!.firstChild!);
+      text.selectNodeContents(p.firstChild!);
       return [...text.getClientRects()].some(r => r.bottom > box.top && r.top < box.bottom && r.right > box.left && r.left < box.right);
     });
-    assert.equal(overlaps, false, "笔记按钮遮挡文字");
+    assert.equal(overlaps, false, "笔记按钮遮挡文字或越出阅读列");
 
     await showBilingual(page);
     const paragraphs = body.locator("p");

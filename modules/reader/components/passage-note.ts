@@ -5,9 +5,9 @@ import { samePassage, type PassageTarget } from "./note-drafts.ts";
 import { createNoteEditor, writeOptions, type NoteView } from "./note-editor.ts";
 
 export const colors: Record<AnnotationColor, string> = {
-  yellow: "黄色马克笔", pink: "粉色下划线", blue: "蓝色下划线", ink: "墨色下划线",
+  yellow: "黄色高亮", pink: "粉色下划线", blue: "蓝色下划线", ink: "墨色下划线",
 };
-export const deleteLabel = (mark: PassageAnnotation) => mark.note.trim() ? "删除划线及笔记" : "删除划线";
+export const deleteLabel = (mark: PassageAnnotation) => mark.note.trim() ? "删除划线和笔记" : "删除划线";
 
 export async function writeMark(
   base: string, csrf: string, target: PassageTarget, mark: PassageAnnotation | undefined, note: string,
@@ -27,7 +27,7 @@ export async function writeMark(
 const savedNote = (mark?: PassageAnnotation) => ({
   mark, id: mark?.id, version: mark?.version ?? 0, text: mark?.note ?? "",
 });
-export type PassageNoteView = NoteView<ReturnType<typeof savedNote>>;
+export type PassageNoteView = NoteView<ReturnType<typeof savedNote>> & { color: AnnotationColor };
 
 export interface Selection {
   target: PassageTarget;
@@ -40,22 +40,46 @@ export function createPassageNote(
   reload: () => Promise<PassageAnnotation[]>, saved: (mark: PassageAnnotation) => void,
   render: (view: PassageNoteView) => void,
 ) {
+  let activeColor: AnnotationColor = mark?.color ?? target.color;
+  let latest: PassageNoteView | null = null;
   const editor = createNoteEditor({
-    kind: "passage", initial: savedNote(mark), storage: session.storage?.passage(target), render,
+    kind: "passage", initial: savedNote(mark), storage: session.storage?.passage(target),
+    render(view) {
+      latest = {...view, color: activeColor};
+      render(latest);
+    },
     async write(previous, text) {
-      const next = await writeMark(base, session.csrf, previous.mark ?? target, previous.mark, text);
+      const next = await writeMark(base, session.csrf, {...(previous.mark ?? target), color: activeColor}, previous.mark, text);
       if (!session.signal.aborted) saved(next);
       return savedNote(next);
     },
     async read() {
       const items = await reload();
       const match = items.find(item => samePassage(item, target));
+      if (match && (!latest?.dirty || activeColor === latest.saved.mark?.color)) activeColor = match.color;
       return savedNote(match);
     },
   });
   session.signal.addEventListener("abort", editor.dispose);
   return {
     ...editor,
+    changeColor(chosen: AnnotationColor) {
+      if (activeColor === chosen) return;
+      activeColor = chosen;
+      editor.refresh();
+      const currentMark = latest?.saved.mark;
+      if (!currentMark) return;
+      if (latest?.dirty && latest.text.trim()) {
+        editor.flush();
+      } else {
+        editor.syncMeta(async previous => {
+          if (!previous.mark) return previous;
+          const next = await writeMark(base, session.csrf, {...previous.mark, color: activeColor}, previous.mark, previous.text);
+          if (!session.signal.aborted) saved(next);
+          return savedNote(next);
+        });
+      }
+    },
     dispose() {
       session.signal.removeEventListener("abort", editor.dispose);
       editor.dispose();

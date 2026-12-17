@@ -1,14 +1,32 @@
 import {useEffectEvent,useLayoutEffect,useRef,useState,type RefObject} from 'react';
-import {annotationColors,type Passage,type PassageAnnotation} from '../contracts.ts';
+import {annotationColors,type AnnotationColor,type Passage,type PassageAnnotation} from '../contracts.ts';
 import {indexPassages,paintRanges,passageRanges,selectedPassage} from './passage-text.ts';
 import {revealRangeHorizontally} from '../../../apps/web/app/lib/reading-position.ts';
 
 export interface PassagePick {passage:Passage; ranges:Range[]; pinned:boolean; mark?:PassageAnnotation}
+export interface MarginMarkerCluster {key:string; top:number; marks:PassageAnnotation[]}
+export interface EditingPassage extends Passage {bodyKey:string; color:AnnotationColor}
 
-export function usePassageSelection(body:RefObject<HTMLDivElement|null>,bodyKey:string,marks:PassageAnnotation[],locked:boolean){
+function clustersEqual(a:MarginMarkerCluster[],b:MarginMarkerCluster[]){
+  return a.length===b.length&&a.every((item,i)=>{
+    const other=b[i]!;
+    return item.key===other.key&&item.top===other.top&&item.marks.length===other.marks.length
+      &&item.marks.every((m,j)=>m.id===other.marks[j]!.id&&m.color===other.marks[j]!.color&&m.note===other.marks[j]!.note);
+  });
+}
+
+export function usePassageSelection(
+  body:RefObject<HTMLDivElement|null>,
+  bodyKey:string,
+  marks:PassageAnnotation[],
+  locked:boolean,
+  editing?:EditingPassage|null,
+  onClickMark?:(hit:{mark:PassageAnnotation;ranges:Range[]})=>boolean|void,
+  onDismissOverlays?:()=>void,
+){
   const [pick,setPick]=useState<PassagePick|null>(null);
   const [linkMessage,setLinkMessage]=useState('');
-  const [noteAnchors,setNoteAnchors]=useState<Array<{id:string;host:Element}>>([]);
+  const [markerClusters,setMarkerClusters]=useState<MarginMarkerCluster[]>([]);
   const toolbar=useRef<HTMLDivElement>(null);
   const index=useRef<ReturnType<typeof indexPassages>|null>(null);
   const painted=useRef<Array<{mark:PassageAnnotation;ranges:Range[]}>>([]);
@@ -28,24 +46,52 @@ export function usePassageSelection(body:RefObject<HTMLDivElement|null>,bodyKey:
       toolbar.current.querySelector<HTMLButtonElement>('[data-passage-share]')?.focus({preventScroll:true});
     });
   };
+  const computeMarkers=useEffectEvent(()=>{
+    const root=body.current;
+    if(!root){setMarkerClusters([]);return;}
+    const rootRect=root.getBoundingClientRect();
+    const raw:Array<{mark:PassageAnnotation;top:number}>=[];
+    for(const {mark,ranges} of painted.current){
+      if(!mark.note.trim())continue;
+      const rects=ranges.flatMap(range=>[...range.getClientRects()]).filter(r=>r.width>0&&r.height>0);
+      const anchor=rects.at(-1)??ranges.at(-1)?.endContainer.parentElement?.closest('.code-block')?.getBoundingClientRect();
+      if(!anchor)continue;
+      const top=Math.max(0,Math.round(anchor.top-rootRect.top+(anchor.height-24)/2));
+      raw.push({mark,top});
+    }
+    raw.sort((a,b)=>a.top-b.top||a.mark.start-b.mark.start);
+    const groups:MarginMarkerCluster[]=[];
+    for(const item of raw){
+      const prev=groups.at(-1);
+      if(prev&&Math.abs(item.top-prev.top)<26){
+        prev.marks.push(item.mark);
+        prev.key+='+'+item.mark.id;
+      }else{
+        groups.push({key:item.mark.id,top:item.top,marks:[item.mark]});
+      }
+    }
+    setMarkerClusters(previous=>clustersEqual(previous,groups)?previous:groups);
+  });
   const paint=useEffectEvent(()=>{
-    painted.current=marks.filter(mark=>mark.bodyKey===bodyKey).map(mark=>({mark,ranges:passageRanges(readIndex(),mark.start,mark.end,mark.quote)}));
-    const anchors=painted.current.flatMap(({mark,ranges})=>{
-      if(!mark.note.trim())return [];
-      const end=ranges.at(-1)?.endContainer.parentElement;
-      const host=end?.closest('.code-block')?.querySelector('.code-block-actions')??end?.closest('p,li,dd,dt,td,th,figcaption,blockquote,h1,h2,h3,h4,h5,h6');
-      return host?[{id:mark.id,host}]:[];
-    });
-    setNoteAnchors(previous=>previous.length===anchors.length&&anchors.every((a,i)=>a.id===previous[i]!.id&&a.host===previous[i]!.host)?previous:anchors);
+    if(!body.current)return;
+    const idx=readIndex();
+    painted.current=marks.filter(mark=>mark.bodyKey===bodyKey).map(mark=>({mark,ranges:passageRanges(idx,mark.start,mark.end,mark.quote)}));
     for(const color of annotationColors){
       paintRanges('passage-'+color,painted.current.filter(entry=>entry.mark.color===color).flatMap(entry=>entry.ranges));
     }
+    if(editing&&editing.bodyKey===bodyKey){
+      paintRanges('passage-editing',passageRanges(idx,editing.start,editing.end,editing.quote));
+    }else{
+      CSS.highlights?.delete('passage-editing');
+    }
+    computeMarkers();
   });
   const reveal=(range:Range)=>{
     revealRangeHorizontally(range,body.current);
-    window.scrollBy({top:range.getBoundingClientRect().top-innerHeight/3,behavior:'instant'});
+    const box=range.getBoundingClientRect();
+    window.scrollBy({top:box.top-innerHeight/3,behavior:'instant'});
   };
-  const locateMark=(mark:PassageAnnotation)=>{
+  const locateMark=(mark:PassageAnnotation,pinToolbar=true)=>{
     if(mark.bodyKey!==bodyKey){
       const current=readIndex(),start=current.text.indexOf(mark.quote);
       if(start<0||current.text.indexOf(mark.quote,start+1)!==-1)return false;
@@ -58,7 +104,8 @@ export function usePassageSelection(body:RefObject<HTMLDivElement|null>,bodyKey:
       paintRanges('passage-earlier',matches);
       requestAnimationFrame(()=>{
         if(!first.startContainer.isConnected||!body.current)return;
-        body.current?.focus({preventScroll:true});reveal(first);
+        if(pinToolbar)body.current?.focus({preventScroll:true});
+        reveal(first);
       });
       return true;
     }
@@ -67,17 +114,27 @@ export function usePassageSelection(body:RefObject<HTMLDivElement|null>,bodyKey:
     if(!first)return false;
     requestAnimationFrame(()=>{
       if(!first.startContainer.isConnected)return;
-      body.current?.focus({preventScroll:true});reveal(first);
-      setPick({mark,passage:mark,ranges,pinned:true});
+      if(pinToolbar){
+        body.current?.focus({preventScroll:true});
+        reveal(first);
+        setPick({mark,passage:mark,ranges,pinned:true});
+      }else{
+        reveal(first);
+        paintRanges('passage-shared',ranges);
+      }
     });
     return true;
   };
-  const shared=useEffectEvent((scroll:boolean)=>{
-    const match=/^#passage-([0-9a-f]{64})-(\d{1,10})-(\d{1,10})$/.exec(location.hash);
+  const locateHash=(hash:string,scroll=true)=>{
+    const match=/^#passage-([0-9a-f]{64})-(\d{1,10})-(\d{1,10})$/.exec(hash);
     const ranges=match&&match[1]===bodyKey?passageRanges(readIndex(),Number(match[2]),Number(match[3])):[];
     paintRanges('passage-shared',ranges);
     setLinkMessage(match&&!ranges.length?'正文已更新或选段已折叠，暂时无法定位这段摘录。':'');
     if(scroll&&ranges[0])reveal(ranges[0]);
+    return ranges.length>0;
+  };
+  const shared=useEffectEvent((scroll:boolean)=>{
+    locateHash(location.hash,scroll);
   });
   const readSelection=useEffectEvent(()=>{
     if(locked||!body.current||toolbar.current?.contains(document.activeElement))return;
@@ -101,10 +158,12 @@ export function usePassageSelection(body:RefObject<HTMLDivElement|null>,bodyKey:
     }
   });
   const markClick=useEffectEvent((event:MouseEvent)=>{
-    if(locked||event.button||!document.getSelection()?.isCollapsed||!(event.target instanceof Element)||event.target.closest('a,button,[role="button"]'))return;
+    if(locked||event.button||!document.getSelection()?.isCollapsed||!(event.target instanceof Element)||event.target.closest('a,button,[role="button"],.passage-margin-rail'))return;
     const hit=painted.current.find(({ranges})=>ranges.some(range=>[...range.getClientRects()].some(box=>
       event.clientX>=box.left&&event.clientX<=box.right&&event.clientY>=box.top&&event.clientY<=box.bottom)));
-    if(hit)setPick({passage:hit.mark,mark:hit.mark,ranges:hit.ranges,pinned:true});
+    if(!hit)return;
+    if(onClickMark?.(hit)){setPick(null);return;}
+    setPick({passage:hit.mark,mark:hit.mark,ranges:hit.ranges,pinned:true});
   });
   useLayoutEffect(()=>{
     const root=body.current;
@@ -113,29 +172,66 @@ export function usePassageSelection(body:RefObject<HTMLDivElement|null>,bodyKey:
     const change=()=>{if(!dragging)readSelection();};
     const down=(event:PointerEvent)=>{
       CSS.highlights?.delete('passage-earlier');
-      if(!(event.target instanceof Element)||event.target.closest('dialog')||toolbar.current?.contains(event.target))return;
+      if(!(event.target instanceof Element)||event.target.closest('dialog,.passage-peek,.passage-margin-rail')||toolbar.current?.contains(event.target))return;
+      onDismissOverlays?.();
+      if(event.target.closest('.note-window')){setPick(null);return;}
       dragging=root.contains(event.target);setPick(null);
     };
     const up=()=>{if(dragging){dragging=false;readSelection();}};
     const locate=()=>shared(true);
-    const observer=new MutationObserver(()=>{index.current=null;paint();shared(false);change();});
+    const observer=new MutationObserver(records=>{
+      if(records.every(r=>r.target instanceof Element&&r.target.closest('.passage-margin-rail')))return;
+      index.current=null;paint();shared(false);change();
+    });
     observer.observe(root,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden']});
+    const resize=new ResizeObserver(()=>computeMarkers());
+    resize.observe(root);
     locate();change();
     document.addEventListener('selectionchange',change);document.addEventListener('pointerdown',down);
     document.addEventListener('pointerup',up);document.addEventListener('pointercancel',up);
-    document.addEventListener('keydown',press);root.addEventListener('click',markClick);window.addEventListener('hashchange',locate);
+    document.addEventListener('keydown',press);root.addEventListener('click',markClick);
+    window.addEventListener('hashchange',locate);window.addEventListener('resize',computeMarkers);
     return ()=>{
-      observer.disconnect();index.current=null;document.removeEventListener('selectionchange',change);document.removeEventListener('pointerdown',down);
+      observer.disconnect();resize.disconnect();index.current=null;
+      document.removeEventListener('selectionchange',change);document.removeEventListener('pointerdown',down);
       document.removeEventListener('pointerup',up);document.removeEventListener('pointercancel',up);
-      document.removeEventListener('keydown',press);root.removeEventListener('click',markClick);window.removeEventListener('hashchange',locate);
+      document.removeEventListener('keydown',press);root.removeEventListener('click',markClick);
+      window.removeEventListener('hashchange',locate);window.removeEventListener('resize',computeMarkers);
       CSS.highlights?.delete('passage-shared');
     };
   },[body,bodyKey]);
   useLayoutEffect(()=>{
     if(body.current)paint();
-    return ()=>{painted.current=[];CSS.highlights?.delete('passage-earlier');for(const color of annotationColors)CSS.highlights?.delete('passage-'+color);};
-  },[body,bodyKey,marks]);
-  return {pick,clear,resume,toolbar,linkMessage,noteAnchors,locateMark};
+    return ()=>{
+      painted.current=[];
+      CSS.highlights?.delete('passage-earlier');
+      CSS.highlights?.delete('passage-editing');
+      for(const color of annotationColors)CSS.highlights?.delete('passage-'+color);
+    };
+  },[body,bodyKey,marks,editing?.bodyKey,editing?.start,editing?.end,editing?.quote,editing?.color]);
+  return {pick,clear,resume,toolbar,linkMessage,markerClusters,locateMark,locateHash};
+}
+
+export function anchorPosition(ranges:Range[],width:number,height:number){
+  const vw=document.documentElement.clientWidth||innerWidth,vh=innerHeight;
+  const line=ranges.flatMap(range=>[...range.getClientRects()]).find(box=>
+    box.width>0&&box.height>0&&box.bottom>0&&box.top<vh&&box.right>0&&box.left<vw);
+  if(!line)return null;
+  const sticky=[...document.querySelectorAll<HTMLElement>('.article-reading-toolbar,.article-search-context[data-sticky="true"]')]
+    .reduce((bottom,el)=>{
+      const r=el.getBoundingClientRect();
+      return r.height>0&&r.top<=4?Math.max(bottom,r.bottom):bottom;
+    },0);
+  const safeTop=Math.max(8,Math.ceil(sticky)+8);
+  let top=line.top>=safeTop+height+8?line.top-height-8:line.bottom+8;
+  top=Math.max(safeTop,Math.min(vh-height-8,top));
+  let left=Math.max(8,Math.min(vw-width-8,line.left+(line.width-width)/2));
+  const noteWin=document.querySelector<HTMLElement>('.note-window:not([data-mode="minimized"])')?.getBoundingClientRect();
+  if(noteWin&&top<noteWin.bottom&&top+height>noteWin.top&&left+width>noteWin.left-8&&left<noteWin.right+8){
+    if(noteWin.left-width-12>=8)left=Math.min(left,noteWin.left-width-12);
+    else if(noteWin.top-height-8>=safeTop)top=noteWin.top-height-8;
+  }
+  return {left:Math.round(left),top:Math.round(top)};
 }
 
 /** Follow the selected line while scrolling, including inside a wide code block. */
@@ -144,13 +240,12 @@ export function usePassageToolbar(toolbar:RefObject<HTMLDivElement|null>,pick:Pa
     const bar=toolbar.current;
     if(!bar||!pick||!visible)return;
     const position=()=>{
-      const line=pick.ranges.flatMap(range=>[...range.getClientRects()]).find(box=>
-        box.width>0&&box.height>0&&box.bottom>0&&box.top<innerHeight&&box.right>0&&box.left<innerWidth);
-      if(!line){bar.style.visibility='hidden';return;}
-      bar.style.visibility='visible';
       const {width,height}=bar.getBoundingClientRect();
-      bar.style.left=Math.max(8,Math.min(innerWidth-width-8,line.left+(line.width-width)/2))+'px';
-      bar.style.top=Math.max(8,Math.min(innerHeight-height-8,line.top>=height+12?line.top-height-8:line.bottom+8))+'px';
+      const pos=anchorPosition(pick.ranges,width,height);
+      if(!pos){bar.style.visibility='hidden';return;}
+      bar.style.visibility='visible';
+      bar.style.left=pos.left+'px';
+      bar.style.top=pos.top+'px';
     };
     position();
     const observer=new ResizeObserver(position);observer.observe(bar);

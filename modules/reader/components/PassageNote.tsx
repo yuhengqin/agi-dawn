@@ -1,79 +1,195 @@
-import {useLayoutEffect,useRef,useState,type RefObject} from 'react';
+import {Fragment,useEffect,useLayoutEffect,useRef,useState,type RefObject} from 'react';
+import {createPortal} from 'react-dom';
+import {Link} from 'react-router';
+import {IconMore} from '../../../apps/web/app/components/icons.tsx';
 import {ownerRequest} from '../client.ts';
-import {annotationNoteLimit,type PassageAnnotation} from '../contracts.ts';
+import {annotationColors,annotationNoteLimit,type AnnotationColor,type Passage,type PassageAnnotation} from '../contracts.ts';
+import {noteReviewHref} from '../library-navigation.ts';
 import type {NoteSession} from './article-note.ts';
 import {colors,createPassageNote,deleteLabel,type PassageNoteView,type Selection} from './passage-note.ts';
 import PassageDialog from './PassageDialog.tsx';
+
+export interface PassageEditorBridge {
+  status:string;
+  attention:boolean;
+  dirty:boolean;
+  hasProblem:boolean;
+  saving:boolean;
+  comparing:boolean;
+  color:AnnotationColor;
+  flush:()=>void;
+  saveNow:()=>void;
+  finish:(target?:'done'|'back'|'close')=>void;
+  abandon:()=>'closed'|'pending'|'cancelled';
+}
 
 interface Props {
   base:string;
   session:NoteSession;
   selection:Selection;
   body:RefObject<HTMLElement|null>;
+  portalHost:HTMLElement|null;
+  visible:boolean;
+  canLocate:boolean;
   checking:boolean;
   reload:()=>Promise<PassageAnnotation[]>;
   onSaved:(mark:PassageAnnotation)=>void;
   onDeleted:(mark:PassageAnnotation)=>void;
-  onClose:()=>void;
+  onClose:(reason:'done'|'back'|'close')=>void;
   onDirtyChange:(dirty:boolean)=>void;
+  onBridgeChange:(bridge:PassageEditorBridge|null)=>void;
+  onLocate:()=>void;
+  onQuoteToArticle:(passage:Passage,bodyKey:string)=>void;
 }
 
-export default function PassageNote({base,session,selection,body,checking,reload,onSaved,onDeleted,onClose,onDirtyChange}:Props){
+export default function PassageNote({
+  base,session,selection,body,portalHost,visible,canLocate,checking,reload,
+  onSaved,onDeleted,onClose,onDirtyChange,onBridgeChange,onLocate,onQuoteToArticle,
+}:Props){
   const editor=useRef<ReturnType<typeof createPassageNote>|null>(null);
   const [view,setView]=useState<PassageNoteView|null>(null);
-  const [closing,setClosing]=useState(false),[deleting,setDeleting]=useState(!!selection.deleting);
+  const [closingReason,setClosingReason]=useState<'done'|'back'|'close'|null>(null);
+  const [deleting,setDeleting]=useState(!!selection.deleting);
   const [removing,setRemoving]=useState(false),[deleteError,setDeleteError]=useState(false);
-  const field=useRef<HTMLTextAreaElement>(null),caret=useRef<{start:number;end:number;scroll:number}|null>(null);
+  const [quoteExpanded,setQuoteExpanded]=useState(false),[quoteOverflow,setQuoteOverflow]=useState(false);
+  const [menuOpen,setMenuOpen]=useState(false);
+  const field=useRef<HTMLTextAreaElement>(null),quoteRef=useRef<HTMLQuoteElement>(null),menuRef=useRef<HTMLDivElement>(null);
+  const caret=useRef<{start:number;end:number;scroll:number}|null>(null);
+
   useLayoutEffect(()=>{
     const control=createPassageNote(base,session,selection,reload,onSaved,setView);
     editor.current=control;
-    return ()=>{control.dispose();editor.current=null;};
+    setDeleting(!!selection.deleting);
+    setClosingReason(null);
+    setDeleteError(false);
+    setRemoving(false);
+    setQuoteExpanded(false);
+    setMenuOpen(false);
+    return ()=>{control.dispose();editor.current=null;onBridgeChange(null);};
   },[base,session,selection]);
+
   useLayoutEffect(()=>{
     onDirtyChange(!!view?.dirty||removing);
     return ()=>onDirtyChange(false);
   },[view?.dirty,removing,onDirtyChange]);
+
   useLayoutEffect(()=>{
-    if(!closing||!view||view.saving)return;
-    if(view.problem)setClosing(false);
-    else if(!view.dirty||!view.text.trim())onClose();
-  },[closing,view,onClose]);
+    if(!closingReason||!view||view.saving)return;
+    if(view.problem)setClosingReason(null);
+    else if(!view.dirty||!view.text.trim()){
+      const reason=closingReason;
+      setClosingReason(null);
+      onClose(reason);
+    }
+  },[closingReason,view,onClose]);
+
   useLayoutEffect(()=>{
     const input=field.current;
-    if(!input)return;
+    if(!input||!visible||checking||deleting||!portalHost)return;
+    input.focus({preventScroll:true});
     if(caret.current){
       input.setSelectionRange(caret.current.start,caret.current.end);
       input.scrollTop=caret.current.scroll;
     }
-    // Session checks hide the dialog before a pending selectionchange can fire.
     return ()=>{caret.current={start:input.selectionStart,end:input.selectionEnd,scroll:input.scrollTop};};
-  },[checking,deleting,!!view]);
+  },[checking,deleting,visible,!!view,portalHost]);
+
+  useLayoutEffect(()=>{
+    const el=quoteRef.current;
+    if(!el||!visible||quoteExpanded){if(!quoteExpanded)setQuoteOverflow(false);return;}
+    const check=()=>setQuoteOverflow(el.scrollHeight>el.clientHeight+2);
+    check();
+    const observer=new ResizeObserver(check);
+    observer.observe(el);
+    return ()=>observer.disconnect();
+  },[visible,quoteExpanded,selection.target.quote,view?.color]);
+
+  useEffect(()=>{
+    if(!menuOpen)return;
+    const onDown=(event:PointerEvent)=>{
+      if(event.target instanceof Node&&menuRef.current?.contains(event.target))return;
+      setMenuOpen(false);
+    };
+    const onKey=(event:KeyboardEvent)=>{
+      if(event.key==='Escape'&&!event.isComposing){
+        event.preventDefault();
+        event.stopPropagation();
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown',onDown);
+    document.addEventListener('keydown',onKey,true);
+    return ()=>{document.removeEventListener('pointerdown',onDown);document.removeEventListener('keydown',onKey,true);};
+  },[menuOpen]);
 
   const control=editor.current;
-  if(!control||!view||checking)return null;
-  const {saved,text,dirty,saving,problem,comparing,review,recovery}=view;
-  const {mark}=saved;
-  const clearing=!!saved.text.trim()&&!text.trim();
-  const finish=()=>{
-    if(comparing)return;
-    if(problem){
+  const finish=(reason:'done'|'back'|'close')=>{
+    if(!control||!view)return;
+    if(view.comparing)return;
+    if(view.problem){
       if(!window.confirm('笔记尚未保存，确定放弃当前修改并关闭？'))return;
       control.adopt();
-    }else if(saving||(dirty&&text.trim())){
-      setClosing(true);
+      onClose(reason);
+      return;
+    }
+    if(view.saving||(view.dirty&&view.text.trim())){
+      setClosingReason(reason);
       control.flush();
       return;
     }
-    onClose();
+    onClose(reason);
   };
+
+  useLayoutEffect(()=>{
+    if(!control||!view){onBridgeChange(null);return;}
+    const {saved,text,dirty,saving,problem,comparing,recovery,color}=view;
+    const clearing=!!saved.text.trim()&&!text.trim();
+    const status=comparing?'载入中…':problem?'待核对':saving?'保存中…':clearing?'保留原笔记':dirty?'未保存':
+      recovery?'有草稿':saved.text?'已保存':saved.version>(selection.mark?.version??0)?'已清除笔记':'自动保存';
+    onBridgeChange({
+      status,
+      attention:!!problem||!!recovery,
+      dirty,
+      hasProblem:!!problem,
+      saving,
+      comparing,
+      color,
+      flush:()=>{if(!problem)control.flush();},
+      saveNow:()=>{if(!problem)control.saveNow();},
+      finish:(target='done')=>finish(target==='back'?'back':target==='close'?'close':'done'),
+      abandon:()=>{
+        if(view.comparing)return 'cancelled';
+        if(view.problem){
+          if(!window.confirm('笔记尚未保存，确定放弃当前修改并关闭？'))return 'cancelled';
+          control.adopt();
+          return 'closed';
+        }
+        if(view.saving||(view.dirty&&view.text.trim())){
+          setClosingReason('close');
+          control.flush();
+          return 'pending';
+        }
+        return 'closed';
+      },
+    });
+  },[control,view,selection.mark?.version]);
+
+  if(!control||!view||checking)return null;
+  const {saved,text,dirty,saving,problem,comparing,review,recovery,color}=view;
+  const {mark}=saved;
+  const clearing=!!saved.text.trim()&&!text.trim();
+  const message=problem==='compare'?'暂时无法载入，请重试。':review?'请核对后选择保留哪份内容。':
+    problem==='conflict'?'划线已在另一窗口变更，请重新载入核对。':'保存结果未确认，请重新载入核对。';
+
   const cancelDelete=()=>{
     if(removing)return;
-    if(selection.deleting&&!deleteError){onClose();return;}
+    if(selection.deleting&&!deleteError){onClose('close');return;}
     if(deleteError)void control.compare();
     control.pause(false);
     setDeleting(false);
     setDeleteError(false);
   };
+
   if(deleting&&mark){
     const remove=async()=>{
       setRemoving(true);
@@ -102,50 +218,85 @@ export default function PassageNote({base,session,selection,body,checking,reload
     </PassageDialog>;
   }
 
-  const status=comparing?'载入中…':problem?'待核对':saving?'保存中…':clearing?'关闭将保留原笔记':dirty?'未保存':
-    recovery?'有草稿':saved.text?'已保存':saved.version>(selection.mark?.version??0)?'笔记已清除，划线已保留':'停笔 1 秒后自动保存';
-  const message=problem==='compare'?'暂时无法载入，请重试。':review?'请核对后选择保留哪份内容。':
-    problem==='conflict'?'划线已在另一窗口变更，请重新载入核对。':'保存结果未确认，请重新载入核对。';
-  return <PassageDialog key="note" title="选区笔记" returnTo={body} onClose={finish} onSave={()=>{if(!problem)control.saveNow();}}>
-    <div className="passage-panel">
-      <blockquote>{selection.target.quote}</blockquote>
-      <label className="passage-field">笔记内容<textarea ref={field} data-initial-focus maxLength={annotationNoteLimit} value={text}
-        onCompositionStart={()=>control.composition(true)} onCompositionEnd={()=>control.composition(false)}
-        onChange={event=>{setClosing(false);control.edit(event.target.value);}}/></label>
-      <div className="passage-note-meta">
-        <span role="status">{status}</span>
-        {saved.text.trim()&&text.trim()&&!problem&&<button type="button" disabled={saving||comparing}
-          onClick={()=>{control.edit('');field.current?.focus();}}>清空笔记</button>}
-        <span className="passage-counter">{text.length} / {annotationNoteLimit}</span>
+  if(!portalHost||!visible)return null;
+
+  return createPortal(<div className="passage-editor-pane">
+    <div className="passage-quote-card" data-color={color} data-expanded={quoteExpanded||undefined} data-overflow={quoteOverflow||undefined}>
+      <blockquote ref={quoteRef}>{selection.target.quote}</blockquote>
+      {(quoteOverflow||quoteExpanded||canLocate)&&<div className="passage-quote-actions">
+        {(quoteOverflow||quoteExpanded)&&<button type="button" className="passage-inline-link" onClick={()=>setQuoteExpanded(v=>!v)}>
+          {quoteExpanded?'收起引文':`展开全文（${selection.target.quote.length} 字）`}
+        </button>}
+        {canLocate&&<button type="button" className="passage-inline-link" onClick={onLocate}>定位原文</button>}
+      </div>}
+    </div>
+    <div className="passage-editor-bar">
+      <div className="passage-swatches" role="group" aria-label="划线样式">
+        {annotationColors.map((c,idx)=><Fragment key={c}>
+          {idx===1&&<span className="passage-swatch-sep" aria-hidden="true"/>}
+          <button type="button" className="passage-swatch" data-color={c} title={colors[c]} aria-label={colors[c]}
+            aria-pressed={color===c} disabled={comparing||!!problem} onClick={()=>control.changeColor(c)}><span>A</span></button>
+        </Fragment>)}
       </div>
-      {dirty&&view.localFailed&&text.trim()&&<p role="alert">无法在本机暂存草稿，请等笔记保存成功后再离开。</p>}
-      {recovery&&<div className="passage-compare">
-        <h3>本机有一份未同步的草稿</h3>
-        <p tabIndex={0}>{recovery.text}</p>
-        <div className="passage-actions">
-          <button type="button" onClick={()=>{control.recover(recovery);field.current?.focus();}}>恢复草稿</button>
-          <button type="button" onClick={()=>{if(window.confirm('放弃这份本机草稿？已保存的笔记不受影响。'))control.discard(recovery);}}>放弃草稿</button>
+      <div className="passage-editor-bar-end">
+        <button type="button" className="note-window-btn" disabled={!dirty||saving||comparing||(!!problem&&!review)||!text.trim()}
+          title="立即保存 (Ctrl+S / ⌘S)" aria-keyshortcuts="Control+s Meta+s" onClick={()=>{if(!problem||review)control.saveNow();}}>立即保存</button>
+        <span className="passage-counter">{text.length} / {annotationNoteLimit}</span>
+        <div ref={menuRef} className="passage-more">
+          <button type="button" className="passage-more-btn" aria-label="更多操作" title="更多操作"
+            aria-haspopup="menu" aria-expanded={menuOpen} onClick={()=>setMenuOpen(v=>!v)}><IconMore size={16}/></button>
+          {menuOpen&&<div role="menu" className="passage-menu">
+            <button type="button" role="menuitem" onClick={()=>{setMenuOpen(false);onQuoteToArticle({...selection.target},selection.target.bodyKey);}}>引用到整篇笔记</button>
+            <Link role="menuitem" to={noteReviewHref()} onClick={()=>setMenuOpen(false)}>笔记回顾</Link>
+            {mark&&!problem&&<>
+              <div className="passage-menu-sep" role="separator"/>
+              {saved.text.trim()&&<button type="button" role="menuitem" disabled={saving||comparing} onClick={()=>{
+                setMenuOpen(false);
+                control.edit('');
+                control.clearPassage();
+              }}>仅删除笔记（保留划线）</button>}
+              <button type="button" role="menuitem" className="passage-menu-danger" disabled={saving||comparing} onClick={()=>{
+                setMenuOpen(false);
+                control.pause(true);
+                setDeleting(true);
+              }}>{deleteLabel(mark)}</button>
+            </>}
+          </div>}
         </div>
-      </div>}
-      {problem&&<p role="alert">{message} {!review&&<button type="button" className="passage-reload" disabled={comparing}
-        onClick={()=>void control.compare()}>{comparing?'载入中…':'重新载入'}</button>}</p>}
-      {review&&<div className="passage-compare">
-        <h3>服务端已保存内容{mark&&' · '+colors[mark.color]}</h3>
-        <p tabIndex={0}>{mark?(mark.note||'尚无笔记'):'这段选文目前没有划线。'}</p>
-        <button type="button" className="passage-reload" onClick={()=>{
-          if(window.confirm('放弃当前草稿，采用已保存的内容？'))control.adopt();
-        }}>{mark?'采用已保存的笔记':'放弃修改'}</button>
-      </div>}
-      <div className="passage-actions">
-        {mark&&!problem&&<button type="button" className="passage-remove" disabled={saving||comparing}
-          onClick={()=>{control.pause(true);setDeleting(true);}}>{deleteLabel(mark)}</button>}
-        {clearing?<button type="button" disabled={saving||comparing||!!problem&&!review} onClick={control.clearPassage}>清除笔记并保留划线</button>
-          :review?<button type="button" className="primary" disabled={!text.trim()} onClick={control.saveNow}>{mark?'用当前草稿覆盖':'重新创建划线并保存'}</button>
-          :!problem&&<button type="button" disabled={!dirty||saving||comparing} title="立即保存 (Ctrl+S / ⌘S)"
-            aria-keyshortcuts="Control+s Meta+s" onClick={control.saveNow}>立即保存</button>}
-        {!review&&<button type="button" className={problem?undefined:'primary'} disabled={comparing||closing}
-          onClick={finish}>{problem?'放弃修改并关闭':'完成'}</button>}
       </div>
     </div>
-  </PassageDialog>;
+    {clearing&&!problem&&<div className="passage-inline-hint">
+      <span>内容已清空：关闭将保留原笔记。</span>
+      <button type="button" className="passage-inline-link" disabled={saving||comparing} onClick={control.clearPassage}>仅删除笔记（保留划线）</button>
+    </div>}
+    {dirty&&view.localFailed&&text.trim()&&<p role="alert" className="passage-alert">无法在本机暂存草稿，请等笔记保存成功后再离开。</p>}
+    {recovery&&<div className="passage-compare">
+      <h3>本机有一份未同步的草稿</h3>
+      <p tabIndex={0}>{recovery.text}</p>
+      <div className="passage-actions">
+        <button type="button" className="note-window-btn" onClick={()=>{control.recover(recovery);field.current?.focus();}}>恢复草稿</button>
+        <button type="button" className="note-window-btn" onClick={()=>{if(window.confirm('放弃这份本机草稿？已保存的笔记不受影响。'))control.discard(recovery);}}>放弃草稿</button>
+      </div>
+    </div>}
+    {problem&&<p role="alert" className="passage-alert">{message} {!review&&<button type="button" className="passage-reload" disabled={comparing}
+      onClick={()=>void control.compare()}>{comparing?'载入中…':'重新载入'}</button>}</p>}
+    {review&&<div className="passage-compare">
+      <h3>服务端已保存内容{mark&&' · '+colors[mark.color]}</h3>
+      <p tabIndex={0}>{mark?(mark.note||'尚无笔记'):'这段选文目前没有划线。'}</p>
+      <div className="passage-actions">
+        <button type="button" className="note-window-btn" onClick={()=>{
+          if(window.confirm('放弃当前草稿，采用已保存的内容？'))control.adopt();
+        }}>{mark?'采用已保存的笔记':'放弃修改'}</button>
+        <button type="button" className="note-window-btn primary" disabled={!text.trim()} onClick={control.saveNow}>
+          {mark?'用当前草稿覆盖':'重新创建划线并保存'}
+        </button>
+      </div>
+    </div>}
+    <label className="passage-editor-field"><span className="sr-only">笔记内容</span>
+      <textarea ref={field} data-initial-focus maxLength={annotationNoteLimit} value={text}
+        placeholder="写下针对这段文字的想法…（停笔 1 秒自动保存）"
+        onCompositionStart={()=>control.composition(true)} onCompositionEnd={()=>control.composition(false)}
+        onChange={event=>{setClosingReason(null);control.edit(event.target.value);}}/>
+    </label>
+  </div>,portalHost);
 }

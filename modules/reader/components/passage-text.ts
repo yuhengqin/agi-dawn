@@ -1,7 +1,7 @@
 import type {Passage} from '../contracts.ts';
 
 // KaTeX hides the visible glyphs from assistive technology and supplies a separate MathML copy.
-const controls='[aria-hidden="true"]:not(.katex-html),.katex-mathml,button,script,style,svg,textarea,select,.code-block-head,.code-block-lines,[data-parallel]';
+const controls='[aria-hidden="true"]:not(.katex-html),.katex-mathml,button,script,style,svg,textarea,select,.code-block-head,.code-block-lines,[data-parallel],.passage-margin-rail';
 const blocks='p,div,li,dt,dd,td,th,pre,blockquote,figcaption,h1,h2,h3,h4,h5,h6,section';
 type Run={node:Text;start:number;end:number};
 type Index={text:string;runs:Run[]};
@@ -52,6 +52,11 @@ export function passageRanges(index:Index,start:number,end:number,quote?:string)
 
 export function passageHash(bodyKey:string,{start,end}:Passage){
   return `#passage-${bodyKey}-${start}-${end}`;
+}
+
+export function formatPassageQuote(bodyKey:string,passage:Passage){
+  const lines=passage.quote.trim().split(/\r?\n/).map(line=>`> ${line}`).join('\n');
+  return `${lines}\n>\n> —— [定位原文](${passageHash(bodyKey,passage)})`;
 }
 
 export function passageUrl(bodyKey:string,passage:Passage){

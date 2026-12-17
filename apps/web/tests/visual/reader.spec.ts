@@ -38,7 +38,7 @@ test("1440 · 正文、划线笔记与深色专注阅读", async ({ page }) => {
   const dialog = page.getByRole("dialog", { name: "选区笔记" });
   await expect(dialog.getByLabel("笔记内容")).toHaveValue(note);
   await expect.soft(dialog).toHaveScreenshot("note-light-1440.png");
-  await page.keyboard.press("Escape");
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
   await expect(dialog).toBeHidden();
 
   await page.getByRole("button", { name: "主题切换" }).click();

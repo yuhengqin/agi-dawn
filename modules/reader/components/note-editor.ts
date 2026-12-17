@@ -33,6 +33,7 @@ export function createNoteEditor<T extends SavedNote>({
 }) {
   let saved = initial, text = initial.text, active = true, composing = false, due = false;
   let saving = false, queued = false, comparing = false, review = false;
+  let queuedMeta: ((saved: T) => Promise<T>) | null = null;
   let problem: NoteView<T>["problem"] = null, localFailed = !storage, paused = false;
   let idle: number | undefined, deadline: number | undefined;
   let recovered: NoteDraft | undefined;
@@ -94,7 +95,14 @@ export function createNoteEditor<T extends SavedNote>({
     persist();
   }
   function persist() {
-    if (text === saved.text) return;
+    if (text === saved.text) {
+      if (queuedMeta && !saving) {
+        const meta = queuedMeta;
+        queuedMeta = null;
+        syncMeta(meta);
+      }
+      return;
+    }
     saving = true;
     update();
     void write(saved, text).then(note => {
@@ -107,11 +115,39 @@ export function createNoteEditor<T extends SavedNote>({
       if (!active) return;
       saving = false;
       const again = queued;
+      const meta = queuedMeta;
       queued = false;
+      queuedMeta = null;
       if (problem || !dirty()) cancelTimers();
       backup();
       update();
-      if (again) flush();
+      if (again && !problem) flush();
+      else if (meta && !problem) syncMeta(meta);
+    });
+  }
+  function syncMeta(work: (current: T) => Promise<T>) {
+    if (!active || paused || comparing || problem) return;
+    if (saving) { queuedMeta = work; return; }
+    saving = true;
+    update();
+    void work(saved).then(note => {
+      if (!active) return;
+      saved = note;
+    }).catch(error => {
+      if (!active) return;
+      problem = error instanceof OwnerRequestError && error.status === 409 ? "conflict" : "failed";
+    }).finally(() => {
+      if (!active) return;
+      saving = false;
+      const again = queued;
+      const meta = queuedMeta;
+      queued = false;
+      queuedMeta = null;
+      if (problem || !dirty()) cancelTimers();
+      backup();
+      update();
+      if (again && !problem) flush();
+      else if (meta && !problem) syncMeta(meta);
     });
   }
   async function compare() {
@@ -152,7 +188,8 @@ export function createNoteEditor<T extends SavedNote>({
   window.addEventListener("pagehide", flush);
   update();
   return {
-    edit, flush, compare, saveNow,
+    edit, flush, compare, saveNow, syncMeta,
+    refresh() { update(); },
     pause(value: boolean) {
       paused = value;
       schedule();

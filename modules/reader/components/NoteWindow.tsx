@@ -30,11 +30,17 @@ type Interaction =
 
 const STORAGE_KEY = "agidawn:reader-note-window";
 const MIN_W = 360;
-const MIN_H = 280;
-const DEFAULT_W = 480;
-const DEFAULT_H = 560;
+const MIN_H = 300;
+const DEFAULT_W = 468;
 const MARGIN = 16;
 const RESIZE_DIRS: ResizeDir[] = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
+
+function viewportSize() {
+  return {
+    vw: document.documentElement.clientWidth || window.innerWidth,
+    vh: window.innerHeight,
+  };
+}
 
 function clampRect(rect: WindowRect, vw: number, vh: number): WindowRect {
   const maxW = Math.max(240, vw - MARGIN * 2);
@@ -47,20 +53,19 @@ function clampRect(rect: WindowRect, vw: number, vh: number): WindowRect {
 }
 
 function defaultRect(hasFloatingTools: boolean): WindowRect {
-  if (typeof window === "undefined") return {x: 80, y: 80, width: DEFAULT_W, height: DEFAULT_H};
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const rightOffset = hasFloatingTools ? 176 : 24;
-  return clampRect(
-    {
-      x: vw - DEFAULT_W - rightOffset,
-      y: Math.max(72, Math.round((vh - DEFAULT_H) / 2)),
-      width: DEFAULT_W,
-      height: DEFAULT_H,
-    },
-    vw,
-    vh,
-  );
+  if (typeof window === "undefined") return {x: 80, y: 80, width: DEFAULT_W, height: 580};
+  const {vw, vh} = viewportSize();
+  const rightSafe = hasFloatingTools ? 80 : MARGIN;
+  const targetH = Math.min(620, Math.max(360, vh - 48));
+  const maxW = Math.max(240, vw - rightSafe - MARGIN);
+  const maxH = Math.max(200, vh - MARGIN * 2);
+  const width = Math.min(DEFAULT_W, maxW);
+  const height = Math.min(targetH, maxH);
+  const column = document.querySelector<HTMLElement>(".article-reading-column")?.getBoundingClientRect();
+  const preferredX = column ? Math.round(column.right + 12) : vw - width - rightSafe;
+  const x = Math.min(Math.max(preferredX, MARGIN), Math.max(MARGIN, vw - width - rightSafe));
+  const y = Math.min(Math.max(Math.round((vh - height) / 2), MARGIN), Math.max(MARGIN, vh - height - MARGIN));
+  return {x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height)};
 }
 
 function loadRect(hasFloatingTools: boolean): WindowRect {
@@ -75,10 +80,11 @@ function loadRect(hasFloatingTools: boolean): WindowRect {
         typeof parsed.width === "number" && Number.isFinite(parsed.width) &&
         typeof parsed.height === "number" && Number.isFinite(parsed.height)
       ) {
+        const {vw, vh} = viewportSize();
         return clampRect(
           {x: parsed.x, y: parsed.y, width: parsed.width, height: parsed.height},
-          window.innerWidth,
-          window.innerHeight,
+          vw,
+          vh,
         );
       }
     }
@@ -113,14 +119,19 @@ const IconRestore = () => (
 export interface NoteWindowProps {
   mode: NoteWindowMode;
   title: string;
-  status: string;
-  attention: boolean;
+  accessibleTitle?: string;
+  status?: string;
+  attention?: boolean;
   hasFloatingTools: boolean;
+  headerLead?: ReactNode;
+  tabs?: ReactNode;
   headerExtra?: ReactNode;
+  headerActions?: ReactNode;
   footer?: ReactNode;
   onModeChange: (next: NoteWindowMode) => void;
   onClose: () => void;
-  onSave: () => void;
+  onSave?: () => void;
+  onDone?: () => void;
   children: ReactNode;
 }
 
@@ -128,14 +139,19 @@ export interface NoteWindowProps {
 export default function NoteWindow({
   mode,
   title,
+  accessibleTitle,
   status,
-  attention,
+  attention = false,
   hasFloatingTools,
+  headerLead,
+  tabs,
   headerExtra,
+  headerActions,
   footer,
   onModeChange,
   onClose,
   onSave,
+  onDone,
   children,
 }: NoteWindowProps) {
   const titleId = useId();
@@ -148,8 +164,9 @@ export default function NoteWindow({
 
   useEffect(() => {
     const onResize = () => {
+      const {vw, vh} = viewportSize();
       setRect(prev => {
-        const clamped = clampRect(prev, window.innerWidth, window.innerHeight);
+        const clamped = clampRect(prev, vw, vh);
         latestRect.current = clamped;
         return clamped;
       });
@@ -199,8 +216,7 @@ export default function NoteWindow({
     if (!current || current.pointerId !== event.pointerId) return;
     const dx = event.clientX - current.startX;
     const dy = event.clientY - current.startY;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const {vw, vh} = viewportSize();
 
     if (current.kind === "drag") {
       const next = clampRect({...current.origin, x: current.origin.x + dx, y: current.origin.y + dy}, vw, vh);
@@ -251,11 +267,22 @@ export default function NoteWindow({
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s") {
-      event.preventDefault();
-      if (!event.nativeEvent.isComposing && !event.repeat) onSave();
+      if (onSave) {
+        event.preventDefault();
+        if (!event.nativeEvent.isComposing && !event.repeat) onSave();
+      }
       return;
     }
-    if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key === "Enter") {
+      if (onDone && !event.nativeEvent.isComposing && !event.repeat) {
+        event.preventDefault();
+        onDone();
+      }
+      return;
+    }
+    if (event.key === "Escape" && !event.nativeEvent.isComposing && !event.defaultPrevented) {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest("textarea, input, [contenteditable='true']")) return;
       event.preventDefault();
       event.stopPropagation();
       onClose();
@@ -266,7 +293,7 @@ export default function NoteWindow({
     mode === "normal"
       ? {left: rect.x, top: rect.y, width: rect.width, height: rect.height}
       : mode === "minimized"
-        ? ({"--note-min-right": hasFloatingTools ? "176px" : "24px"} as CSSProperties)
+        ? ({"--note-min-right": hasFloatingTools ? "84px" : "24px"} as CSSProperties)
         : {};
 
   return createPortal(
@@ -274,7 +301,8 @@ export default function NoteWindow({
       ref={windowRef}
       role="dialog"
       aria-modal="false"
-      aria-labelledby={titleId}
+      aria-label={accessibleTitle}
+      aria-labelledby={accessibleTitle ? undefined : titleId}
       tabIndex={-1}
       className="note-window"
       data-mode={mode}
@@ -283,49 +311,54 @@ export default function NoteWindow({
       style={style}
       onKeyDown={handleKeyDown}
     >
-      <header
-        className="note-window-header"
-        onPointerDown={startHeaderDrag}
-        onPointerMove={handlePointerMove}
-        onPointerUp={finishInteraction}
-        onPointerCancel={finishInteraction}
-        onDoubleClick={handleHeaderDoubleClick}
-      >
-        <div className="note-window-title-group">
-          <h2 id={titleId} className="note-window-title">{title}</h2>
-          <span role="status" className={attention ? "note-window-badge" : "note-window-status"}>{status}</span>
-        </div>
-        {mode !== "minimized" && headerExtra}
-        <div className="note-window-controls">
-          {mode === "minimized" ? (
-            <button type="button" className="note-window-ctrl" aria-label="还原" title="还原" onClick={() => onModeChange("normal")}>
-              <IconRestore />
+      <div className="note-window-frame">
+        <header
+          className="note-window-header"
+          onPointerDown={startHeaderDrag}
+          onPointerMove={handlePointerMove}
+          onPointerUp={finishInteraction}
+          onPointerCancel={finishInteraction}
+          onDoubleClick={handleHeaderDoubleClick}
+        >
+          <div className="note-window-title-group">
+            {mode !== "minimized" && headerLead}
+            <h2 id={titleId} className="note-window-title">{title}</h2>
+            {mode !== "minimized" && tabs}
+            {status && <span role="status" className={attention ? "note-window-badge" : "note-window-status"}>{status}</span>}
+          </div>
+          {mode !== "minimized" && headerExtra}
+          {mode !== "minimized" && headerActions}
+          <div className="note-window-controls">
+            {mode === "minimized" ? (
+              <button type="button" className="note-window-ctrl" aria-label="还原" title="还原" onClick={() => onModeChange("normal")}>
+                <IconRestore />
+              </button>
+            ) : (
+              <button type="button" className="note-window-ctrl" aria-label="最小化" title="最小化" onClick={() => onModeChange("minimized")}>
+                <IconMinus size={16} />
+              </button>
+            )}
+            {mode === "maximized" ? (
+              <button type="button" className="note-window-ctrl" aria-label="还原" title="还原" onClick={() => onModeChange("normal")}>
+                <IconRestore />
+              </button>
+            ) : (
+              <button type="button" className="note-window-ctrl" aria-label="最大化" title="最大化" onClick={() => onModeChange("maximized")}>
+                <IconMaximize />
+              </button>
+            )}
+            <button type="button" className="note-window-ctrl" aria-label="关闭" title="关闭" onClick={onClose}>
+              <IconClose size={16} />
             </button>
-          ) : (
-            <button type="button" className="note-window-ctrl" aria-label="最小化" title="最小化" onClick={() => onModeChange("minimized")}>
-              <IconMinus size={16} />
-            </button>
-          )}
-          {mode === "maximized" ? (
-            <button type="button" className="note-window-ctrl" aria-label="还原" title="还原" onClick={() => onModeChange("normal")}>
-              <IconRestore />
-            </button>
-          ) : (
-            <button type="button" className="note-window-ctrl" aria-label="最大化" title="最大化" onClick={() => onModeChange("maximized")}>
-              <IconMaximize />
-            </button>
-          )}
-          <button type="button" className="note-window-ctrl" aria-label="关闭" title="关闭" onClick={onClose}>
-            <IconClose size={16} />
-          </button>
-        </div>
-      </header>
-      {mode !== "minimized" && (
-        <>
-          <div className="note-window-body">{children}</div>
-          {footer && <footer className="note-window-footer">{footer}</footer>}
-        </>
-      )}
+          </div>
+        </header>
+        {mode !== "minimized" && (
+          <>
+            <div className="note-window-body">{children}</div>
+            {footer && <footer className="note-window-footer">{footer}</footer>}
+          </>
+        )}
+      </div>
       {mode === "normal" && RESIZE_DIRS.map(dir => (
         <div
           key={dir}
