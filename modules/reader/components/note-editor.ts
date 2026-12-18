@@ -161,7 +161,11 @@ export function createNoteEditor<T extends SavedNote>({
       // 单独更改划线颜色也会递增版本号，但没有保存笔记文字。
       autoSaved = mode === "auto" && (autoSaved || note.text !== saved.text);
       saved = note;
-      if (textSeq === tSeq) textEditedLocally = false;
+      if (textSeq === tSeq) {
+        // 清除成功后再移除原有草稿，请求期间新输入的内容仍由下一次保存处理。
+        if (forceClear) text = "";
+        textEditedLocally = false;
+      }
       if (extraSeq === eSeq) extraEditedLocally = false;
       // A stale acknowledgement must not claim the text still being typed has been saved.
       if (needsWrite() || (blank() && saved.text)) return;
@@ -262,8 +266,8 @@ export function createNoteEditor<T extends SavedNote>({
       schedule();
     },
     clearPassage() {
-      if (!active || paused || !blank() || !saved.text || saving || composing || comparing || (problem && !review)) return;
-      text = "";
+      if (!active || paused || !saved.text || saving || composing || comparing || (problem && !review)) return;
+      cancelTimers();
       problem = null;
       review = false;
       persist("clear");

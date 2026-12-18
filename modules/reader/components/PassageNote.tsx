@@ -1,4 +1,4 @@
-import {Fragment,useEffect,useLayoutEffect,useRef,useState,type RefObject} from 'react';
+import {Fragment,useEffect,useId,useLayoutEffect,useRef,useState,type RefObject} from 'react';
 import {createPortal} from 'react-dom';
 import {IconCheck,IconMore,IconSave} from '../../../apps/web/app/components/icons.tsx';
 import {ownerRequest} from '../client.ts';
@@ -47,6 +47,32 @@ interface Props {
   onQuoteToArticle:(passage:Passage,bodyKey:string)=>void;
 }
 
+type DeleteMode='passage'|'note';
+
+function DeletePreview({label,content,kind}:{label:string;content:string;kind:'note'|'quote'}){
+  const [expanded,setExpanded]=useState(false),[overflow,setOverflow]=useState(false);
+  const preview=useRef<HTMLElement|null>(null),id=useId();
+  useLayoutEffect(()=>{
+    const el=preview.current;
+    if(!el||expanded)return;
+    const check=()=>setOverflow(el.scrollHeight>el.clientHeight+2);
+    check();
+    const observer=new ResizeObserver(check);
+    observer.observe(el);
+    return ()=>observer.disconnect();
+  },[content,expanded]);
+  const name=kind==='quote'?'引文':label==='未保存的笔记'?label:'笔记';
+  const Content=kind==='quote'?'blockquote':'p';
+  return <div className="passage-delete-preview" data-expanded={expanded||undefined}>
+    <div className="passage-delete-preview-header">
+      <h3>{label}</h3>
+      {(overflow||expanded)&&<button type="button" className="passage-inline-link" aria-controls={id}
+        aria-expanded={expanded} onClick={()=>setExpanded(value=>!value)}>{expanded?'收起'+name:'展开'+name}</button>}
+    </div>
+    <Content ref={(el:HTMLElement|null)=>{preview.current=el;}} id={id}>{content}</Content>
+  </div>;
+}
+
 export default function PassageNote({
   base,session,selection,body,portalHost,headerActionsHost,visible,canLocate,checking,reload,
   onSaved,onDeleted,onClose,onDirtyChange,onDeletingChange,onEnsureVisible,onCancelPendingSwitch,
@@ -57,7 +83,8 @@ export default function PassageNote({
   const editor=useRef<ReturnType<typeof createPassageNote>|null>(null);
   const [view,setView]=useState<PassageNoteView|null>(null);
   const [closingReason,setClosingReason]=useState<'done'|'back'|'close'|'switch'|null>(null);
-  const [deleting,setDeleting]=useState(!!selection.startDeleting);
+  const [deleteMode,setDeleteMode]=useState<DeleteMode|null>(selection.startDeleting?'passage':null);
+  const deleting=deleteMode!==null;
   const [pendingDelete,setPendingDelete]=useState(false);
   const [removing,setRemoving]=useState(false),[deleteError,setDeleteError]=useState(false);
   const [quoteExpanded,setQuoteExpanded]=useState(false),[quoteOverflow,setQuoteOverflow]=useState(false);
@@ -73,7 +100,7 @@ export default function PassageNote({
     const control=createPassageNote(base,session,sel,reload,next=>onSavedRef.current(next),setView,()=>setJustSaved(true));
     editor.current=control;
     deleteOnlyRef.current=!!sel.startDeleting;
-    setDeleting(!!sel.startDeleting);
+    setDeleteMode(sel.startDeleting?'passage':null);
     setPendingDelete(false);
     setClosingReason(null);
     setDeleteError(false);
@@ -117,7 +144,7 @@ export default function PassageNote({
     setPendingDelete(false);
     if(!view.problem&&view.saved.mark){
       editor.current?.pause(true);
-      setDeleting(true);
+      setDeleteMode('passage');
     }
   },[pendingDelete,view?.saving,view?.problem,view?.saved.mark]);
 
@@ -190,6 +217,14 @@ export default function PassageNote({
   },[menuOpen]);
 
   const control=editor.current;
+  const beginDelete=(mode:DeleteMode)=>{
+    if(!control||!view||view.comparing)return;
+    if(view.saving){if(mode==='passage')setPendingDelete(true);return;}
+    if(!view.saved.mark)return;
+    if(mode==='note'&&(!view.saved.text.trim()||view.problem))return;
+    control.pause(true);
+    setDeleteMode(mode);
+  };
   const leave=(reason:'done'|'back'|'close'|'switch')=>{
     if(!control||!view||view.comparing)return 'cancelled';
     if(view.problem){
@@ -223,11 +258,7 @@ export default function PassageNote({
         control.saveNow();
       },
       changeColor:(nextColor,createIfUnmarked)=>{if(!comparing&&!problem)control.changeColor(nextColor,createIfUnmarked);},
-      requestDelete:()=>{
-        if(view.comparing)return;
-        if(view.saving){setPendingDelete(true);return;}
-        if(view.saved.mark){control.pause(true);setDeleting(true);}
-      },
+      requestDelete:()=>beginDelete('passage'),
       focus:()=>{setClosingReason(null);setPendingDelete(false);setJustSaved(false);field.current?.focus({preventScroll:true});},
       finish:(target='done')=>{if(leave(target)==='closed')onClose(target);},
       abandon:(reason='close')=>leave(reason),
@@ -247,12 +278,24 @@ export default function PassageNote({
     deleteOnlyRef.current=false;
     if(deleteError){onEnsureVisible();void control.compare();}
     control.pause(false);
-    setDeleting(false);
+    setDeleteMode(null);
     setDeleteError(false);
   };
 
-  if(deleting&&mark){
+  if(deleteMode&&mark){
+    const noteOnly=deleteMode==='note';
+    const hasNote=!!mark.note.trim();
+    const draft=text.trim()&&text!==saved.text?text:null;
+    const consequence=noteOnly?'这条笔记将被删除，划线会保留。':
+      hasNote?'这条笔记及对应划线将一起删除。':'这段文字上的划线将被删除。';
     const remove=async()=>{
+      if(noteOnly){
+        control.composition(false);
+        control.pause(false);
+        control.clearPassage();
+        setDeleteMode(null);
+        return;
+      }
       setRemoving(true);
       try{
         const result=await ownerRequest<{deleted:boolean}>(base+'/'+mark.id,'DELETE',{expectedVersion:mark.version},
@@ -265,15 +308,21 @@ export default function PassageNote({
         if(editor.current&&!session.signal.aborted){setDeleteError(true);setRemoving(false);}
       }
     };
-    return <PassageDialog key="delete" title={deleteLabel(mark)} returnTo={body} onClose={cancelDelete}>
-      <div className="passage-panel">
-        <blockquote>{mark.quote}</blockquote>
-        <p>{mark.note.trim()?'这段划线和附在上面的笔记将一起删除。':'删除这段文字上的划线？'}{dirty&&'未保存的修改也会丢失。'}</p>
-        {deleteError&&<p role="alert">删除结果未确认，请重新载入核对。</p>}
+    return <PassageDialog key="delete" title={noteOnly?'仅删除笔记':deleteLabel(mark)} returnTo={body} onClose={cancelDelete}>
+      <div className="passage-delete-panel">
+        <div className="passage-delete-content">
+          {hasNote&&<DeletePreview label="笔记内容" content={mark.note} kind="note"/>}
+          {draft&&<DeletePreview label="未保存的笔记" content={draft} kind="note"/>}
+          {!noteOnly&&<DeletePreview label="划线摘录" content={mark.quote} kind="quote"/>}
+        </div>
+        <div className="passage-delete-impact">
+          <p>{consequence}删除后无法撤销。{draft&&'未保存的笔记内容也会丢失。'}{!noteOnly&&colorDirty&&'未保存的划线样式修改也会丢失。'}</p>
+          {deleteError&&<p role="alert">删除结果未确认，请重新载入核对。</p>}
+        </div>
         <div className="passage-actions">
           <button type="button" data-initial-focus disabled={removing} onClick={cancelDelete}>取消</button>
           {deleteError?<button type="button" className="primary" onClick={cancelDelete}>重新载入</button>
-            :<button type="button" className="primary" disabled={removing} onClick={()=>void remove()}>确认删除</button>}
+            :<button type="button" className="danger" disabled={removing} onClick={()=>void remove()}>{removing?'删除中…':'确认删除'}</button>}
         </div>
       </div>
     </PassageDialog>;
@@ -299,17 +348,13 @@ export default function PassageNote({
         <button type="button" role="menuitem" onClick={()=>{setMenuOpen(false);onQuoteToArticle({...initialSelection.current.target},initialSelection.current.target.bodyKey);}}>引用到整篇笔记</button>
         {mark&&!problem&&<>
           <div className="passage-menu-sep" role="separator"/>
-          {saved.text.trim()&&<button type="button" role="menuitem" disabled={saving||comparing} onClick={()=>{
+          {saved.text.trim()&&<button type="button" role="menuitem" className="passage-menu-danger" disabled={saving||comparing} onClick={()=>{
             setMenuOpen(false);
-            if(dirty&&text.trim()&&text!==saved.text&&!window.confirm('当前还有未保存的笔记修改，确定清除已保存的选区笔记（仅保留划线）？'))return;
-            control.edit('');
-            control.clearPassage();
+            beginDelete('note');
           }}>仅删除笔记（保留划线）</button>}
           <button type="button" role="menuitem" className="passage-menu-danger" disabled={saving||comparing} onClick={()=>{
             setMenuOpen(false);
-            if(saving){setPendingDelete(true);return;}
-            control.pause(true);
-            setDeleting(true);
+            beginDelete('passage');
           }}>{deleteLabel(mark)}</button>
         </>}
       </div>}
@@ -337,7 +382,7 @@ export default function PassageNote({
     </div>
     {clearing&&!problem&&<div className="passage-inline-hint">
       <span>内容已清空：关闭将保留原笔记。</span>
-      <button type="button" className="passage-inline-link" disabled={saving||comparing} onClick={control.clearPassage}>仅删除笔记（保留划线）</button>
+      <button type="button" className="passage-inline-link" disabled={saving||comparing} onClick={()=>beginDelete('note')}>仅删除笔记（保留划线）</button>
     </div>}
     {dirty&&view.localFailed&&text.trim()&&<p role="alert" className="passage-alert">无法在本机暂存草稿，请等笔记保存成功后再离开。</p>}
     {recovery&&<div className="passage-compare">

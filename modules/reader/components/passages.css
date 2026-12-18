@@ -251,6 +251,37 @@
   margin: 0; padding: 2px 0 2px 15px; border-inline-start: 3px solid var(--line-strong);
   font-family: Georgia, "Songti SC", serif; font-size: 17px; line-height: 1.7;
 }
+.passage-dialog[open]:has(.passage-delete-panel) { display: flex; flex-direction: column; overflow: hidden; }
+.passage-dialog:has(.passage-delete-panel) header { flex-shrink: 0; }
+.passage-delete-panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; font-size: 14px; }
+.passage-delete-content {
+  display: grid; gap: 12px; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  padding: 12px 22px;
+}
+.passage-delete-preview { min-width: 0; }
+.passage-delete-preview-header {
+  position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; background: var(--surface); min-height: 24px;
+}
+.passage-delete-preview h3 { color: var(--ink-3); font-size: 12px; font-weight: 500; }
+.passage-delete-preview :is(p,blockquote) {
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  margin: 0; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.passage-delete-preview blockquote {
+  -webkit-line-clamp: 2; padding-inline-start: 10px; border-inline-start: 3px solid var(--line-strong);
+  font-size: 13px; color: var(--ink-2);
+}
+.passage-delete-preview[data-expanded="true"] :is(p,blockquote) { display: block; overflow: visible; }
+.passage-delete-preview button { display: block; min-height: 24px; }
+.passage-delete-impact {
+  flex-shrink: 0; display: grid; gap: 8px; padding: 12px 22px 0; border-top: 1px solid var(--line);
+  color: var(--ink-2); line-height: 1.6;
+}
+.passage-delete-impact [role="alert"] { color: var(--hot); }
+.passage-delete-panel .passage-actions {
+  flex-shrink: 0; justify-content: flex-end; padding: 12px 22px;
+}
 .passage-credit, .passage-hint, .passage-counter { color: var(--ink-3); font-size: 12px; overflow-wrap: anywhere; }
 .passage-counter { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .passage-field { display: grid; gap: 6px; font-weight: 500; }
@@ -260,6 +291,8 @@
 .passage-actions :is(button,a):hover { background: var(--bg-sunk); }
 .passage-actions .primary { background: var(--accent); color: var(--accent-contrast); border-color: var(--accent); }
 .passage-actions .primary:hover { background: var(--accent-ink); }
+.passage-actions .danger { background: var(--hot); color: var(--accent-contrast); border-color: var(--hot); }
+.passage-actions .danger:hover:not(:disabled) { filter: brightness(.94); background: var(--hot); }
 .passage-channels { display: flex; gap: 20px; font-size: 13px; }
 .passage-channels a, .passage-reload, .passage-hint button { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .passage-panel [role="alert"] { color: var(--hot); }

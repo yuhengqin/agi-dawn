@@ -227,6 +227,8 @@ test('a selected passage can be annotated privately and shared with a reader at 
     await note.getByRole('button',{name:'更多操作',exact:true}).click();
     await page.getByRole('menuitem',{name:'删除划线和笔记',exact:true}).click();
     const confirm=page.getByRole('dialog',{name:'删除划线和笔记'});
+    await expect(confirm.getByText('只有站主可见的想法',{exact:true})).toBeVisible();
+    await expect(confirm.getByRole('button',{name:'展开笔记',exact:true})).toHaveCount(0);
     await confirm.getByRole('button',{name:'取消'}).click();
     await expect(note.getByLabel('笔记内容')).toHaveValue('只有站主可见的想法');
     const original=marks.get('one')!;marks.set('one',{...original,color:'pink',note:'另一窗口修改',version:original.version+1});
@@ -276,6 +278,7 @@ test('a selected passage can be annotated privately and shared with a reader at 
     await select();await menu.getByRole('button',{name:'笔记',exact:true}).click();
     await note.getByRole('button',{name:'更多操作',exact:true}).click();
     await page.getByRole('menuitem',{name:'仅删除笔记（保留划线）'}).click();
+    await page.getByRole('dialog',{name:'仅删除笔记',exact:true}).getByRole('button',{name:'确认删除'}).click();
     await expect(page.getByRole('status').filter({hasText:'已清除笔记'})).toBeVisible();
     await note.getByRole('button',{name:'关闭',exact:true}).click();
     assert.equal(marks.size,1);assert.equal(marks.get('one')?.note,'');
@@ -315,7 +318,7 @@ async function passageNoteFixture(){
   const id="passage-autosave",base="/api/admin/reader/articles/"+id;
   const session={active:true,csrf:"fixture-selection-secret"};
   const request={wait:Promise.resolve(),read:Promise.resolve(),fail:false,wrongQuote:false,html:"<p>同一段引文。</p><p>同一段引文。</p>"};
-  const writes:{method:string;path:string;note:string;expectedVersion?:number}[]=[];
+  const writes:{method:string;path:string;note?:string;expectedVersion?:number}[]=[];
   const marks:PassageAnnotation[]=[];
   const web=await startWebServer(fakeApi(async(url,res,req)=>{
     const path=url.pathname;
@@ -341,6 +344,10 @@ async function passageNoteFixture(){
     }
     const previous=marks.find(m=>path===base+"/annotations/"+m.id);
     if(!previous||previous.version!==expectedVersion){res.statusCode=409;return {};}
+    if(req.method==="DELETE"){
+      marks.splice(marks.indexOf(previous),1);
+      return {deleted:true};
+    }
     assert.equal(req.method,"PATCH");
     previous.note=note;previous.color=data.color;previous.version++;
     return previous;
@@ -366,6 +373,83 @@ async function passageNoteFixture(){
   };
   return {open,writes,session,request,marks,async stop(){await browser.close();await web.stop();}};
 }
+
+test("passage deletion identifies the affected content, expands long previews and preserves drafts until confirmed",async()=>{
+  const fixture=await passageNoteFixture();
+  const {request,marks,writes}=fixture;
+  const quote="用于核对长划线摘录的选区文字。".repeat(18);
+  const savedNote="需要核对的已保存笔记内容，包含用户自己的思考。\n".repeat(35);
+  request.html=`<p>${quote}</p>`;
+  try{
+    const {page,dialog,button,field,select}=await fixture.open();
+    await page.clock.install();await select();
+    await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+2000)));
+    await field.fill(savedNote);await button("立即保存").click();
+    await expect(dialog.locator(".note-window-status")).toHaveText("已同步");
+    const menu=async(name:string)=>{
+      await button("更多操作").click();
+      await page.getByRole("menuitem",{name,exact:true}).click();
+    };
+    const remove=page.getByRole("dialog",{name:"删除划线和笔记",exact:true});
+    await menu("删除划线和笔记");
+    await expect(remove.getByRole("button",{name:"取消"})).toBeFocused();
+    assert.deepEqual(await remove.getByRole("heading",{level:3}).allTextContents(),["笔记内容","划线摘录"]);
+    const noteText=remove.getByText(savedNote.trim(),{exact:true});
+    const quoteText=remove.locator("blockquote");
+    await expect(quoteText).toHaveText(quote);
+    const noteHeight=(await noteText.boundingBox())!.height;
+    const quoteHeight=(await quoteText.boundingBox())!.height;
+    await remove.getByRole("button",{name:"展开笔记",exact:true}).click();
+    await expect(remove.getByRole("button",{name:"收起笔记",exact:true})).toHaveAttribute("aria-expanded","true");
+    assert.ok((await noteText.boundingBox())!.height>noteHeight);
+    await remove.getByRole("button",{name:"收起笔记",exact:true}).click();
+    await remove.getByRole("button",{name:"展开引文",exact:true}).click();
+    assert.ok((await quoteText.boundingBox())!.height>quoteHeight);
+    await page.setViewportSize({width:1024,height:519});
+    await remove.getByRole("button",{name:"展开笔记",exact:true}).click();
+    await expect(remove.getByText(/删除后无法撤销/)).toBeInViewport({ratio:1});
+    await expect(remove.getByRole("button",{name:"确认删除"})).toBeInViewport({ratio:1});
+    await page.keyboard.press("Escape");
+    await expect(field).toBeFocused();
+    assert.equal(writes.length,1);
+    await page.getByRole("button",{name:"主题切换",exact:true}).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
+
+    const only=page.getByRole("dialog",{name:"仅删除笔记",exact:true});
+    await field.fill("未保存的修改需要保留");
+    await menu("仅删除笔记（保留划线）");
+    await expect(only.getByText("未保存的修改需要保留",{exact:true})).toBeVisible();
+    await expect(only.locator("blockquote")).toHaveCount(0);
+    await page.clock.runFor(16000);
+    assert.equal(writes.length,1);
+    await only.getByRole("button",{name:"取消"}).click();
+    await expect(field).toHaveValue("未保存的修改需要保留");
+    await menu("仅删除笔记（保留划线）");
+    request.fail=true;
+    await only.getByRole("button",{name:"确认删除"}).click();
+    await expect(dialog.getByRole("alert")).toContainText("保存结果未确认");
+    await expect(field).toHaveValue("未保存的修改需要保留");
+    assert.equal(marks[0].note,savedNote);
+
+    request.fail=false;
+    await button("重新载入").click();
+    page.once("dialog",d=>d.accept());
+    await button("采用已保存的笔记").click();
+    await field.fill("");
+    await button("仅删除笔记（保留划线）").click();
+    await expect(only.getByText(savedNote.trim(),{exact:true})).toBeVisible();
+    await only.getByRole("button",{name:"确认删除"}).click();
+    await expect.poll(()=>marks[0]?.note).toBe("");
+    assert.equal(marks.length,1);
+    await expect(dialog.locator(".note-window-status")).toHaveText("已同步");
+    await menu("删除划线");
+    const highlight=page.getByRole("dialog",{name:"删除划线",exact:true});
+    await expect(highlight.locator("blockquote")).toHaveText(quote);
+    await expect(highlight.getByRole("heading",{name:"笔记内容"})).toHaveCount(0);
+    await highlight.getByRole("button",{name:"确认删除"}).click();
+    await expect.poll(()=>marks.length).toBe(0);
+  }finally{await fixture.stop();}
+});
 
 test("passage save feedback distinguishes leaving, manual saves and color-only changes",async()=>{
   const fixture=await passageNoteFixture();
@@ -2772,8 +2856,8 @@ test("passage editor preserves drafts on re-entry, serializes switches and color
     await page.locator(`[data-passage-edit="${m1Id}"]`).click();
     await field.fill("未提交新想法");
     await win.getByRole("button", { name: "更多操作", exact: true }).click();
-    page.once("dialog", d => d.dismiss());
     await page.getByRole("menuitem", { name: "仅删除笔记（保留划线）", exact: true }).click();
+    await page.getByRole("dialog", { name: "仅删除笔记", exact: true }).getByRole("button", { name: "取消", exact: true }).click();
     await expect(field).toHaveValue("未提交新想法");
     await win.getByRole("button", { name: "立即保存", exact: true }).click();
     await expect.poll(() => marks.get(m1Id)?.note).toBe("未提交新想法");
