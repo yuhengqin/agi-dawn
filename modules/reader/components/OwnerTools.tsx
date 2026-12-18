@@ -218,7 +218,6 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
     if(target&&target!==document.body&&target.isConnected)target.focus({preventScroll:true});
   };
   const closeWindow=()=>{
-    editor.current?.close();
     if(passages&&passageActions.current){
       const status=passageActions.current.tryClose();
       if(status!=="closed"){
@@ -244,9 +243,6 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
       if(field&&view==="edit"){
         caret.current={start:field.selectionStart,end:field.selectionEnd,scroll:field.scrollTop};
       }
-      editor.current?.flush();
-    }else{
-      passageActions.current?.flush();
     }
     setActiveTab(nextTab);
     if(nextTab==="article"&&view==="edit")focusEditor.current=true;
@@ -320,6 +316,8 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
     onQuoteToArticle={quoteToArticle} onRegisterLocateHash={handleRegisterLocateHash}
     onRegisterActions={handleRegisterActions} onStateChange={handlePassageState}/></Suspense>;
   const control=editor.current;
+  const editingArticle=windowOpen&&(!unified||activeTab==="article")&&view==="edit";
+  useLayoutEffect(()=>{control?.setEditing(editingArticle);},[control,editingArticle]);
   if(loadFailed&&!checking)return <div role="alert" className="my-3 text-sm text-hot">私人阅读工具加载失败。
     <button type="button" className={button} onClick={()=>setRetry(value=>value+1)}>重试加载</button></div>;
   if(!state||!note||!control||checking)return <>{selectionTools}</>;
@@ -351,7 +349,7 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
     <StatusBar error>{error} {exportFailed&&<button type="button" disabled={busy} onClick={exportNote} className="underline">重试导出</button>}</StatusBar>:null;
   const hasSavedNote=saved.text.trim().length>0;
   const articleStatus=noteStatus(note);
-  const finish=()=>{if(view==="edit")editor.current?.flush();setView("read");};
+  const finish=()=>setView("read");
   const edit=()=>{setArticleJustSaved(false);focusEditor.current=true;setView("edit");};
   const statusMessage=problem==="failed"?unconfirmedNote:
     problem==="compare"?"暂时无法载入笔记。草稿已保留，请稍后再试。":
@@ -422,8 +420,6 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
           if((!unified||activeTab==="article")&&view==="edit"&&field){
             caret.current={start:field.selectionStart,end:field.selectionEnd,scroll:field.scrollTop};
           }
-          if(!unified||activeTab==="article")editor.current?.flush();
-          else passageActions.current?.flush();
         }else if(windowMode==="minimized"&&(!unified||activeTab==="article")&&view==="edit"){
           focusEditor.current=true;
           setFocusTick(t=>t+1);

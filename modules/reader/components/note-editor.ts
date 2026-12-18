@@ -3,6 +3,8 @@ import { dismissToast, toast } from "../../../apps/web/app/components/ui/Toast.t
 import type { AnnotationColor } from "../contracts.ts";
 import type { DraftSlot, NoteDraft } from "./note-drafts.ts";
 
+const savedToastKey = "note-saved";
+
 interface SavedNote { text: string; version: number; id?: string }
 export interface NoteView<T extends SavedNote> {
   saved: T;
@@ -53,12 +55,13 @@ export function createNoteEditor<T extends SavedNote>({
 }) {
   let saved = initial, text = initial.text, active = true, composing = false, due = false;
   let saving = false, queued = false, comparing = false, review = false;
+  let editing = false, autoSaved = false;
   let problem: NoteView<T>["problem"] = null, localFailed = !storage, paused = false;
   let idle: number | undefined, deadline: number | undefined;
   let recovered: NoteDraft | undefined;
   let textSeq = 0, extraSeq = 0, textEditedLocally = false, extraEditedLocally = false;
   const label = kind === "article" ? "笔记" : "选区笔记";
-  const key = kind + "-note";
+  const errorKey = kind + "-note";
   const drafts = storage?.drafts ?? [];
   const blank = () => kind === "passage" && !text.trim();
   const hasMetaDirty = () => !!extraDirty?.(saved);
@@ -131,6 +134,21 @@ export function createNoteEditor<T extends SavedNote>({
     if (saving) { queued = true; return; }
     persist(mode);
   }
+  // 离开编辑和最后一次写入确认可能以任意顺序发生。
+  function announceAutoSave() {
+    if (editing || !autoSaved || dirty() || comparing) return;
+    autoSaved = false;
+    toast("已为您自动保存", "ok", {key: savedToastKey});
+  }
+  function setEditing(value: boolean) {
+    if (!active || editing === value) return;
+    editing = value;
+    if (editing) autoSaved = false;
+    else {
+      flush();
+      announceAutoSave();
+    }
+  }
   function persist(mode: "auto" | "manual" | "clear") {
     const forceClear = mode === "clear";
     if (!forceClear && !needsWrite()) return;
@@ -140,19 +158,26 @@ export function createNoteEditor<T extends SavedNote>({
     update();
     void write(saved, payloadText).then(note => {
       if (!active) return;
+      // 单独更改划线颜色也会递增版本号，但没有保存笔记文字。
+      autoSaved = mode === "auto" && (autoSaved || note.text !== saved.text);
       saved = note;
       if (textSeq === tSeq) textEditedLocally = false;
       if (extraSeq === eSeq) extraEditedLocally = false;
       // A stale acknowledgement must not claim the text still being typed has been saved.
-      if (needsWrite()) return;
-      dismissToast(key);
-      if (forceClear) toast("笔记已清除，划线已保留", "ok", {key});
-      else if (mode === "manual") onManualSave();
+      if (needsWrite() || (blank() && saved.text)) return;
+      dismissToast(errorKey);
+      if (forceClear) toast("已清除笔记", "ok", {key: savedToastKey});
+      else if (mode === "manual") {
+        onManualSave();
+        toast("已保存", "ok", {key: savedToastKey});
+      }
     }).catch(error => {
       if (!active) return;
+      autoSaved = false;
       problem = error instanceof OwnerRequestError && error.status === 409 ? "conflict" : "failed";
       if (!(error instanceof OwnerRequestError && error.status === 401)) {
-        toast(label + (problem === "conflict" ? "保存冲突，请核对" : "保存结果未确认，草稿已保留"), "error", {key, duration: 6000});
+        dismissToast(savedToastKey);
+        toast(label + (problem === "conflict" ? "保存冲突，请核对" : "保存结果未确认，草稿已保留"), "error", {key: errorKey, duration: 6000});
       }
     }).finally(() => {
       if (!active) return;
@@ -162,6 +187,7 @@ export function createNoteEditor<T extends SavedNote>({
       if (problem || !dirty()) cancelTimers();
       backup();
       update();
+      announceAutoSave();
       if (!problem && (again || needsWrite())) {
         if (composing) due = true;
         else flush();
@@ -171,6 +197,7 @@ export function createNoteEditor<T extends SavedNote>({
   async function compare() {
     if (!active || saving || comparing) return;
     cancelTimers();
+    autoSaved = false;
     comparing = true;
     update();
     try {
@@ -193,7 +220,7 @@ export function createNoteEditor<T extends SavedNote>({
       review = text !== saved.text || hasMetaDirty();
       problem = review ? "conflict" : null;
       if (!review) {
-        dismissToast(key);
+        dismissToast(errorKey);
         if (textSeq === tBefore) textEditedLocally = false;
         if (extraSeq === eBefore) extraEditedLocally = false;
       }
@@ -228,8 +255,7 @@ export function createNoteEditor<T extends SavedNote>({
   window.addEventListener("pagehide", pageHide);
   update();
   return {
-    edit, touchExtra, flush, compare, saveNow, overwrite,
-    close: () => flush(),
+    edit, touchExtra, flush, compare, saveNow, overwrite, setEditing,
     refresh() { update(); },
     pause(value: boolean) {
       paused = value;
@@ -268,7 +294,8 @@ export function createNoteEditor<T extends SavedNote>({
     },
     adopt() {
       if (saving || comparing) return;
-      dismissToast(key);
+      dismissToast(errorKey);
+      autoSaved = false;
       review = false;
       problem = null;
       resetExtra?.(saved);

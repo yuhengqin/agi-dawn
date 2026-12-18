@@ -29,7 +29,6 @@ export interface PassageWorkspaceState {
 }
 
 export interface PassageWorkspaceActions {
-  flush:()=>void;
   saveNow:()=>void;
   done:()=>void;
   backToList:()=>void;
@@ -355,7 +354,6 @@ export default function PassageTools({
 
   useLayoutEffect(()=>{
     onRegisterActions({
-      flush:()=>bridgeRef.current?.flush(),
       saveNow:()=>bridgeRef.current?.saveNow(),
       done:()=>bridgeRef.current?.finish('done'),
       backToList:()=>bridgeRef.current?.finish('back'),
@@ -550,7 +548,7 @@ export default function PassageTools({
       <PassageShare quote={modal.passage.quote} title={title} credit={credit} url={passageUrl(bodyKey,modal.passage)}/>
     </PassageDialog>}
     {editing&&session&&<PassageNote key={editing.key} base={base} session={session} selection={editing} body={body}
-      portalHost={portalHost} headerActionsHost={headerActionsHost} visible={workspaceOpen&&currentEditing}
+      portalHost={portalHost} headerActionsHost={headerActionsHost} visible={workspaceOpen}
       canLocate={editing.target.bodyKey===bodyKey} checking={checking} reload={read} onSaved={saved}
       onDirtyChange={onDirtyChange} onDeletingChange={setInDeleteDialog} onEnsureVisible={onOpenPassages}
       onCancelPendingSwitch={()=>{pendingSwitchRef.current=null;}}

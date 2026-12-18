@@ -16,7 +16,6 @@ export interface PassageEditorBridge {
   saving:boolean;
   comparing:boolean;
   color:AnnotationColor;
-  flush:()=>void;
   saveNow:()=>void;
   changeColor:(color:AnnotationColor,createIfUnmarked?:boolean)=>void;
   requestDelete:()=>void;
@@ -92,6 +91,10 @@ export default function PassageNote({
   },[justSaved]);
 
   useLayoutEffect(()=>{
+    if(!deleting)editor.current?.setEditing(visible);
+  },[base,session,visible,deleting]);
+
+  useLayoutEffect(()=>{
     onDeletingChange(deleting);
     return ()=>onDeletingChange(false);
   },[deleting,onDeletingChange]);
@@ -125,6 +128,7 @@ export default function PassageNote({
       onCancelPendingSwitch();
     }else if(!view.dirty||(!view.text.trim()&&!view.colorDirty)){
       const reason=closingReason;
+      editor.current?.setEditing(false);
       setClosingReason(null);
       onClose(reason);
     }
@@ -186,21 +190,18 @@ export default function PassageNote({
   },[menuOpen]);
 
   const control=editor.current;
-  const finish=(reason:'done'|'back'|'close')=>{
-    if(!control||!view)return;
-    if(view.comparing)return;
+  const leave=(reason:'done'|'back'|'close'|'switch')=>{
+    if(!control||!view||view.comparing)return 'cancelled';
     if(view.problem){
-      if(!window.confirm('笔记尚未保存，确定放弃当前修改并关闭？'))return;
+      if(!window.confirm('笔记尚未保存，确定放弃当前修改并关闭？'))return 'cancelled';
       control.adopt();
-      onClose(reason);
-      return;
-    }
-    if(view.saving||(view.dirty&&(view.text.trim()||view.colorDirty))){
+    }else if(view.saving||(view.dirty&&(view.text.trim()||view.colorDirty))){
       setClosingReason(reason);
-      if(reason==='close')control.close();else control.flush();
-      return;
+      control.flush();
+      return 'pending';
     }
-    onClose(reason);
+    control.setEditing(false);
+    return 'closed';
   };
 
   useLayoutEffect(()=>{
@@ -217,7 +218,6 @@ export default function PassageNote({
       saving,
       comparing,
       color,
-      flush:()=>{if(!problem)control.flush();},
       saveNow:()=>{
         if(!canManualSave)return;
         control.saveNow();
@@ -229,21 +229,8 @@ export default function PassageNote({
         if(view.saved.mark){control.pause(true);setDeleting(true);}
       },
       focus:()=>{setClosingReason(null);setPendingDelete(false);setJustSaved(false);field.current?.focus({preventScroll:true});},
-      finish:(target='done')=>finish(target==='back'?'back':target==='close'?'close':'done'),
-      abandon:(reason='close')=>{
-        if(view.comparing)return 'cancelled';
-        if(view.problem){
-          if(!window.confirm('笔记尚未保存，确定放弃当前修改并关闭？'))return 'cancelled';
-          control.adopt();
-          return 'closed';
-        }
-        if(view.saving||(view.dirty&&(view.text.trim()||colorDirty))){
-          setClosingReason(reason);
-          if(reason==='close')control.close();else control.flush();
-          return 'pending';
-        }
-        return 'closed';
-      },
+      finish:(target='done')=>{if(leave(target)==='closed')onClose(target);},
+      abandon:(reason='close')=>leave(reason),
     });
   },[control,view]);
 
