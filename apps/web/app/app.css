@@ -69,7 +69,6 @@
 .toast > svg { flex: none; }
 .toast[data-controls] { pointer-events: auto; padding: 6px 10px 6px 14px; }
 .toast :is(button,a) { flex: none; display: inline-grid; place-items: center; color: inherit; min-height: 32px; min-width: 28px; text-decoration: underline; text-underline-offset: 3px; }
-.toast button:disabled { opacity: .6; text-decoration: none; }
 .toast :is(button,a):focus-visible { outline: 2px solid white; outline-offset: 1px; }
 .toast-stack .toast[data-tone="warning"] { background: #855210; }
 .toast-stack .toast[data-tone="error"] { background: #993824; }

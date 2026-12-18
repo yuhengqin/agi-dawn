@@ -60,17 +60,17 @@ function Notification({item, invoke, close}: {item: Item; invoke: ()=>void; clos
   const root = useRef<HTMLDivElement>(null);
   const [hover,setHover] = useState(false), [focus,setFocus] = useState(false);
   const remaining = useRef(item.duration);
-  const controls = interactive(item);
+  const controls = !item.busy && interactive(item);
   // Plain messages let clicks through, so observe the pointer without making them a hit target.
   useLayoutEffect(() => {
-    if (controls) return;
+    if (controls || item.busy) return;
     const move = (event: PointerEvent) => {
       const rect = root.current?.getBoundingClientRect();
       setHover(!!rect && event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom);
     };
     window.addEventListener("pointermove",move);
     return () => window.removeEventListener("pointermove",move);
-  },[controls]);
+  },[controls,item.busy]);
   useLayoutEffect(() => {
     if (item.busy || hover || focus) return;
     const start = Date.now(), timer = window.setTimeout(close, remaining.current);
@@ -82,9 +82,11 @@ function Notification({item, invoke, close}: {item: Item; invoke: ()=>void; clos
     onPointerEnter={()=>setHover(true)} onPointerLeave={()=>setHover(false)}
     onFocus={()=>setFocus(true)} onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))setFocus(false);}}>
     <Icon size={18}/><span>{item.text}</span>
-    {item.action && <button type="button" onClick={invoke} aria-busy={item.busy} disabled={item.busy}>{item.action.label}</button>}
-    {item.link && <Link to={item.link.to} onClick={close}>{item.link.label}</Link>}
-    {controls && <button type="button" aria-label="关闭提示" disabled={item.busy} onClick={close}><IconClose size={16}/></button>}
+    {controls && <>
+      {item.action && <button type="button" onClick={invoke}>{item.action.label}</button>}
+      {item.link && <Link to={item.link.to} onClick={close}>{item.link.label}</Link>}
+      <button type="button" aria-label="关闭提示" onClick={close}><IconClose size={16}/></button>
+    </>}
   </div>;
 }
 

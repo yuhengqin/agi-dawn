@@ -200,14 +200,15 @@ test('private research keeps citations across tabs, resolves stale drafts and cl
     await button('已收录 1').click();await button('移出专题').click();
     await expect(button('已收录 0')).toBeVisible();
     await button('暂停跟踪').click();
+    const controls=page.getByRole('status',{name:'操作提示'}).locator('button, a');
     const removed=await toastIcon(page,'已移出专题').innerHTML();
     await button('撤销').click();
-    await expect(toastIcon(page,'正在恢复摘录…')).toBeVisible();await expect(button('撤销')).toBeDisabled();
+    await expect(toastIcon(page,'正在恢复摘录…')).toBeVisible();await expect(controls).toHaveCount(0);
     restorePin.resolve();await expect(button('核对专题')).toBeVisible();
     assert.notEqual(await toastIcon(page,'摘录恢复结果未确认').innerHTML(),removed);
     const beforeCheck=topicReads;
     await button('核对专题').click();
-    await expect(toastIcon(page,'正在核对专题…')).toBeVisible();await expect(button('核对专题')).toBeDisabled();
+    await expect(toastIcon(page,'正在核对专题…')).toBeVisible();await expect(controls).toHaveCount(0);
     checkTopic.resolve();await expect(button('恢复摘录')).toBeVisible();
     const review=await toastIcon(page,'已载入最新专题').innerHTML();
     assert.equal(topicReads,beforeCheck+1);assert.equal(pinWrites,3);await expect(memo).toHaveValue('草稿');
