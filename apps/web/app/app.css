@@ -72,6 +72,26 @@
 .toast :is(button,a):focus-visible { outline: 2px solid white; outline-offset: 1px; }
 .toast-stack .toast[data-tone="warning"] { background: #855210; }
 .toast-stack .toast[data-tone="error"] { background: #993824; }
+.toast[data-interactive="true"] {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+}
+.toast-action {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: var(--radius-mark);
+  background: rgb(255 255 255 / 16%);
+  color: white;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.toast-action:hover { background: rgb(255 255 255 / 26%); }
+.toast-action:focus-visible { outline: 2px solid white; outline-offset: 2px; }
 @media (prefers-reduced-motion: no-preference) {
   .toast { animation: toast-in 160ms ease-out; }
   @keyframes toast-in { from { opacity: 0; transform: translateY(-5px); } }

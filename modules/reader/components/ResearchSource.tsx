@@ -38,7 +38,7 @@ function Excerpt({articleId,hash}:{articleId:string;hash:string}){
         {context.before&&<p className="whitespace-pre-wrap text-sm text-ink-3">{context.before}</p>}
         <blockquote className="whitespace-pre-wrap leading-loose">{context.hit.text}</blockquote>
         {context.after&&<p className="whitespace-pre-wrap text-sm text-ink-3">{context.after}</p>}
-        {context.hit.field==='note'&&<a className="text-accent underline" href="#private-notes">查看整篇笔记</a>}
+        {context.hit.field==='note'&&<a className="text-accent underline" href="#private-notes">查看文章笔记</a>}
         {context.hit.field==='translation'&&<Link className="text-accent underline" to={'/items/'+articleId}>阅读当前译文</Link>}
       </>}
     </>}

@@ -22,7 +22,7 @@ const actions: Record<string,string> = {
   "processing.requeue":"重试失败文章","auth.login":"管理员登录","receipt.release":"放行回执","budget.update":"调整请求上限",
   "settings.contact_qr":"更新二维码","feedback.update":"处理反馈","feedback.erase":"删除反馈资料","feedback.ban":"封禁反馈来源",
   "feedback.unban":"解除封禁","category.add":"新增分类","category.rename":"重命名分类","topic.add":"新增主题","topic.update":"编辑主题",
-  "reader.state":"更新阅读状态","reader.note":"保存整篇笔记","reader.annotation.create":"新增划线","reader.annotation.update":"修改划线",
+  "reader.state":"更新阅读状态","reader.note":"保存文章笔记","reader.annotation.create":"新增划线","reader.annotation.update":"修改划线",
   "reader.annotation.delete":"删除划线","reader.view.add":"新增常用视图","reader.view.update":"编辑常用视图","reader.view.delete":"删除常用视图",
 };
 const objects:Record<string,string>={source:"信源",article:"私人文章",content:"内容",feedback:"反馈",failure:"失败分组",budget:"请求上限",receipt:"回执",category:"分类",topic:"主题","reader-view":"常用视图","feedback-source":"反馈来源"};

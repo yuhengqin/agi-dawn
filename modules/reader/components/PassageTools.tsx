@@ -44,6 +44,7 @@ const passageKey=(target:Passage&{bodyKey:string})=>`${target.bodyKey}:${target.
 type Props=ArticlePassages&{
   articleId:string;base:string;session?:NoteSession;checking:boolean;
   workspaceOpen:boolean;portalHost:HTMLElement|null;headerActionsHost:HTMLElement|null;
+  quotedHashes?:Set<string>;
   onDirtyChange:(dirty:boolean)=>void;onRecoveryChange:(pending:boolean)=>void;
   onOpenPassages:()=>void;onCloseWorkspace:()=>void;
   onQuoteToArticle:(passage:Passage,bodyKey:string)=>void;
@@ -55,7 +56,7 @@ const expired=(err:unknown)=>err instanceof OwnerRequestError&&err.status===401;
 
 export default function PassageTools({
   articleId,body,bodyKey,title,credit,base,session,checking,
-  workspaceOpen,portalHost,headerActionsHost,onDirtyChange,onRecoveryChange,
+  workspaceOpen,portalHost,headerActionsHost,quotedHashes,onDirtyChange,onRecoveryChange,
   onOpenPassages,onCloseWorkspace,onQuoteToArticle,onRegisterLocateHash,onRegisterActions,onStateChange,
 }:Props){
   const owner=!!session;
@@ -472,7 +473,7 @@ export default function PassageTools({
             setToolbarMenuOpen(false);
             clear();
             onQuoteToArticle(target,bodyKey);
-          }}>引用到整篇笔记</button>
+          }}>添加到文章笔记</button>
           <button type="button" role="menuitem" data-passage-share disabled={busy} onClick={()=>{
             setToolbarMenuOpen(false);
             setModal({kind:'share',passage:pick.passage});
@@ -506,7 +507,7 @@ export default function PassageTools({
       <p className="passage-peek-body">{peek.mark.note}</p>
       <footer className="passage-peek-actions">
         <button type="button" className="note-window-btn primary" onClick={()=>{const m=peek.mark;setPeek(null);openNote(m,m);}}>编辑笔记</button>
-        <button type="button" className="note-window-btn" onClick={()=>{const m=peek.mark;setPeek(null);onQuoteToArticle(m,m.bodyKey);}}>引用到整篇</button>
+        <button type="button" className="note-window-btn" onClick={()=>{const m=peek.mark;setPeek(null);onQuoteToArticle(m,m.bodyKey);}}>添加到文章笔记</button>
         <button type="button" className="note-window-btn passage-peek-danger" onClick={()=>{const m=peek.mark;setPeek(null);openNote(m,m,false,true);}}>删除</button>
       </footer>
     </div>,document.body)}
@@ -533,6 +534,7 @@ export default function PassageTools({
           :filteredMarks.length?<PassageList
             marks={filteredMarks}
             bodyKey={bodyKey}
+            quotedHashes={quotedHashes}
             onLocate={mark=>{
               if(locateMark(mark,false))setListIssue('');
               else setListIssue(mark.bodyKey===bodyKey?'这段文字目前无法定位，可展开正文中的代码块后重试。':'新版正文中未找到唯一可见的相同选段，已保留早前摘录。');
@@ -540,7 +542,7 @@ export default function PassageTools({
             onEdit={mark=>openNote(mark,mark,true)}
             onQuoteToArticle={mark=>onQuoteToArticle(mark,mark.bodyKey)}
             onDelete={mark=>openNote(mark,mark,true,true)}
-          />:<p className="note-window-hint">{visible.length?'当前筛选下没有内容。':'本文还没有划线。选中正文即可高亮、写笔记或引用到整篇笔记。'}</p>}
+          />:<p className="note-window-hint">{visible.length?'当前筛选下没有内容。':'本文还没有划线。选中正文即可高亮、写笔记或添加到文章笔记。'}</p>}
         {listIssue&&<p role="status" className="passage-hint">{listIssue}</p>}
       </div>
     </div>,portalHost)}

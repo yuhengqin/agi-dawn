@@ -10,11 +10,13 @@ import {createPortal} from 'react-dom';
 import {IconMore,IconPencil} from '../../../apps/web/app/components/icons.tsx';
 import type {PassageAnnotation} from '../contracts.ts';
 import {deleteLabel} from './passage-note.ts';
+import {passageHash} from './passage-text.ts';
 import {sortPassageMarks} from './PassageEntries.tsx';
 
 interface Props {
   marks: PassageAnnotation[];
   bodyKey: string;
+  quotedHashes?: Set<string>;
   onLocate: (mark: PassageAnnotation) => void;
   onEdit: (mark: PassageAnnotation) => void;
   onQuoteToArticle: (mark: PassageAnnotation) => void;
@@ -29,6 +31,7 @@ interface OpenMenuState {
 function PassageCard({
   mark,
   isStale,
+  isAdded,
   menuOpen,
   onLocate,
   onEdit,
@@ -37,6 +40,7 @@ function PassageCard({
 }: {
   mark: PassageAnnotation;
   isStale: boolean;
+  isAdded: boolean;
   menuOpen: boolean;
   onLocate: (mark: PassageAnnotation) => void;
   onEdit: (mark: PassageAnnotation) => void;
@@ -120,9 +124,10 @@ function PassageCard({
         )}
       </div>
       {hasNote && <p className="passage-entry-note">{mark.note}</p>}
-      {isStale && (
+      {(isStale || isAdded) && (
         <div className="passage-entry-card-meta">
-          <span className="passage-entry-badge">原文已更新</span>
+          {isStale && <span className="passage-entry-badge">原文已更新</span>}
+          {isAdded && <span className="passage-entry-badge is-added">已添加</span>}
         </div>
       )}
     </li>
@@ -132,6 +137,7 @@ function PassageCard({
 export default function PassageList({
   marks,
   bodyKey,
+  quotedHashes,
   onLocate,
   onEdit,
   onQuoteToArticle,
@@ -271,6 +277,7 @@ export default function PassageList({
             key={mark.id}
             mark={mark}
             isStale={mark.bodyKey !== bodyKey}
+            isAdded={!!quotedHashes?.has(passageHash(mark.bodyKey, mark))}
             menuOpen={openMenu?.mark.id === mark.id}
             onLocate={onLocate}
             onEdit={onEdit}
@@ -297,7 +304,7 @@ export default function PassageList({
               onQuoteToArticle(target);
             }}
           >
-            引用到整篇笔记
+            添加到文章笔记
           </button>
           <div className="passage-menu-sep" role="separator" />
           <button

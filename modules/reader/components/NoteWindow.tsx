@@ -134,6 +134,7 @@ export interface NoteWindowProps {
   onClose: () => void;
   onSave?: () => void;
   onDone?: () => void;
+  onToggleMode?: () => void;
   children: ReactNode;
 }
 
@@ -154,6 +155,7 @@ export default function NoteWindow({
   onClose,
   onSave,
   onDone,
+  onToggleMode,
   children,
 }: NoteWindowProps) {
   const titleId = useId();
@@ -274,6 +276,13 @@ export default function NoteWindow({
       if (onSave) {
         event.preventDefault();
         if (!event.nativeEvent.isComposing && !event.repeat) onSave();
+      }
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "e") {
+      if (onToggleMode) {
+        event.preventDefault();
+        if (!event.nativeEvent.isComposing && !event.repeat) onToggleMode();
       }
       return;
     }

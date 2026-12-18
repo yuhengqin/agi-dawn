@@ -172,6 +172,22 @@
   overflow-y: auto; overscroll-behavior: contain;
   display: flex; flex-direction: column; gap: 10px;
 }
+.note-window-scroll:focus { outline: none; }
+.note-window-split {
+  flex: 1 1 auto; min-height: 0;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px;
+}
+.note-window-split-editor {
+  min-height: 0; display: flex; flex-direction: column; gap: 8px;
+}
+.note-window-split-preview {
+  padding: 12px 14px;
+  border: 1px solid var(--line); border-radius: var(--radius-control);
+  background: var(--bg-sunk);
+}
+@container (max-width: 720px) {
+  .note-window-split { grid-template-columns: minmax(0, 1fr); }
+}
 .note-window-subbar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
   flex-shrink: 0; min-height: 32px;
@@ -260,6 +276,51 @@
 .note-window-btn.primary:hover:not(:disabled) { background: var(--accent-ink); }
 .reader-note .note-passage-link {
   color: var(--accent); text-decoration: underline; text-underline-offset: 3px;
+}
+.reader-note blockquote.note-passage-quote {
+  position: relative;
+  padding: 6px 12px 6px 14px;
+  border-radius: 0;
+  border-top-right-radius: var(--radius-control);
+  border-bottom-right-radius: var(--radius-control);
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.reader-note blockquote.note-passage-quote:hover,
+.reader-note blockquote.note-passage-quote:focus-visible {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  border-left-color: var(--accent);
+}
+.reader-note blockquote.note-passage-quote::after {
+  content: "定位到原文";
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-mark);
+  background: var(--surface);
+  color: var(--accent);
+  font-size: 11px;
+  font-style: normal;
+  line-height: 1.4;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+.reader-note blockquote.note-passage-quote:hover::after,
+.reader-note blockquote.note-passage-quote:focus-visible::after {
+  opacity: 1;
+}
+.reader-note blockquote.note-passage-quote[data-just-added="true"] {
+  background: var(--accent-soft);
+  border-left-color: var(--accent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .reader-note blockquote.note-passage-quote,
+  .reader-note blockquote.note-passage-quote::after {
+    transition: none;
+  }
 }
 
 .note-resize { position: absolute; z-index: 2; touch-action: none; }

@@ -14,7 +14,7 @@ import LibraryPassages from './LibraryPassages.tsx';
 
 const control="mt-1 block min-h-9 w-full min-w-0 rounded-control border border-line bg-surface px-3 text-base focus-visible:outline-2 focus-visible:outline-accent";
 const button="min-h-9 rounded-control border border-line-strong px-3 text-sm disabled:opacity-50";
-const matchLabels={title:"标题",summary:"摘要",body:"正文",note:"整篇笔记",excerpt:"划线摘录",annotation:"选区笔记"};
+const matchLabels={title:"标题",summary:"摘要",body:"正文",note:"文章笔记",excerpt:"划线摘录",annotation:"选区笔记"};
 const statusLabels={'to-read':"待读",reading:"在读",read:"已读"};
 
 export default function LibraryOrganizer({items,filters,navigating,returnSearch,hasCursor,reviewNotes}:{
@@ -148,7 +148,7 @@ export default function LibraryOrganizer({items,filters,navigating,returnSearch,
         <Dialog.Trigger asChild><button ref={trigger} type="button" disabled={!chosen.length||exporting} className={button}>批量整理</button></Dialog.Trigger>
         <NoteBatchExport ids={chosen.map(item=>item.id)} result={items} blocked={busy} onBusy={setExporting}/>
         <span className="text-xs text-ink-3">翻页、筛选或重载会清除选择</span>
-        </>:<span className="text-xs text-ink-3">选择文章后可批量整理、导出整篇笔记</span>}
+        </>:<span className="text-xs text-ink-3">选择文章后可批量整理、导出文章笔记</span>}
       </div>
     </fieldset>}
     <Dialog.Portal>

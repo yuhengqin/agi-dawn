@@ -31,7 +31,7 @@ export interface PassageAnnotation extends Passage {
 }
 export interface ArticleAnnotations {items:PassageAnnotation[];currentBodyKey?:string|null}
 
-export const researchFields={archive:'文章原文',translation:'中文译文',article:'标题与摘要',note:'整篇笔记',mark:'划线与选区笔记'} as const;
+export const researchFields={archive:'文章原文',translation:'中文译文',article:'标题与摘要',note:'文章笔记',mark:'划线与选区笔记'} as const;
 export type ResearchField=keyof typeof researchFields;
 export type ResearchScope='all'|'notes'|'articles';
 export interface ResearchRef {key:string;fingerprint:string;part:number}
@@ -88,7 +88,7 @@ export interface LibraryFilters {
   categories:Array<{id:string;name:string}>;
   topics:Array<{slug:string;name:string;definition:string}>;
 }
-export const noteFilterLabels={recorded:"有划线或笔记",true:"有整篇笔记",false:"无整篇笔记"} as const;
+export const noteFilterLabels={recorded:"有划线或笔记",true:"有文章笔记",false:"无文章笔记"} as const;
 export interface ReaderViewQuery {q?:string;sourceId?:string;category?:string;topic?:string;starred?:"true"|"false";status?:ReaderState["status"];hasNote?:keyof typeof noteFilterLabels;sort?:"collected"|"note-updated";dateField?:"collected"|"note-updated";dateFrom?:string;dateTo?:string}
 export const readerViewQueryKeys=["q","sourceId","category","topic","starred","status","hasNote","sort","dateField","dateFrom","dateTo"] as const;
 /** Persist applied filters without a page cursor or redundant defaults. */

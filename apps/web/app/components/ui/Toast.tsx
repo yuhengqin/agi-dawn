@@ -11,17 +11,22 @@ export interface ToastResult {
   tone?: Tone;
   link?: { label: string; to: string };
 }
+type ToastAsyncAction = {
+  label: string;
+  pending: string;
+  run: (signal: AbortSignal) => ToastResult | Promise<ToastResult>;
+  failure: string;
+};
+type ToastInstantAction = {
+  label: string;
+  onClick: () => void;
+};
 interface Options {
   key?: string;
   duration?: number;
   icon?: typeof IconCheck;
   public?: boolean;
-  action?: {
-    label: string;
-    pending: string;
-    run: (signal: AbortSignal) => ToastResult | Promise<ToastResult>;
-    failure: string;
-  };
+  action?: ToastAsyncAction | ToastInstantAction;
   link?: ToastResult["link"];
 }
 interface Item extends Options {
@@ -113,6 +118,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const close = (id:number) => setList(items=>items.filter(item=>item.id!==id));
   async function invoke(item: Item) {
     if (!item.action || running.current.has(item.id)) return;
+    if ("onClick" in item.action) {
+      close(item.id);
+      item.action.onClick();
+      return;
+    }
     const request = new AbortController();
     running.current.set(item.id, request);
     const replace = (next:Item) => setList(items=>items.map(old=>old.id===item.id?next:old));
