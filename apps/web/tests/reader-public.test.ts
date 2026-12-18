@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { searchSnippet } from "@agidawn/contracts/search";
 import { chromium, webkit, expect } from "./browser.ts";
-import { fakeApi, feedItem, itemDetail, readerPage, startWebServer, visit, type WebServer } from "./web-server.ts";
+import { fakeApi, feedItem, itemDetail, readerPage, startWebServer, toastIcon, visit, type WebServer } from "./web-server.ts";
 import type { Page } from "@playwright/test";
 
 test('parallel reading keeps original text separate from passage offsets and finds original search hits',async()=>{
@@ -964,9 +964,11 @@ for(const engine of [chromium,webkit])test(`figure notices show hover details an
     await page.clock.install();
     await trigger.click();await menu.getByRole('menuitem',{name:'永久禁用',exact:true}).click();
     const undo=page.getByRole('button',{name:'撤销',exact:true});
+    const hidden=await toastIcon(page,'已隐藏图表提示').innerHTML();
     await undo.hover();await page.clock.fastForward(9000);await expect(undo).toBeVisible();
     await undo.focus();await page.mouse.move(0,0);await page.clock.fastForward(9000);await expect(undo).toBeFocused();
     await undo.press('Enter');await expect(notice).toBeVisible();
+    assert.notEqual(await toastIcon(page,'已恢复图表提示').innerHTML(),hidden);await expect(undo).toHaveCount(0);
     await page.setViewportSize({width:320,height:700});await notice.click();await expect(details).toContainText(issues[1]!.message);await trigger.click();await expect(menu.getByRole('menuitem',{name:'永久禁用',exact:true})).toBeVisible();assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await menu.getByRole('menuitem',{name:'永久禁用',exact:true}).click();await expect(notice).toHaveCount(0);await expect(other.getByText('部分图表可能显示不完整',{exact:true})).toHaveCount(0);
     await page.reload();await expect(notice).toHaveCount(0);await visit(page,web.origin+'/items/figure-mixed');await expect(notice).toHaveCount(0);await expect(page.getByText('部分公式保留为源文本，请对照原文。',{exact:true})).toBeVisible();

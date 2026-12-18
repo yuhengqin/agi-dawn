@@ -1,4 +1,5 @@
 import {toast} from "../../../apps/web/app/components/ui/Toast.tsx";
+import {IconTrash} from "../../../apps/web/app/components/icons.tsx";
 import {useEffect,useState} from "react";
 import {useNavigate,useRevalidator} from "react-router";
 import {ReasonDialog} from "../../../apps/web/app/features/admin/ui.tsx";
@@ -26,8 +27,8 @@ export default function DeleteArticle({articleId,articleListUrl,unsaved,busy}:{a
     try {
       const {deletedAt}=await ownerRequest<{deletedAt:string}>(base,"DELETE",{version:preview.version});
       if(!deletedAt||!Number.isFinite(Date.parse(deletedAt)))throw new Error("删除时间未确认");
-      toast("文章已移入回收站，7 天内可恢复","ok",{key:"trash-"+articleId,action:{
-        label:"撤销",failure:"暂时无法确认恢复结果，请查看回收站或重试。",run:async signal=>{
+      toast("文章已移入回收站，7 天内可恢复","ok",{key:"trash-"+articleId,icon:IconTrash,action:{
+        label:"撤销",pending:"正在恢复文章…",failure:"暂时无法确认恢复结果，请查看回收站或重试。",run:async signal=>{
           try{
             const result=await ownerRequest<{id:string;visible:boolean}>(base+"/restore","POST",{deletedAt},{signal});
             if(result.id!==articleId||typeof result.visible!=="boolean")throw new Error("恢复结果未确认");

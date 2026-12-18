@@ -119,3 +119,8 @@ export async function visit(page: Page, url: string): Promise<void> {
   await page.goto(url);
   await page.waitForFunction(() => (globalThis as { __reactRouterDataRouter?: DataRouter }).__reactRouterDataRouter?.state.initialized);
 }
+
+/** Select the leading glyph of one message, excluding its close button and other stacked messages. */
+export function toastIcon(page: Page, text: string) {
+  return page.getByRole("status", { name: "操作提示" }).locator(":scope > div").filter({ hasText: text }).locator(":scope > svg");
+}

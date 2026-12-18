@@ -2,7 +2,7 @@ import { ADMIN_SESSION_ENDED } from "@agidawn/contracts/admin";
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router";
-import { IconCheck, IconClose, IconInfo, IconWarning } from "../icons";
+import { IconCheck, IconClose, IconInfo, IconSpinner, IconWarning } from "../icons";
 
 type Tone = "ok" | "error" | "info" | "warning";
 export interface ToastResult {
@@ -14,9 +14,11 @@ export interface ToastResult {
 interface Options {
   key?: string;
   duration?: number;
+  icon?: typeof IconCheck;
   public?: boolean;
   action?: {
     label: string;
+    pending: string;
     run: (signal: AbortSignal) => ToastResult | Promise<ToastResult>;
     failure: string;
   };
@@ -74,12 +76,13 @@ function Notification({item, invoke, close}: {item: Item; invoke: ()=>void; clos
     const start = Date.now(), timer = window.setTimeout(close, remaining.current);
     return () => { window.clearTimeout(timer); remaining.current -= Date.now() - start; };
   },[item.busy,hover,focus,close]);
-  const Icon = item.tone === "ok" ? IconCheck : item.tone === "info" ? IconInfo : item.tone === "warning" ? IconWarning : IconClose;
+  const icons = { ok: item.icon ?? IconCheck, info: IconInfo, warning: IconWarning, error: IconClose };
+  const Icon = item.busy ? IconSpinner : icons[item.tone];
   return <div ref={root} className="toast" data-tone={item.tone} data-controls={controls || undefined}
     onPointerEnter={()=>setHover(true)} onPointerLeave={()=>setHover(false)}
     onFocus={()=>setFocus(true)} onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))setFocus(false);}}>
     <Icon size={18}/><span>{item.text}</span>
-    {item.action && <button type="button" onClick={invoke} aria-busy={item.busy} disabled={item.busy}>{item.busy?"处理中…":item.action.label}</button>}
+    {item.action && <button type="button" onClick={invoke} aria-busy={item.busy} disabled={item.busy}>{item.action.label}</button>}
     {item.link && <Link to={item.link.to} onClick={close}>{item.link.label}</Link>}
     {controls && <button type="button" aria-label="关闭提示" disabled={item.busy} onClick={close}><IconClose size={16}/></button>}
   </div>;
@@ -111,7 +114,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     const request = new AbortController();
     running.current.set(item.id, request);
     const replace = (next:Item) => setList(items=>items.map(old=>old.id===item.id?next:old));
-    replace({...item,busy:true});
+    replace({...item,busy:true,tone:"info",text:item.action.pending});
     try {
       const result = await item.action.run(request.signal);
       if (!request.signal.aborted) replace({...result, id:++sequence, key:item.key, public:item.public,

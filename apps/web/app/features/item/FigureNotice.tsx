@@ -1,7 +1,7 @@
 import { toast } from "../../components/ui/Toast";
 import {lazy,Suspense,useEffect,useId,useRef,useState} from 'react';
 import type {BodyIssue} from '@agidawn/contracts/site';
-import {IconClose,IconInfo} from '../../components/icons';
+import {IconClose,IconEyeOff,IconInfo} from '../../components/icons';
 import {hideFigureNotices,restoreFigureNotices,useFigureNotices} from '../../lib/local-state';
 
 const FigureDismissMenu=lazy(()=>import('./FigureDismissMenu'));
@@ -33,8 +33,8 @@ export function FigureNotice({issues,onDismiss}:{issues:BodyIssue[];onDismiss:()
   const hide=(all:boolean)=>{
     const saved=all?hideFigureNotices():true;
     if(!all)setDismissed(true);
-    else if(saved)toast('已隐藏图表提示','ok',{key:'figures',public:true,action:{
-      label:'撤销',failure:'暂时无法恢复图表提示。',run:()=>restoreFigureNotices()
+    else if(saved)toast('已隐藏图表提示','ok',{key:'figures',public:true,icon:IconEyeOff,action:{
+      label:'撤销',pending:'正在恢复图表提示…',failure:'暂时无法恢复图表提示。',run:()=>restoreFigureNotices()
         ?{text:'已恢复图表提示'}:{text:'已在当前标签页恢复，浏览器未能记住设置。',tone:'warning'},
     }});
     setExpanded(false);setMessage(saved?'':'已在当前标签页隐藏，浏览器未能记住设置。');onDismiss();

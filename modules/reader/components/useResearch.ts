@@ -1,4 +1,5 @@
 import {dismissToast,toast,type ToastResult} from "../../../apps/web/app/components/ui/Toast.tsx";
+import {IconFolderMinus} from "../../../apps/web/app/components/icons.tsx";
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {useBlocker,useLocation,useNavigationType,useOutletContext} from 'react-router';
 import {ownerRequest,OwnerRequestError} from '../client.ts';
@@ -97,7 +98,8 @@ export function useResearch(home:ResearchHome,article:string|null){
   const restorePin=useRef<(id:string,pin:ResearchQuestion['pins'][number],index:number,check:boolean)=>Promise<ToastResult>>(null);
   function pinAction(id:string,pin:ResearchQuestion['pins'][number],index:number,step:'undo'|'check'|'restore'){
     const label={undo:'撤销',check:'核对专题',restore:'恢复摘录'}[step];
-    return {label,failure:'专题暂时无法更新，请稍后重试。',run:async()=>{
+    const pending=step==='check'?'正在核对专题…':'正在恢复摘录…';
+    return {label,pending,failure:'专题暂时无法更新，请稍后重试。',run:async()=>{
       const handle=restorePin.current;
       if(!handle)throw new Error("专题已关闭");
       return handle(id,pin,index,step==='check');
@@ -138,7 +140,7 @@ export function useResearch(home:ResearchHome,article:string|null){
           const index=active!.pins.findIndex(pin=>!saved.pins.some(next=>refKey(next)===refKey(pin)));
           if(index>=0){
             const pin=active!.pins[index]!;
-            toast('已移出专题','ok',{key:'research-undo',action:pinAction(saved.id,pin,index,'undo')});
+            toast('已移出专题','ok',{key:'research-undo',icon:IconFolderMinus,action:pinAction(saved.id,pin,index,'undo')});
           }else setNotice('已收录到专题，共 '+saved.pins.length+' 段材料。');
         }
         else if(undo)return true;
@@ -163,7 +165,7 @@ export function useResearch(home:ResearchHome,article:string|null){
       if(!uncertain&&active.pins.some(item=>refKey(item)===refKey(pin)))return {text:'摘录已在专题中'};
       if(check){
         if(uncertain&&!await change('reload',id))throw new Error("核对失败");
-        return {text:'已载入最新专题，请核对后恢复。',action:pinAction(id,pin,index,'restore')};
+        return {text:'已载入最新专题，请核对后恢复。',tone:'info',action:pinAction(id,pin,index,'restore')};
       }
       const pins=active.pins.slice();
       pins.splice(index,0,pin);

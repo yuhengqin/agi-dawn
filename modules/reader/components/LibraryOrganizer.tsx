@@ -1,4 +1,5 @@
 import {dismissToast,toast} from "../../../apps/web/app/components/ui/Toast.tsx";
+import {IconBookmarkMinus} from "../../../apps/web/app/components/icons.tsx";
 import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {Link,useLocation,useOutletContext,useRevalidator} from "react-router";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -90,8 +91,8 @@ export default function LibraryOrganizer({items,filters,navigating,returnSearch,
       const next=await ownerRequest<ReaderState>("/api/admin/reader/articles/"+item.id+"/state","PATCH",{expectedVersion:item.state.version,starred:!item.state.starred});
       if(next.articleId!==item.id||next.starred!==!item.state.starred||!Number.isSafeInteger(next.version))throw new Error("收藏结果未确认");
       if(!next.starred&&new URLSearchParams(returnSearch).get("starred")==="true"){
-        toast("已取消收藏，文章已移出当前筛选","ok",{key:"star-"+item.id,action:{
-          label:"撤销",failure:"未能确认收藏状态，请核对后重试。",run:async signal=>{
+        toast("已取消收藏，文章已移出当前筛选","ok",{key:"star-"+item.id,icon:IconBookmarkMinus,action:{
+          label:"撤销",pending:"正在恢复收藏…",failure:"未能确认收藏状态，请核对后重试。",run:async signal=>{
             try{
               const restored=await ownerRequest<ReaderState>("/api/admin/reader/articles/"+item.id+"/state","PATCH",
                 {expectedVersion:next.version,starred:true},{signal});

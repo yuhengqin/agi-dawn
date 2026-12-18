@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {chromium,webkit,expect} from "./browser.ts";
-import {fakeApi,feedItem,FIXTURE_AT,itemDetail,readerPage,startWebServer,visit,type WebServer} from "./web-server.ts";
+import {fakeApi,feedItem,FIXTURE_AT,itemDetail,readerPage,startWebServer,toastIcon,visit,type WebServer} from "./web-server.ts";
 import {ADMIN_SESSION_ENDED} from "@agidawn/contracts/admin";
 import {passageBodyKey} from "@agidawn/contracts/passage-key";
 import type {DataRouter} from "react-router";
@@ -52,7 +52,7 @@ test("only the owner can confirm article deletion, review a conflict and restore
     }
   }));
   try{
-    const page=await browser.newPage({viewport:{width:1280,height:800}});
+    const page=await browser.newPage({viewport:{width:1280,height:800},reducedMotion:"no-preference"});
     const url=web.origin+"/items/"+id;
     const trigger=page.getByRole("button",{name:"删除文章",exact:true});
     const session=page.waitForResponse(r=>r.url().endsWith("/api/auth/session"));
@@ -103,7 +103,7 @@ test("only the owner can confirm article deletion, review a conflict and restore
     await page.reload();
     await page.getByRole("button",{name:/恢复《课程/}).click();
     await expect(page.getByText("回收站为空。")).toBeVisible();
-    await expect(page.getByRole("status",{name:"操作提示"})).toContainText("文章已恢复");
+    const success=await toastIcon(page,"文章已恢复").innerHTML();
     await page.getByRole("link",{name:"查看文章",exact:true}).click();
     await expect(page).toHaveURL(url);await expect(trigger).toBeVisible();
     signedIn=false;await trigger.click();await expect(trigger).toHaveCount(0);
@@ -122,11 +122,24 @@ test("only the owner can confirm article deletion, review a conflict and restore
     await expect(page.getByRole("link",{name:"课程 25",exact:true})).toBeVisible();
     await expect(entry).toHaveCount(0);
     const toast=page.getByRole("status",{name:"操作提示"});
-    await toast.getByRole("button",{name:"撤销"}).press("Enter");
-    const pending=toast.getByRole("button",{name:"处理中…"});
-    await expect(pending).toBeDisabled();await pending.press("Enter");await expect.poll(()=>restores).toBe(2);
+    const removed=await toastIcon(page,"文章已移入回收站").innerHTML();
+    const undo=toast.getByRole("button",{name:"撤销"});
+    await undo.press("Enter");
+    const loading=toastIcon(page,"正在恢复文章…");
+    await expect(loading).toBeVisible();await expect(toast).not.toContainText("已移入回收站");
+    await expect(undo).toBeDisabled();await expect(undo).toHaveAttribute("aria-busy","true");
+    await expect(toast.getByRole("button",{name:"关闭提示"})).toBeDisabled();
+    await expect.poll(()=>loading.evaluate(el=>el.getAnimations().some(a=>a.playState==="running"))).toBe(true);
+    await page.emulateMedia({reducedMotion:"reduce"});
+    await expect.poll(()=>loading.evaluate(el=>el.getAnimations().length)).toBe(0);
+    await expect(loading).toBeVisible();
+    await undo.press("Enter");await expect.poll(()=>restores).toBe(2);
     restoreGate.resolve();
+    const failed=await toastIcon(page,"暂时无法确认恢复结果").innerHTML();
+    assert.notEqual(failed,removed);
     await toast.getByRole("button",{name:"重试"}).click();
+    const restored=await toastIcon(page,"文章已恢复").innerHTML();
+    assert.equal(restored,success);assert.notEqual(restored,removed);assert.notEqual(restored,failed);
     await expect(entry).toBeVisible();await expect(toast.getByRole("link",{name:"查看文章"})).toHaveAttribute("href","/items/"+id);
     await toast.getByRole("button",{name:"关闭提示"}).click();
     await expect(toast).toBeEmpty();assert.equal(restores,3);
@@ -588,6 +601,8 @@ test("a second passage editor cannot recover a stale draft or overwrite a newer 
 test("library restores consecutive pages, deep article focus, filter focus and quick favorite failures",async()=>{
   let fail=false,held=false,release=()=>{},starred=false,slowFilter=false,version=2;
   const filterStarted=Promise.withResolvers<void>(),finishFilter=Promise.withResolvers<void>();
+  const restoreStar=Promise.withResolvers<void>();
+  let restoring=false;
   const pending=new Promise<void>(resolve=>release=resolve);
   const web=await startWebServer(fakeApi(async(url,res,req)=>{
     if(url.pathname==="/api/admin/me")return {name:"Owner",csrf:"fixture"};
@@ -608,6 +623,7 @@ test("library restores consecutive pages, deep article focus, filter focus and q
       const patch=JSON.parse(raw);
       assert.deepEqual(patch,{starred:!starred,expectedVersion:version});
       if(held)await pending;
+      if(restoring)await restoreStar.promise;
       if(fail){res.statusCode=409;return {detail:"版本冲突"};}
       starred=patch.starred;version++;return item(27).state;
     }
@@ -647,7 +663,12 @@ test("library restores consecutive pages, deep article focus, filter focus and q
     fail=false;await star.press("Enter");
     await expect(page.getByRole("button",{name:"取消收藏 List item 28",exact:true})).toBeFocused();
     const undo=page.getByRole("button",{name:"撤销",exact:true});
-    await undo.click();await expect(star).toHaveAttribute("aria-pressed","true");
+    const removed=await toastIcon(page,"已取消收藏").innerHTML();
+    restoring=true;await undo.click();
+    await expect(toastIcon(page,"正在恢复收藏…")).toBeVisible();await expect(undo).toBeDisabled();
+    restoreStar.resolve();restoring=false;
+    await expect(star).toHaveAttribute("aria-pressed","true");
+    assert.notEqual(await toastIcon(page,"已恢复收藏").innerHTML(),removed);
     await star.press("Enter");await expect(star).toHaveCount(0);
     await visit(page,web.origin+"/admin/reader");
     held=true;await star.press("Enter");await article.focus();release();
@@ -659,7 +680,7 @@ test("library restores consecutive pages, deep article focus, filter focus and q
     await keyword.fill("新的检索草稿");finishFilter.resolve();
     await expect(link("移除来源：Reading")).toHaveCount(0);
     await expect(keyword).toHaveValue("新的检索草稿");await expect(keyword).toBeFocused();
-  }finally{finishFilter.resolve();release();await browser.close();await web.stop();}
+  }finally{restoreStar.resolve();finishFilter.resolve();release();await browser.close();await web.stop();}
 });
 
 test('an earlier annotation locates a unique quote without replacing it or guessing among duplicates',async()=>{

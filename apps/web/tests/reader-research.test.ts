@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
 import {chromium,expect} from './browser.ts';
-import {fakeApi,itemDetail,startWebServer,visit} from './web-server.ts';
+import {fakeApi,itemDetail,startWebServer,toastIcon,visit} from './web-server.ts';
 import type {ResearchHit,ResearchProgress,ResearchQuestion,ResearchRef} from '../../../modules/reader/contracts.ts';
 
 const root='/api/admin/reader',base=root+'/questions';
@@ -110,14 +110,14 @@ test('private research keeps citations across tabs, resolves stale drafts and cl
   let authenticated=true,stored:ResearchQuestion|null=null;
   const workspace=()=>({question:stored,pinned:stored!.pins.map(()=>hit),inbox:stored!.unread?[hit]:[]});
   let searches=0,answers=0,pinWrites=0,topicReads=0;
-  const firstAnswer=Promise.withResolvers<void>();
+  const firstAnswer=Promise.withResolvers<void>(),restorePin=Promise.withResolvers<void>(),checkTopic=Promise.withResolvers<void>();
   const web=await startWebServer(fakeApi(async(url,res,req)=>{
     if(!url.pathname.startsWith('/api/admin/'))return;
     if(!authenticated){res.statusCode=401;return {detail:'请重新登录'};}
     if(url.pathname==='/api/admin/me')return {name:'Owner',csrf:'test'};
     if(req.method==='GET'){
       if(url.pathname===root+'/research')return {questions:[],recent:[],local:false,answers:true};
-      if(url.pathname===base+'/topic'){topicReads++;return workspace();}
+      if(url.pathname===base+'/topic'){topicReads++;if(pinWrites===3)await checkTopic.promise;return workspace();}
       if(url.pathname===base+'/topic/notes.md'){
         res.setHeader('content-type','text/markdown');res.end(stored!.memo);return;
       }
@@ -149,7 +149,7 @@ test('private research keeps citations across tabs, resolves stale drafts and cl
         stored!.version++;stored!.memo='另一窗口的记录';res.statusCode=409;return {detail:'专题已在其他窗口更新'};
       }
       assert.equal(body.expectedVersion,stored!.version);
-      if(body.pins&&++pinWrites===3){stored!.version++;res.statusCode=409;return {detail:'专题已变化'};}
+      if(body.pins&&++pinWrites===3){await restorePin.promise;stored!.version++;res.statusCode=409;return {detail:'专题已变化'};}
       if(body.pins)stored!.pins=body.pins as ResearchRef[];
       if(body.memo)stored!.memo=body.memo;
       if(body.read)stored!.unread=0;
@@ -200,11 +200,20 @@ test('private research keeps citations across tabs, resolves stale drafts and cl
     await button('已收录 1').click();await button('移出专题').click();
     await expect(button('已收录 0')).toBeVisible();
     await button('暂停跟踪').click();
-    await button('撤销').click();await expect(button('核对专题')).toBeVisible();
+    const removed=await toastIcon(page,'已移出专题').innerHTML();
+    await button('撤销').click();
+    await expect(toastIcon(page,'正在恢复摘录…')).toBeVisible();await expect(button('撤销')).toBeDisabled();
+    restorePin.resolve();await expect(button('核对专题')).toBeVisible();
+    assert.notEqual(await toastIcon(page,'摘录恢复结果未确认').innerHTML(),removed);
     const beforeCheck=topicReads;
-    await button('核对专题').click();await expect(button('恢复摘录')).toBeVisible();
+    await button('核对专题').click();
+    await expect(toastIcon(page,'正在核对专题…')).toBeVisible();await expect(button('核对专题')).toBeDisabled();
+    checkTopic.resolve();await expect(button('恢复摘录')).toBeVisible();
+    const review=await toastIcon(page,'已载入最新专题').innerHTML();
     assert.equal(topicReads,beforeCheck+1);assert.equal(pinWrites,3);await expect(memo).toHaveValue('草稿');
     await button('恢复摘录').click();await expect(button('已收录 1')).toBeVisible();assert.equal(pinWrites,4);
+    const restored=await toastIcon(page,'摘录已恢复').innerHTML();
+    assert.notEqual(restored,removed);assert.notEqual(restored,review);
     await expect(button('恢复跟踪')).toBeVisible();await expect(memo).toHaveValue('草稿');
     await button('保存专题笔记').click();await expect(page.getByRole('alert')).toContainText('其他窗口');
     await expect(button('保存专题笔记')).toBeDisabled();
@@ -222,7 +231,7 @@ test('private research keeps citations across tabs, resolves stale drafts and cl
     authenticated=false;await button('刷新列表').click();
     await expect(page.getByRole('searchbox',{name:'研究问题'})).toHaveCount(0);
     await expect(page.getByText('核对后保存')).toHaveCount(0);
-  }finally{firstAnswer.resolve();await browser.close();await web.stop();}
+  }finally{checkTopic.resolve();restorePin.resolve();firstAnswer.resolve();await browser.close();await web.stop();}
 });
 
 test('only the owner can continue from an article title or selection into scoped private research',async()=>{

@@ -19,6 +19,9 @@ export const IconList = (p: P) => (<Svg {...p}><path d="M8 6h13M8 12h13M8 18h13"
 export const IconFlame = (p: P) => (<Svg {...p}><path d="M12 22c4 0 7-2.7 7-7 0-3.6-2.4-6.2-4-8-.5 2-1.6 3.4-3 4 .3-3-1-6-4-8 0 4-4 6.5-4 11 0 4.3 3 8 8 8z" /></Svg>);
 export const IconGrid = (p: P) => (<Svg {...p}><rect x="3.5" y="3.5" width="7" height="7" rx="1.5" /><rect x="13.5" y="3.5" width="7" height="7" rx="1.5" /><rect x="3.5" y="13.5" width="7" height="7" rx="1.5" /><rect x="13.5" y="13.5" width="7" height="7" rx="1.5" /></Svg>);
 export const IconBookmark = (p: P & { filled?: boolean }) => { const { filled, ...rest } = p; return (<Svg {...rest}><path d="M6 3.5h12v17l-6-4-6 4z" fill={filled ? "currentColor" : "none"} /></Svg>); };
+export const IconBookmarkMinus = (p: P) => (<Svg {...p}><path d="M6 3.5h12v17l-6-4-6 4zM9.5 10h5" /></Svg>);
+export const IconFolderMinus = (p: P) => (<Svg {...p}><path d="M3 6a2 2 0 0 1 2-2h5l2.5 3H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 13.5h6" /></Svg>);
+export const IconTrash = (p: P) => (<Svg {...p}><path d="M3.5 6h17M9 6V3h6v3M5.5 6l1 13a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2l1-13M10 10v7m4-7v7" /></Svg>);
 export const IconChart = (p: P) => (<Svg {...p}><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></Svg>);
 export const IconClock = (p: P) => (<Svg {...p}><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></Svg>);
 export const IconCalendar = (p: P) => (<Svg {...p}><rect x="3.5" y="5" width="17" height="16" rx="2" /><path d="M7.5 3v4M16.5 3v4M3.5 10h17M8 14h.01M12 14h.01M16 14h.01M8 17.5h.01M12 17.5h.01" /></Svg>);
@@ -70,9 +73,11 @@ export const IconClose = (p: P) => (<Svg {...p}><path d="M6 6l12 12M18 6L6 18" /
 export const IconArrowUp = (p: P) => (<Svg {...p}><path d="M12 19V5M6 11l6-6 6 6" /></Svg>);
 export const IconArrowUpToLine = (p: P) => (<Svg {...p}><path d="M5 4h14M12 20V8M7 13l5-5 5 5" /></Svg>);
 export const IconEye = (p: P) => (<Svg {...p}><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></Svg>);
+export const IconEyeOff = (p: P) => (<Svg {...p}><path d="M3 3l18 18M9 5.5a10 10 0 0 1 3-.5c6.5 0 10 7 10 7s-1 2-3 3.9M6 7.2A19 19 0 0 0 2 12s3.5 7 10 7c2.1 0 3.8-.7 5.3-1.7M10 10a3 3 0 0 0 4 4" /></Svg>);
 export const IconTrendUp = (p: P) => (<Svg {...p}><path d="M3 17l6-6 4 4 8-8" /><path d="M15 7h6v6" /></Svg>);
 export const IconTrendDown = (p: P) => (<Svg {...p}><path d="M3 7l6 6 4-4 8 8" /><path d="M15 17h6v-6" /></Svg>);
 export const IconMinus = (p: P) => (<Svg {...p}><path d="M5 12h14" /></Svg>);
+export const IconSpinner = (p: P) => (<Svg className="animate-spin" {...p}><path d="M20.5 12a8.5 8.5 0 1 1-8.5-8.5" /></Svg>);
 export const IconCheck = (p: P) => (<Svg {...p}><path d="M5 12.5l4.5 4.5L19 7.5" /></Svg>);
 export const IconSave = (p: P) => (<Svg {...p}><path d="M5 4h11l3 3v13H5z" /><path d="M8 4v5h7V4M8 20v-6h8v6" /></Svg>);
 export const IconCopy = (p: P) => (<Svg {...p}><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V5a1 1 0 00-1-1H5a1 1 0 00-1 1v10a1 1 0 001 1h3" /></Svg>);
