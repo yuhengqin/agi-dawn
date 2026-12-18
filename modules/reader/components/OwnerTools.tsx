@@ -3,7 +3,7 @@ import {lazy,Suspense,useCallback,useEffect,useId,useLayoutEffect,useRef,useStat
 import {createPortal} from "react-dom";
 import type {ArticlePassages,RecommendationStatus} from '@agidawn/web/modules';
 import {Link,useBlocker,useLocation} from "react-router";
-import {IconArrowLeft,IconCheck,IconDoc,IconDownload,IconSave} from "../../../apps/web/app/components/icons.tsx";
+import {IconArrowLeft,IconCheck,IconDoc,IconDownload,IconSave,IconSpinner} from "../../../apps/web/app/components/icons.tsx";
 import {toast} from "../../../apps/web/app/components/ui/Toast.tsx";
 import {onDownloadDeparture} from "./download-departure.ts";
 import {OwnerRequestError,hasOwnerSession,OWNER_SESSION_ENDED,ownerMe,ownerRequest,ownerDownload} from "../client.ts";
@@ -29,6 +29,8 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
   const [loadFailed,setLoadFailed]=useState(false),[retry,setRetry]=useState(0);
   const [checking,setChecking]=useState(true),[pending,setPending]=useState("");
   const busy=!!pending;
+  const updatingReading=busy&&pending!=="note-export";
+  const [showReadingUpdate,setShowReadingUpdate]=useState(false);
   const [exportFailed,setExportFailed]=useState(false);
   const editor=useRef<ReturnType<typeof createArticleNote>|null>(null);
   const [passageDirty,setPassageDirty]=useState(false);
@@ -65,6 +67,11 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
   const handlePassageState=useCallback((next:PassageWorkspaceState)=>{setPassageState(next);},[]);
   const dirty=!!note?.dirty;
   const unsaved=dirty||passageDirty||classificationDirty;
+  useEffect(()=>{
+    if(!updatingReading){setShowReadingUpdate(false);return;}
+    const timer=window.setTimeout(()=>setShowReadingUpdate(true),300);
+    return()=>window.clearTimeout(timer);
+  },[updatingReading]);
   useEffect(()=>{
     if(!articleJustSaved)return;
     const timer=window.setTimeout(()=>setArticleJustSaved(false),1500);
@@ -505,10 +512,12 @@ export default function OwnerTools({articleId,initial,headerActions,articleListU
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <button className={button} disabled={busy} aria-pressed={state.starred} aria-busy={pending.startsWith("star-")}
           onClick={()=>void updateReading({starred:!state.starred})}>{state.starred?"取消收藏":"收藏文章"}</button>
-        {busy&&pending!=="note-export"&&<span role="status" className="text-sm text-ink-3">{pending==="reading-status"?"正在更新阅读状态…":"正在更新收藏…"}</span>}
         <label>阅读状态 <select aria-label="阅读状态" aria-busy={pending==="reading-status"} className={button} disabled={busy} value={state.status}
           onChange={event=>void updateReading({status:event.target.value})}>
           <option value="to-read">待读</option><option value="reading">在读</option><option value="read">已读</option></select></label>
+        <span role="status" className="grid size-4 shrink-0 place-items-center text-ink-3">
+          {updatingReading&&showReadingUpdate&&<><IconSpinner size={16}/><span className="sr-only">{pending==="reading-status"?"正在更新阅读状态…":"正在更新收藏…"}</span></>}
+        </span>
       </div>
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-3">

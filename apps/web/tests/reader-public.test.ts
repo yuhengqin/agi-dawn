@@ -920,7 +920,7 @@ for(const engine of [chromium,webkit])test(`figure notices show hover details an
   const styleIssues=[...Array.from({length:10},()=>({...issues[0]!})),{kind:'missing-figure' as const,message:'图表依赖原站样式，保留了文字说明，请对照原文。'}];
   const repeatedIssues=[...styleIssues,{...issues[1]!},{...issues[0]!},{...issues[1]!}];
   const detailsMessages=['图表的外部引用未保存。'];
-  const articles=['figure-a','figure-b','figure-mixed','figure-style'].map(id=>itemDetail({id,title:id,bodyState:{status:'partial',bodyRevision:1,refreshPending:false,issues:id==='figure-style'?styleIssues:id==='figure-mixed'?[...repeatedIssues,{kind:'missing-formula',message:'部分公式保留为源文本，请对照原文。'}]:repeatedIssues}}));
+  const articles=['figure-a','figure-b','figure-mixed','figure-style'].map(id=>itemDetail({id,title:id,bodyHtml:'<p>固定正文</p>'.repeat(30),bodyState:{status:'partial',bodyRevision:1,refreshPending:false,issues:id==='figure-style'?styleIssues:id==='figure-mixed'?[...repeatedIssues,{kind:'missing-formula',message:'部分公式保留为源文本，请对照原文。'}]:repeatedIssues}}));
   try{
     web=await startWebServer(fakeApi((url,res,req)=>{
       const article=articles.find(article=>url.pathname==='/api/site/items/'+article.id);if(article)return article;
@@ -945,7 +945,18 @@ for(const engine of [chromium,webkit])test(`figure notices show hover details an
     await trigger.click();await menu.getByRole('menuitem',{name:'本次关闭直到下次访问',exact:true}).click();await expect(text).toHaveCount(0);await page.reload();await expect(text).toBeVisible();
     await visit(page,web.origin+'/items/figure-a');await expect(notice).toBeVisible();await expect(page.getByText('正文有缺失，请对照原文。',{exact:true})).toHaveCount(0);await expect(details).toHaveCount(0);
     await expect.poll(()=>page.evaluate(()=>localStorage.getItem('agi-dawn-figure-notices-v1:figure-a'))).toBe(null);
-    await notice.hover();await expect(details.getByRole('listitem')).toHaveText(detailsMessages);await details.hover();await expect(details).toBeVisible();await page.keyboard.press('Escape');await expect(details).toHaveCount(0);
+    const noticeBounds=(await notice.boundingBox())!,barBounds=(await page.locator('.article-figure-notice').boundingBox())!;
+    const blank={x:barBounds.x+barBounds.width/2,y:noticeBounds.y+noticeBounds.height/2};
+    assert.ok(blank.x>noticeBounds.x+noticeBounds.width);
+    await page.mouse.move(blank.x,blank.y);await page.waitForTimeout(650);await expect(details).toHaveCount(0);
+    await notice.hover();await page.waitForTimeout(120);await expect(details).toHaveCount(0);
+    await page.mouse.move(blank.x,blank.y);await page.waitForTimeout(650);await expect(details).toHaveCount(0);
+    await notice.hover();const scroll=await page.evaluate(()=>scrollY);await page.mouse.wheel(0,5);
+    await expect.poll(()=>page.evaluate(()=>scrollY)).toBeGreaterThan(scroll);
+    assert.ok(await notice.evaluate(el=>el.matches(':hover')));
+    await page.waitForTimeout(650);await expect(details).toHaveCount(0);
+    await page.mouse.move(blank.x,blank.y);await notice.hover();await expect(details).toHaveCount(0);
+    await expect(details.getByRole('listitem')).toHaveText(detailsMessages);await details.hover();await expect(details).toBeVisible();await page.keyboard.press('Escape');await expect(details).toHaveCount(0);
     await page.getByRole('heading',{name:'figure-a',exact:true}).click();await notice.focus();await expect(details).toContainText(detailsMessages[0]!);await page.keyboard.press('Escape');await expect(details).toHaveCount(0);
     await trigger.focus();await trigger.press('ArrowDown');await expect(menu.getByRole('menuitem',{name:'本次关闭直到下次访问',exact:true})).toBeFocused();await expect(menu.getByRole('menuitem')).toHaveCount(2);
     await page.keyboard.press('End');await expect(menu.getByRole('menuitem',{name:'永久禁用',exact:true})).toBeFocused();await page.keyboard.press('Escape');await expect(menu).toHaveCount(0);await expect(trigger).toBeFocused();

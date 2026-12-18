@@ -21,14 +21,34 @@ function preserveDismissFocus(button:HTMLButtonElement|null){
 
 export function FigureNotice({issues,onDismiss}:{issues:BodyIssue[];onDismiss:()=>void}){
   const preference=useFigureNotices(),[dismissed,setDismissed]=useState(false),[expanded,setExpanded]=useState(false),[message,setMessage]=useState(''),details=useRef<HTMLDivElement>(null),id=useId();
+  const hoverTimer=useRef<number|undefined>(undefined);
   const hidden=preference.hidden||dismissed;
   const messages=[...new Set(issues.filter(({message})=>!SOURCE_STYLE_ISSUES.has(message)).map(({message})=>message))],hasDetails=messages.length>0;
+  const cancelHover=()=>{window.clearTimeout(hoverTimer.current);hoverTimer.current=undefined;};
+  const close=()=>{cancelHover();setExpanded(false);};
+  const open=()=>{cancelHover();setExpanded(true);};
+  const startHover=()=>{
+    if(!hasDetails||expanded)return;
+    cancelHover();
+    hoverTimer.current=window.setTimeout(()=>{
+      hoverTimer.current=undefined;
+      if(details.current?.matches(':hover'))setExpanded(true);
+    },600);
+  };
   useEffect(()=>{
-    if(!expanded||hidden||!hasDetails)return;
-    const outside=(event:PointerEvent)=>{if(!details.current?.contains(event.target as Node))setExpanded(false);};
-    const escape=(event:KeyboardEvent)=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();setExpanded(false);}};
+    if(hidden||!hasDetails){setExpanded(false);return;}
+    const outside=(event:PointerEvent)=>{if(!details.current?.contains(event.target as Node))close();};
+    const escape=(event:KeyboardEvent)=>{
+      if(event.key!=='Escape')return;
+      cancelHover();
+      if(expanded){event.preventDefault();event.stopPropagation();setExpanded(false);}
+    };
     document.addEventListener('pointerdown',outside);document.addEventListener('keydown',escape);
-    return()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',escape);};
+    document.addEventListener('scroll',cancelHover,true);
+    return()=>{
+      cancelHover();document.removeEventListener('scroll',cancelHover,true);
+      document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',escape);
+    };
   },[expanded,hidden,hasDetails]);
   const hide=(all:boolean)=>{
     const saved=all?hideFigureNotices():true;
@@ -37,7 +57,7 @@ export function FigureNotice({issues,onDismiss}:{issues:BodyIssue[];onDismiss:()
       label:'撤销',pending:'正在恢复图表提示…',failure:'暂时无法恢复图表提示。',run:()=>restoreFigureNotices()
         ?{text:'已恢复图表提示'}:{text:'已在当前标签页恢复，浏览器未能记住设置。',tone:'warning'},
     }});
-    setExpanded(false);setMessage(saved?'':'已在当前标签页隐藏，浏览器未能记住设置。');onDismiss();
+    close();setMessage(saved?'':'已在当前标签页隐藏，浏览器未能记住设置。');onDismiss();
   };
   if(!issues.length||(hidden&&!message))return null;
   const missing=issues.some(issue=>/部分图表未保存|此图未保存/.test(issue.message));
@@ -45,8 +65,10 @@ export function FigureNotice({issues,onDismiss}:{issues:BodyIssue[];onDismiss:()
   return <div className="article-figure-notice">
     {!hidden&&<>
       <div className="flex items-center gap-2">
-        <div ref={details} className="article-figure-details" onMouseEnter={()=>setExpanded(hasDetails)} onMouseLeave={()=>setExpanded(false)} onFocus={()=>setExpanded(hasDetails)} onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node))setExpanded(false);}}>
-          {hasDetails?<button type="button" data-interactive="true" aria-describedby={expanded?id:undefined} onClick={()=>setExpanded(true)} className="article-figure-trigger">{label}</button>:<span className="article-figure-trigger">{label}</span>}
+        <div ref={details} className="article-figure-details" onMouseEnter={startHover} onMouseLeave={()=>{
+          cancelHover();if(!details.current?.querySelector(':focus-visible'))setExpanded(false);
+        }} onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node)&&!event.currentTarget.matches(':hover'))close();}}>
+          {hasDetails?<button type="button" data-interactive="true" aria-describedby={expanded?id:undefined} onFocus={open} onClick={open} className="article-figure-trigger">{label}</button>:<span className="article-figure-trigger">{label}</span>}
           {hasDetails&&expanded&&<div id={id} role="tooltip" className="article-figure-tooltip"><ul>{messages.map(message=><li key={message}>{message}</li>)}</ul></div>}
         </div>
         <Suspense fallback={<button ref={preserveDismissFocus} type="button" aria-label="关闭图表提示" aria-disabled="true" aria-busy="true" className="grid size-11 place-items-center rounded-control text-ink-3 focus-visible:outline-2 focus-visible:outline-accent"><IconClose size={18}/></button>}>

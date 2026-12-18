@@ -850,7 +850,7 @@ input.reader-pagination-field::-webkit-outer-spin-button { -webkit-appearance: n
 .article-status-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; margin-top: 18px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--bg-sunk); }
 .article-status-card .article-status { margin-top: 0; color: var(--ink-2); }
 .article-figure-notice { margin-top: 12px; padding: 2px 8px 2px 12px; border-radius: var(--radius-mark); background: var(--bg-sunk); font-size: 13px; line-height: 1.6; color: var(--ink-3); }
-.article-figure-details { position: relative; flex: 1; min-width: 0; }
+.article-figure-details { position: relative; min-width: 0; margin-right: auto; }
 .article-figure-trigger { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; text-align: left; }
 .article-figure-trigger[data-interactive="true"] { cursor: pointer; }
 .article-figure-trigger[data-interactive="true"] > span { text-decoration: underline dotted var(--ink-4); text-underline-offset: 4px; }
